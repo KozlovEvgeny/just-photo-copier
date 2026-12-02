@@ -1,0 +1,171 @@
+"""GUI smoke test for Tkinter MainWindow and SettingsDialog."""
+
+import os
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from just_photo_copier.config import AppConfig
+from just_photo_copier.history import HistoryDB
+from just_photo_copier.importer import ImportProgress
+from just_photo_copier.metadata import ExifToolSession
+from just_photo_copier.thumbnails import ThumbnailService
+from just_photo_copier.ui.settings_dialog import SettingsDialog
+from just_photo_copier.ui.window import LabelPromptDialog, MainWindow, _resolve_initial_folder_arg
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")),
+    reason="No display server available",
+)
+def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    src_dir = tmp_path / "EOS DIGITAL"
+    src_dir.mkdir()
+    assert _resolve_initial_folder_arg(src_dir.as_uri()) == src_dir.resolve()
+    assert _resolve_initial_folder_arg(str(src_dir)) == src_dir.resolve()
+    Image.new("RGB", (200, 150), color=(90, 140, 210)).save(src_dir / "IMG_1001.JPG")
+    # Standalone TIFF/DNG-like RAW file with embedded thumbnail to exercise RAW preview path
+    import subprocess
+    raw_sim = src_dir / "IMG_1002.DNG"
+    Image.new("RGB", (200, 150), color=(20, 80, 160)).save(raw_sim, format="TIFF")
+    thumb_src = tmp_path / "t.jpg"
+    Image.new("RGB", (64, 48), color=(200, 50, 50)).save(thumb_src)
+    subprocess.run(
+        ["exiftool", "-q", "-overwrite_original", f"-ThumbnailImage<={thumb_src}", str(raw_sim)],
+        check=True,
+    )
+
+    cfg = AppConfig.load()
+    history = HistoryDB()
+    exiftool = ExifToolSession()
+    thumbs = ThumbnailService(exiftool)
+
+    win = MainWindow(
+        config=cfg,
+        history=history,
+        exiftool=exiftool,
+        thumbs=thumbs,
+        initial_folder=str(src_dir),
+    )
+
+    errors: list[str] = []
+
+    def _check_and_quit() -> None:
+        try:
+            assert len(win._app_icons) >= 1
+            dlg = SettingsDialog(
+                parent=win,
+                config=cfg,
+                history=history,
+                on_changed=lambda: None,
+            )
+            dlg._photo_name_entry.delete(0, "end")
+            dlg._photo_name_entry.insert(0, "{YYYY}_")
+            dlg._photo_name_entry.icursor(len("{YYYY}_"))
+            dlg._insert_tag_into_entry(dlg._photo_name_entry, "{num}")
+            assert dlg._photo_name_var.get() == "{YYYY}_{num}"
+
+            dlg._photo_name_var.set("{bad_tag}")
+            assert "неизвестные теги: {bad_tag}" in dlg._photo_preview_lbl.cget("text")
+
+            assert dlg._camera_only_var.get() is True
+            assert dlg._ignore_sys_var.get() is True
+            dlg._camera_only_var.set(False)
+            dlg._on_camera_only_toggled()
+            dlg._ignore_sys_var.set(False)
+            dlg._on_ignore_sys_toggled()
+            assert cfg.scan_camera_folders_only is False
+            assert cfg.ignore_system_and_hidden_dirs is False
+            dlg._close()
+
+            # Toggle re-import duplicates checkbox in main toolbar
+            assert win._reimport_var.get() is False
+            win._reimport_var.set(True)
+            win._on_reimport_toggled()
+            assert cfg.skip_duplicates is False
+
+            # Verify preview card lines show subfolder before renamed filename dynamically
+            assert len(win._cards) == 2
+            card = win._cards[str(src_dir / "IMG_1001.JPG")]
+            assert card.subfolder_lbl.cget("text").endswith("/")
+            assert card.new_name_lbl.cget("text") == "→ IMG_1001.JPG"
+            cfg.photo_subfolder_template = "{YYYY}/TestSub"
+            cfg.photo_filename_template = "{YYYY}_{num}"
+            win._refresh_card_new_names()
+            assert card.subfolder_lbl.cget("text").endswith("/TestSub/")
+            assert card.new_name_lbl.cget("text").endswith("_1001.JPG")
+
+            # Toggle light/dark window theme dynamically
+            assert cfg.theme == "light"
+            win._on_toggle_theme()
+            assert cfg.theme == "dark"
+            assert win._theme_btn.cget("text") == "Светлая тема"
+            win._on_toggle_theme()
+            assert cfg.theme == "light"
+            assert win._theme_btn.cget("text") == "Тёмная тема"
+
+            # Mark a selected card as already downloaded
+            win._apply_mark_downloaded([card.item])
+            assert card.item.is_duplicate is True
+            assert card.item.selected is False
+
+            # LabelPromptDialog live preview, autocomplete suggestions, & empty-label separator stripping
+            cfg.photo_subfolder_template = "{YYYY}/{YYYY}-{MM}-{DD}_{label}"
+            cfg.add_custom_label("Байкал 2026")
+            cfg.add_custom_label("Отпуск в Сочи")
+            cfg.add_custom_label("Спорт")
+            lbl_dlg = LabelPromptDialog(
+                parent=win,
+                config=cfg,
+                sample_item=card.item,
+                initial_label="Поездка",
+            )
+            assert "_Поездка/" in lbl_dlg._preview_var.get()
+            lbl_dlg._label_var.set("бай")
+            assert list(lbl_dlg._suggest_box.get(0, "end")) == ["Байкал 2026"]
+            lbl_dlg._apply_suggestion("Байкал 2026")
+            assert lbl_dlg._label_var.get() == "Байкал 2026"
+            lbl_dlg._label_var.set("")
+            assert "_{label}" not in lbl_dlg._preview_var.get()
+            assert f"/{card.item.taken_at.strftime('%Y-%m-%d')}/" in lbl_dlg._preview_var.get()
+            lbl_dlg._confirm()
+            assert lbl_dlg.result == ""
+
+            # Status bar progress formatting and visibility toggle
+            status_msg, pct = win._format_import_status(
+                ImportProgress(
+                    current_index=3,
+                    copied_files=2,
+                    total_files=5,
+                    bytes_copied=40_000_000,
+                    total_bytes=100_000_000,
+                    current_filename="IMG_1001.JPG",
+                    speed_bps=10_000_000.0,
+                    eta_seconds=6.0,
+                )
+            )
+            assert pct == pytest.approx(40.0)
+            assert "Скопировано: 2 / 5" in status_msg
+            assert "Осталось: 6 сек" in status_msg
+            assert "IMG_1001.JPG" in status_msg
+            win._show_progress(status_msg, pct, indeterminate=False)
+            assert win._progress_text_var.get() == status_msg
+            win._hide_progress()
+        except Exception as exc:
+            errors.append(str(exc))
+        finally:
+            win._on_close()
+
+    win.after(600, _check_and_quit)
+    try:
+        win.mainloop()
+    finally:
+        exiftool.close()
+        history.close()
+
+    assert not errors

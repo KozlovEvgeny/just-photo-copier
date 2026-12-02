@@ -1,0 +1,17 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Just Photo Copier
+GenericName=Photo Downloader
+GenericName[ru]=Загрузчик фото
+Comment=Download and organize photos and videos from memory cards and cameras
+Comment[ru]=Лёгкий импортёр фото, RAW и видео с карт памяти и камер
+Exec=/home/zheka/Projects/Python/just-photo-copier/run.sh %f
+Icon=camera-photo
+Terminal=false
+Categories=Graphics;Photography;
+MimeType=x-content/image-dcf;x-content/image-picturecd;
+StartupNotify=true
+StartupWMClass=just-photo-copier
+Keywords=photo;download;photography;import;video;RAW;camera;phone;memory;card;
+Keywords[ru]=фото;загрузка;импорт;видео;RAW;камера;телефон;карта;память;

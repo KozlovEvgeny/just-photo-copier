@@ -1,0 +1,1547 @@
+"""Main Tkinter window for Just Photo Copier."""
+
+from __future__ import annotations
+
+import queue
+import shutil
+import subprocess
+import threading
+import tkinter as tk
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+from typing import Callable
+from urllib.parse import unquote, urlparse
+
+from .. import APP_NAME
+from ..config import AppConfig
+from ..devices import discover_all_sources, format_bytes, format_eta, mount_block_device
+from ..history import HistoryDB
+from ..importer import ImportProgress, ImportSummary, mark_items_as_imported, run_import
+from ..metadata import ExifToolSession
+from ..models import MediaItem, MediaSource, MediaType, SourceType
+from ..scanner import scan_source
+from ..templates import build_relative_subfolder, preview_destination, template_uses_label
+from ..thumbnails import ThumbnailService, jpeg_bytes_to_tk_ppm
+from .settings_dialog import SettingsDialog
+from .theme import PALETTE, ToolTip, apply_theme, load_app_icons
+
+_CARD_WIDTH = 182
+_THUMB_W = 168
+_THUMB_H = 122
+
+
+class _CardRef:
+    """Holds widget references for one thumbnail card in the grid."""
+
+    def __init__(
+        self,
+        item: MediaItem,
+        seq: int,
+        frame: tk.Frame,
+        img_label: tk.Label,
+        var: tk.BooleanVar,
+        dup_badge: tk.Label,
+        name_lbl: tk.Label,
+        meta_lbl: tk.Label,
+        subfolder_lbl: tk.Label,
+        new_name_lbl: tk.Label,
+    ) -> None:
+        self.item = item
+        self.seq = seq
+        self.frame = frame
+        self.img_label = img_label
+        self.var = var
+        self.dup_badge = dup_badge
+        self.name_lbl = name_lbl
+        self.meta_lbl = meta_lbl
+        self.subfolder_lbl = subfolder_lbl
+        self.new_name_lbl = new_name_lbl
+
+
+class LabelPromptDialog(tk.Toplevel):
+    """Modal prompt asking for custom {label} before copying files, with history autocomplete."""
+
+    def __init__(
+        self,
+        *,
+        parent: tk.Misc,
+        config: AppConfig,
+        sample_item: MediaItem,
+        initial_label: str = "",
+    ) -> None:
+        super().__init__(parent)
+        self.title("Пользовательская метка")
+        self.configure(background=PALETTE["bg"])
+        self.resizable(False, False)
+        self.transient(parent)
+        self.after(20, self._safe_grab)
+
+        self._config = config
+        self._sample_item = sample_item
+        self.result: str | None = None
+        self._suppress_suggest = False
+
+        outer = ttk.Frame(self, padding=16)
+        outer.pack(fill="both", expand=True)
+
+        ttk.Label(
+            outer,
+            text="Введите пользовательскую метку для поля {label} в шаблоне:",
+            font=("Sans", 10, "bold"),
+        ).pack(anchor="w")
+        ttk.Label(
+            outer,
+            text="Если оставить поле пустым, метка и разделитель перед ней будут пропущены.",
+            style="Muted.TLabel",
+        ).pack(anchor="w", pady=(2, 10))
+
+        self._label_var = tk.StringVar(value=initial_label)
+        self._entry = ttk.Combobox(
+            outer,
+            textvariable=self._label_var,
+            values=list(self._config.custom_label_history),
+            width=42,
+        )
+        self._entry.pack(fill="x", pady=(0, 4))
+
+        self._suggest_frame = ttk.Frame(outer)
+        self._suggest_box = tk.Listbox(
+            self._suggest_frame,
+            height=4,
+            activestyle="dotbox",
+            background=PALETTE["surface"],
+            foreground=PALETTE["text"],
+            selectbackground=PALETTE["accent"],
+            selectforeground="#ffffff",
+            highlightbackground=PALETTE["border"],
+            highlightthickness=1,
+            relief="flat",
+            font=("Sans", 9),
+        )
+        self._suggest_box.pack(fill="x", expand=True)
+        self._suggest_box.bind("<ButtonRelease-1>", self._on_suggest_click)
+        self._suggest_box.bind("<Return>", self._on_suggest_return)
+
+        self._preview_var = tk.StringVar(value="")
+        self._preview_lbl = ttk.Label(outer, textvariable=self._preview_var, style="Muted.TLabel", wraplength=440)
+        self._preview_lbl.pack(anchor="w", pady=(4, 12))
+
+        self._label_var.trace_add("write", lambda *_: self._on_label_edited())
+        self._update_preview()
+
+        btns = ttk.Frame(outer)
+        btns.pack(fill="x")
+        self._reset_btn = ttk.Button(
+            btns,
+            text="Сбросить историю",
+            state="normal" if self._config.custom_label_history else "disabled",
+            command=self._on_reset_history,
+        )
+        self._reset_btn.pack(side="left")
+
+        ttk.Button(btns, text="Отмена", command=self._cancel).pack(side="right", padx=(6, 0))
+        ttk.Button(btns, text="Без метки", command=self._skip_label).pack(side="right", padx=(6, 0))
+        ttk.Button(btns, text="Продолжить", style="Accent.TButton", command=self._confirm).pack(side="right")
+
+        self._entry.bind("<Down>", self._on_entry_down)
+        self._entry.bind("<Return>", lambda _e: self._confirm())
+        self.bind("<Escape>", lambda _e: self._cancel())
+        self.protocol("WM_DELETE_WINDOW", self._cancel)
+
+        self._entry.focus_set()
+        self._entry.select_range(0, "end")
+
+    def _safe_grab(self) -> None:
+        try:
+            if self.winfo_exists() and self.winfo_viewable():
+                self.grab_set()
+        except tk.TclError:
+            pass
+
+    def _filter_suggestions(self, query: str) -> list[str]:
+        q = query.strip().casefold()
+        if not q:
+            return []
+        prefixes: list[str] = []
+        substrings: list[str] = []
+        for item in self._config.custom_label_history:
+            low = item.casefold()
+            if low == q:
+                continue
+            if low.startswith(q):
+                prefixes.append(item)
+            elif q in low:
+                substrings.append(item)
+        return (prefixes + substrings)[:6]
+
+    def _on_label_edited(self) -> None:
+        self._update_preview()
+        if self._suppress_suggest:
+            return
+        matches = self._filter_suggestions(self._label_var.get())
+        self._suggest_box.delete(0, "end")
+        if matches:
+            for item in matches:
+                self._suggest_box.insert("end", item)
+            self._suggest_box.configure(height=min(5, len(matches)))
+            if not self._suggest_frame.winfo_ismapped():
+                self._suggest_frame.pack(fill="x", before=self._preview_lbl, pady=(0, 4))
+        else:
+            self._hide_suggestions()
+
+    def _hide_suggestions(self) -> None:
+        if self._suggest_frame.winfo_ismapped():
+            self._suggest_frame.pack_forget()
+
+    def _apply_suggestion(self, value: str) -> None:
+        self._suppress_suggest = True
+        try:
+            self._label_var.set(value)
+        finally:
+            self._suppress_suggest = False
+        self._hide_suggestions()
+        self._entry.focus_set()
+        self._entry.icursor("end")
+
+    def _on_suggest_click(self, _event: tk.Event) -> None:
+        sel = self._suggest_box.curselection()
+        if sel:
+            self._apply_suggestion(str(self._suggest_box.get(sel[0])))
+
+    def _on_suggest_return(self, _event: tk.Event) -> str:
+        sel = self._suggest_box.curselection()
+        if sel:
+            self._apply_suggestion(str(self._suggest_box.get(sel[0])))
+        return "break"
+
+    def _on_entry_down(self, _event: tk.Event) -> str | None:
+        if self._suggest_frame.winfo_ismapped() and self._suggest_box.size() > 0:
+            self._suggest_box.focus_set()
+            self._suggest_box.selection_clear(0, "end")
+            self._suggest_box.selection_set(0)
+            self._suggest_box.activate(0)
+            return "break"
+        return None
+
+    def _on_reset_history(self) -> None:
+        confirmed = messagebox.askyesno(
+            "Сбросить историю меток?",
+            "Удалить все ранее введённые пользовательские метки?",
+            parent=self,
+        )
+        if not confirmed:
+            return
+        self._config.clear_custom_labels()
+        self._config.save()
+        self._entry.configure(values=[])
+        self._reset_btn.configure(state="disabled")
+        self._suppress_suggest = True
+        try:
+            self._label_var.set("")
+        finally:
+            self._suppress_suggest = False
+        self._hide_suggestions()
+
+    def _update_preview(self) -> None:
+        dest = preview_destination(
+            self._sample_item,
+            self._config,
+            seq=1,
+            custom_label=self._label_var.get(),
+        )
+        self._preview_var.set(f"Пример пути: {dest}")
+
+    def _confirm(self) -> None:
+        self.result = self._label_var.get().strip()
+        self.destroy()
+
+    def _skip_label(self) -> None:
+        self.result = ""
+        self.destroy()
+
+    def _cancel(self) -> None:
+        self.result = None
+        self.destroy()
+
+
+def _resolve_initial_folder_arg(raw_arg: str) -> Path | None:
+    """Resolve a local path or file:// URI passed from a file manager (%f/%u)."""
+    text = raw_arg.strip()
+    if not text:
+        return None
+    if text.startswith("file://"):
+        parsed = urlparse(text)
+        path = Path(unquote(parsed.path)).expanduser()
+        return path.resolve() if path.is_dir() else None
+    path = Path(text).expanduser()
+    return path.resolve() if path.is_dir() else None
+
+
+class MainWindow(tk.Tk):
+    """Primary Tkinter application window."""
+
+    def __init__(
+        self,
+        *,
+        config: AppConfig,
+        history: HistoryDB,
+        exiftool: ExifToolSession,
+        thumbs: ThumbnailService,
+        initial_folder: str | None = None,
+    ) -> None:
+        super().__init__(className="just-photo-copier")
+        self.title(APP_NAME)
+        self.geometry(f"{config.window_width}x{config.window_height}")
+        self.minsize(920, 600)
+        apply_theme(self, config.theme)
+        self._app_icons = load_app_icons()
+        if self._app_icons:
+            self.iconphoto(True, *self._app_icons)
+
+        self.config_obj = config
+        self.history = history
+        self.exiftool = exiftool
+        self.thumbs = thumbs
+
+        self._ui_queue: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
+        self._thumb_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="thumb")
+        self._scan_cancel: threading.Event | None = None
+        self._import_cancel: threading.Event | None = None
+        self._scan_generation = 0
+        self._grid_build_gen = 0
+        self._is_busy = False
+        self._closing = False
+
+        self._sources: list[MediaSource] = []
+        self._last_source_sig: list[tuple[str, bool]] = []
+        self._active_source: MediaSource | None = None
+        self._all_items: list[MediaItem] = []
+        self._visible_items: list[MediaItem] = []
+        self._focused_item: MediaItem | None = None
+
+        self._cards: dict[str, _CardRef] = {}
+        self._photo_images: dict[str, tk.PhotoImage] = {}
+        self._thumb_requested: set[str] = set()
+        self._current_cols = 4
+
+        self._filter_var = tk.StringVar(value="all")
+        self._search_var = tk.StringVar(value="")
+        self._reimport_var = tk.BooleanVar(value=not config.skip_duplicates)
+
+        self._build_ui()
+        self._refresh_sources()
+        self._update_dest_summary()
+
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.bind("<space>", self._on_space_pressed)
+
+        self.after(40, self._drain_ui_queue)
+        self.after(4000, self._poll_devices_timer)
+
+        if initial_folder:
+            folder_path = _resolve_initial_folder_arg(initial_folder)
+            if folder_path is not None:
+                self.after(80, lambda fp=str(folder_path): self._open_local_folder(fp))
+
+    # ------------------------------------------------------------------ UI Layout
+
+    def _build_ui(self) -> None:
+        paned = ttk.PanedWindow(self, orient="horizontal")
+        paned.pack(fill="both", expand=True)
+
+        sidebar = self._build_sidebar(paned)
+        main_area = self._build_main_area(paned)
+        paned.add(sidebar, weight=0)
+        paned.add(main_area, weight=1)
+
+    def _build_sidebar(self, parent: tk.Misc) -> ttk.Frame:
+        sb = ttk.Frame(parent, style="Sidebar.TFrame", width=275, padding=10)
+        sb.pack_propagate(False)
+
+        # Header
+        top = ttk.Frame(sb, style="Sidebar.TFrame")
+        top.pack(fill="x", pady=(0, 8))
+        ttk.Label(top, text="Источники", style="Sidebar.TLabel", font=("Sans", 12, "bold")).pack(side="left")
+        ref_btn = ttk.Button(top, text="↻", width=3, command=self._refresh_sources)
+        ref_btn.pack(side="right")
+        ToolTip(ref_btn, "Обновить список устройств и камер")
+
+        # Devices & Cameras
+        ttk.Label(sb, text="УСТРОЙСТВА И КАМЕРЫ", style="Section.TLabel").pack(anchor="w", pady=(4, 4))
+        self._devices_container = ttk.Frame(sb, style="Sidebar.TFrame")
+        self._devices_container.pack(fill="x", pady=(0, 8))
+
+        # Folders
+        ttk.Label(sb, text="ПАПКИ", style="Section.TLabel").pack(anchor="w", pady=(6, 4))
+        ttk.Button(sb, text="Выбрать папку…", command=self._choose_source_folder).pack(fill="x", pady=(0, 4))
+        self._recent_container = ttk.Frame(sb, style="Sidebar.TFrame")
+        self._recent_container.pack(fill="x", pady=(0, 8))
+        self._rebuild_recent_list()
+
+        # Filters
+        ttk.Label(sb, text="ФИЛЬТР", style="Section.TLabel").pack(anchor="w", pady=(6, 4))
+        self._filter_buttons: dict[str, ttk.Radiobutton] = {}
+        self._filter_labels_base = {
+            "all": "Все файлы",
+            "new": "Только новые",
+            "photo": "Фото и RAW",
+            "video": "Видео",
+        }
+        for key, title in self._filter_labels_base.items():
+            rb = ttk.Radiobutton(
+                sb,
+                text=f"{title} (0)",
+                value=key,
+                variable=self._filter_var,
+                style="Sidebar.TRadiobutton",
+                command=self._apply_filters,
+            )
+            rb.pack(fill="x", anchor="w")
+            self._filter_buttons[key] = rb
+
+        # Spacer + Summary card
+        ttk.Frame(sb, style="Sidebar.TFrame").pack(fill="both", expand=True)
+
+        self._sum_card = tk.Frame(
+            sb,
+            background=PALETTE["surface"],
+            highlightbackground=PALETTE["border"],
+            highlightthickness=1,
+            padx=10,
+            pady=8,
+        )
+        self._sum_card.pack(fill="x", pady=(8, 0))
+
+        self._selected_stats_var = tk.StringVar(value="Выбрано: 0")
+        self._stats_var = tk.StringVar(value="Всего: 0 • Новых: 0")
+        self._dest_summary_var = tk.StringVar(value="")
+
+        self._sum_sel_lbl = tk.Label(
+            self._sum_card,
+            textvariable=self._selected_stats_var,
+            background=PALETTE["surface"],
+            foreground=PALETTE["text"],
+            font=("Sans", 10, "bold"),
+            anchor="w",
+        )
+        self._sum_sel_lbl.pack(fill="x")
+        self._sum_stats_lbl = tk.Label(
+            self._sum_card,
+            textvariable=self._stats_var,
+            background=PALETTE["surface"],
+            foreground=PALETTE["muted"],
+            font=("Sans", 9),
+            anchor="w",
+        )
+        self._sum_stats_lbl.pack(fill="x", pady=(2, 2))
+        self._sum_dest_lbl = tk.Label(
+            self._sum_card,
+            textvariable=self._dest_summary_var,
+            background=PALETTE["surface"],
+            foreground=PALETTE["muted"],
+            font=("Sans", 8),
+            anchor="w",
+            wraplength=230,
+            justify="left",
+        )
+        self._sum_dest_lbl.pack(fill="x")
+
+        return sb
+
+    def _build_main_area(self, parent: tk.Misc) -> ttk.Frame:
+        main = ttk.Frame(parent)
+
+        # Top bar row 1: Source title, search, theme, settings
+        top_bar = ttk.Frame(main, style="Toolbar.TFrame", padding=(10, 8, 10, 4))
+        top_bar.pack(fill="x")
+
+        self._source_title_var = tk.StringVar(value="Выберите источник слева")
+        ttk.Label(top_bar, textvariable=self._source_title_var, style="SurfaceMuted.TLabel").pack(
+            side="left", fill="x", expand=True
+        )
+
+        ttk.Label(top_bar, text="Поиск:", style="SurfaceMuted.TLabel").pack(side="left", padx=(6, 4))
+        search_entry = ttk.Entry(top_bar, textvariable=self._search_var, width=20)
+        search_entry.pack(side="left", padx=(0, 8))
+        self._search_var.trace_add("write", lambda *_: self._apply_filters())
+
+        self._theme_btn = ttk.Button(top_bar, text=self._theme_button_label(), command=self._on_toggle_theme)
+        self._theme_btn.pack(side="left", padx=(0, 6))
+        ToolTip(self._theme_btn, "Переключить светлую / тёмную тему окна")
+
+        ttk.Button(top_bar, text="Настройки", command=self._on_settings_clicked).pack(side="left")
+
+        # Top bar row 2: Selection & import actions
+        action_bar = ttk.Frame(main, style="Toolbar.TFrame", padding=(10, 4, 10, 8))
+        action_bar.pack(fill="x")
+
+        ttk.Button(action_bar, text="Новые", command=lambda: self._set_selection_mode("new")).pack(side="left", padx=(0, 4))
+        ttk.Button(action_bar, text="Все", command=lambda: self._set_selection_mode("all")).pack(side="left", padx=(0, 4))
+        ttk.Button(action_bar, text="Снять", command=lambda: self._set_selection_mode("none")).pack(side="left", padx=(0, 8))
+
+        self._mark_dup_btn = ttk.Button(
+            action_bar,
+            text="Отметить скачанными",
+            state="disabled",
+            command=self._on_mark_downloaded_clicked,
+        )
+        self._mark_dup_btn.pack(side="left")
+        ToolTip(self._mark_dup_btn, "Записать выбранные файлы в историю как уже загруженные (без копирования)")
+
+        ttk.Frame(action_bar, style="Toolbar.TFrame").pack(side="left", fill="x", expand=True)
+
+        reimport_chk = ttk.Checkbutton(
+            action_bar,
+            text="Загружать повторно",
+            variable=self._reimport_var,
+            style="Toolbar.TCheckbutton",
+            command=self._on_reimport_toggled,
+        )
+        reimport_chk.pack(side="left", padx=(0, 10))
+        ToolTip(reimport_chk, "Разрешить загрузку файлов, уже отмеченных как «Скачан»")
+        self._import_btn = ttk.Button(
+            action_bar,
+            text="Импортировать",
+            style="Accent.TButton",
+            state="disabled",
+            command=self._on_import_clicked,
+        )
+        self._import_btn.pack(side="left")
+
+        ttk.Separator(main, orient="horizontal").pack(fill="x")
+
+        # Center area: stack-like swap between empty message and scrollable grid
+        self._center_frame = ttk.Frame(main)
+        self._center_frame.pack(fill="both", expand=True)
+
+        self._empty_frame = ttk.Frame(self._center_frame)
+        self._empty_title_var = tk.StringVar(value="Нет открытого источника")
+        self._empty_desc_var = tk.StringVar(
+            value="Подключите SD-карту или камеру по USB, либо выберите папку с фотографиями и видео."
+        )
+        inner_empty = ttk.Frame(self._empty_frame)
+        inner_empty.place(relx=0.5, rely=0.45, anchor="center")
+        ttk.Label(inner_empty, textvariable=self._empty_title_var, font=("Sans", 15, "bold")).pack(pady=(0, 6))
+        ttk.Label(inner_empty, textvariable=self._empty_desc_var, style="Muted.TLabel", wraplength=420, justify="center").pack(
+            pady=(0, 14)
+        )
+        ttk.Button(inner_empty, text="Выбрать папку…", style="Accent.TButton", command=self._choose_source_folder).pack()
+
+        # Grid canvas
+        self._grid_container = ttk.Frame(self._center_frame)
+        self._canvas = tk.Canvas(self._grid_container, background=PALETTE["bg"], highlightthickness=0)
+        self._vscroll = ttk.Scrollbar(self._grid_container, orient="vertical", command=self._on_vscroll)
+        self._canvas.configure(yscrollcommand=self._on_canvas_yscroll)
+        self._vscroll.pack(side="right", fill="y")
+        self._canvas.pack(side="left", fill="both", expand=True)
+
+        self._grid_frame = ttk.Frame(self._canvas, padding=10)
+        self._canvas_win = self._canvas.create_window((0, 0), window=self._grid_frame, anchor="nw")
+
+        self._grid_frame.bind("<Configure>", lambda _e: self._canvas.configure(scrollregion=self._canvas.bbox("all")))
+        self._canvas.bind("<Configure>", self._on_canvas_resize)
+        self._bind_mousewheel(self._canvas)
+        self._bind_mousewheel(self._grid_frame)
+
+        self._show_empty_state(
+            "Нет открытого источника",
+            "Подключите SD-карту или камеру по USB, либо выберите папку с фотографиями и видео.",
+        )
+
+        # Bottom status bar (switches between idle preview and active scan/copy progress)
+        ttk.Separator(main, orient="horizontal").pack(fill="x")
+        self._status_bar = ttk.Frame(main, style="Toolbar.TFrame", padding=(10, 6))
+        self._status_bar.pack(fill="x")
+
+        self._status_idle_frame = ttk.Frame(self._status_bar, style="Toolbar.TFrame")
+        self._status_idle_frame.pack(fill="x")
+
+        self._item_info_var = tk.StringVar(
+            value="Нажмите на карточку для просмотра пути • Двойной клик или Пробел — отметить"
+        )
+        self._dest_preview_var = tk.StringVar(value="")
+
+        ttk.Label(self._status_idle_frame, textvariable=self._item_info_var, style="SurfaceMuted.TLabel").pack(
+            side="left", fill="x", expand=True
+        )
+        ttk.Label(self._status_idle_frame, textvariable=self._dest_preview_var, style="Mono.TLabel").pack(
+            side="left", padx=(8, 8)
+        )
+        ttk.Button(self._status_idle_frame, text="Открыть папку", command=self._on_open_dest_clicked).pack(side="right")
+
+        self._status_busy_frame = ttk.Frame(self._status_bar, style="Toolbar.TFrame")
+        self._progress_text_var = tk.StringVar(value="")
+        self._progress_bar = ttk.Progressbar(self._status_busy_frame, mode="determinate", maximum=100, length=210)
+        self._progress_bar.pack(side="left", padx=(0, 10))
+        self._progress_lbl = ttk.Label(
+            self._status_busy_frame,
+            textvariable=self._progress_text_var,
+            style="Surface.TLabel",
+        )
+        self._progress_lbl.pack(side="left", fill="x", expand=True)
+        ttk.Button(
+            self._status_busy_frame,
+            text="Отмена",
+            style="Danger.TButton",
+            command=self._on_cancel_op_clicked,
+        ).pack(side="right", padx=(8, 0))
+
+        return main
+
+    # ------------------------------------------------------------------ UI Thread Queue & Events
+
+    def _post_ui(self, fn: Callable[[], None]) -> None:
+        if not self._closing:
+            self._ui_queue.put(fn)
+
+    def _drain_ui_queue(self) -> None:
+        if self._closing:
+            return
+        while True:
+            try:
+                fn = self._ui_queue.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                fn()
+            except Exception:
+                pass
+        self.after(40, self._drain_ui_queue)
+
+    def _on_vscroll(self, *args: object) -> None:
+        self._canvas.yview(*args)
+        self._schedule_visible_thumbs()
+
+    def _on_canvas_yscroll(self, first: str, last: str) -> None:
+        self._vscroll.set(first, last)
+        self._schedule_visible_thumbs()
+
+    def _bind_mousewheel(self, widget: tk.Widget) -> None:
+        widget.bind("<Button-4>", lambda _e: self._scroll_units(-3), add="+")
+        widget.bind("<Button-5>", lambda _e: self._scroll_units(3), add="+")
+        widget.bind("<MouseWheel>", self._on_mousewheel, add="+")
+
+    def _scroll_units(self, units: int) -> None:
+        self._canvas.yview_scroll(units, "units")
+        self._schedule_visible_thumbs()
+
+    def _on_mousewheel(self, event: tk.Event) -> None:
+        if event.delta:
+            self._canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+            self._schedule_visible_thumbs()
+
+    def _on_canvas_resize(self, event: tk.Event) -> None:
+        self._canvas.itemconfigure(self._canvas_win, width=event.width)
+        new_cols = max(2, (event.width - 20) // (_CARD_WIDTH + 10))
+        if new_cols != self._current_cols:
+            self._current_cols = new_cols
+            self._relayout_cards()
+
+    # ------------------------------------------------------------------ Devices & Folders
+
+    def _poll_devices_timer(self) -> None:
+        if self._closing:
+            return
+        if not self._is_busy:
+            def _bg() -> None:
+                found = discover_all_sources()
+                sig = [(s.id, s.is_mounted) for s in found]
+                if sig != self._last_source_sig:
+                    self._post_ui(lambda: self._apply_sources(found))
+
+            threading.Thread(target=_bg, daemon=True).start()
+        self.after(4000, self._poll_devices_timer)
+
+    def _refresh_sources(self) -> None:
+        found = discover_all_sources()
+        self._apply_sources(found)
+
+    def _apply_sources(self, found: list[MediaSource]) -> None:
+        self._sources = found
+        self._last_source_sig = [(s.id, s.is_mounted) for s in found]
+        for w in self._devices_container.winfo_children():
+            w.destroy()
+
+        if not found:
+            ttk.Label(
+                self._devices_container,
+                text="Нет подключённых карт и камер",
+                style="Sidebar.TLabel",
+                foreground=PALETTE["muted"],
+                font=("Sans", 9),
+                wraplength=235,
+            ).pack(anchor="w", pady=4)
+            return
+
+        for src in found:
+            prefix = "[Камера]" if src.source_type in (SourceType.GVFS, SourceType.GPHOTO2) else (
+                "[DCIM]" if src.has_dcim else ("[Диск]" if src.is_mounted else "[Не подкл.]")
+            )
+            btn = tk.Button(
+                self._devices_container,
+                text=f"{prefix} {src.name}\n{src.subtitle}",
+                anchor="w",
+                justify="left",
+                relief="flat",
+                background=PALETTE["surface"],
+                activebackground=PALETTE["accent_soft"],
+                foreground=PALETTE["text"],
+                font=("Sans", 9),
+                padx=8,
+                pady=5,
+                cursor="hand2",
+                command=lambda s=src: self._on_device_clicked(s),
+            )
+            btn.pack(fill="x", pady=2)
+
+    def _rebuild_recent_list(self) -> None:
+        for w in self._recent_container.winfo_children():
+            w.destroy()
+
+        for folder_str in self.config_obj.recent_folders:
+            p = Path(folder_str)
+            if not p.exists():
+                continue
+            btn = tk.Button(
+                self._recent_container,
+                text=f"📁 {p.name or folder_str}",
+                anchor="w",
+                relief="flat",
+                background=PALETTE["sidebar"],
+                activebackground=PALETTE["accent_soft"],
+                foreground=PALETTE["text"],
+                font=("Sans", 9),
+                padx=6,
+                pady=3,
+                cursor="hand2",
+                command=lambda fp=folder_str: self._open_local_folder(fp),
+            )
+            btn.pack(fill="x", pady=1)
+            ToolTip(btn, folder_str)
+
+    def _on_device_clicked(self, src: MediaSource) -> None:
+        if self._is_busy:
+            return
+        if not src.is_mounted and src.uri:
+            self._show_progress(f"Подключение {src.name}…", 0.0, indeterminate=True)
+
+            def _mount_worker() -> None:
+                try:
+                    mnt_path = mount_block_device(src.uri or "")
+                    self._post_ui(lambda: self._on_mount_success(src.name, mnt_path))
+                except Exception as exc:
+                    self._post_ui(lambda err=str(exc): self._on_mount_error(err))
+
+            threading.Thread(target=_mount_worker, daemon=True).start()
+            return
+
+        self._start_scan(src)
+
+    def _on_mount_success(self, name: str, mnt_path: Path) -> None:
+        self._hide_progress()
+        self._refresh_sources()
+        self._start_scan(
+            MediaSource(
+                id=f"mount:{mnt_path}",
+                name=name,
+                subtitle=str(mnt_path),
+                source_type=SourceType.MOUNT,
+                path=mnt_path,
+                is_mounted=True,
+                has_dcim=(mnt_path / "DCIM").is_dir(),
+            )
+        )
+
+    def _on_mount_error(self, err: str) -> None:
+        self._hide_progress()
+        messagebox.showerror("Ошибка подключения", err, parent=self)
+
+    def _choose_source_folder(self) -> None:
+        if self._is_busy:
+            return
+        initial = self.config_obj.recent_folders[0] if self.config_obj.recent_folders else str(Path.home())
+        if not Path(initial).exists():
+            initial = str(Path.home())
+        picked = filedialog.askdirectory(parent=self, title="Выберите папку с фото или видео", initialdir=initial)
+        if picked:
+            self._open_local_folder(picked)
+
+    def _open_local_folder(self, folder_path: str) -> None:
+        p = Path(folder_path)
+        if not p.is_dir():
+            messagebox.showwarning("Папка не найдена", f"Путь не существует: {folder_path}", parent=self)
+            return
+        self.config_obj.add_recent_folder(str(p))
+        self.config_obj.save()
+        self._rebuild_recent_list()
+        self._start_scan(
+            MediaSource(
+                id=f"folder:{p}",
+                name=p.name or str(p),
+                subtitle=str(p),
+                source_type=SourceType.FOLDER,
+                path=p,
+            )
+        )
+
+    # ------------------------------------------------------------------ Scanning
+
+    def _start_scan(self, source: MediaSource) -> None:
+        if self._is_busy:
+            return
+        self._active_source = source
+        self._scan_generation += 1
+        gen = self._scan_generation
+
+        self._is_busy = True
+        self._import_btn.configure(state="disabled")
+        self._scan_cancel = threading.Event()
+        self._import_cancel = None
+        cancel = self._scan_cancel
+
+        self._source_title_var.set(f"{source.name} — {source.subtitle}")
+        self._show_progress("Сканирование…", 0.0, indeterminate=True)
+
+        def _progress(msg: str, cur: int, total: int) -> None:
+            def _ui() -> None:
+                if gen != self._scan_generation:
+                    return
+                if total > 0:
+                    self._show_progress(msg, (cur / total) * 100.0, indeterminate=False)
+                else:
+                    self._show_progress(msg, 0.0, indeterminate=True)
+
+            self._post_ui(_ui)
+
+        def _worker() -> None:
+            items: list[MediaItem] = []
+            err_msg: str | None = None
+            try:
+                items = scan_source(
+                    source,
+                    exiftool=self.exiftool,
+                    history=self.history,
+                    pair_raw_jpeg=self.config_obj.pair_raw_jpeg,
+                    camera_folders_only=self.config_obj.scan_camera_folders_only,
+                    ignore_system_hidden=self.config_obj.ignore_system_and_hidden_dirs,
+                    cancel=cancel,
+                    on_progress=_progress,
+                )
+            except Exception as exc:
+                err_msg = str(exc) or exc.__class__.__name__
+
+            def _finish() -> None:
+                if gen != self._scan_generation:
+                    return
+                self._is_busy = False
+                self._scan_cancel = None
+                self._hide_progress()
+                if err_msg:
+                    messagebox.showerror("Ошибка чтения источника", err_msg, parent=self)
+                self._all_items = items
+                self._photo_images.clear()
+                self._thumb_requested.clear()
+                self._apply_filters()
+
+            self._post_ui(_finish)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    # ------------------------------------------------------------------ Filtering & Grid
+
+    def _apply_filters(self) -> None:
+        flt = self._filter_var.get()
+        query = self._search_var.get().strip().lower()
+
+        visible: list[MediaItem] = []
+        for it in self._all_items:
+            if flt == "new" and it.is_duplicate:
+                continue
+            if flt == "photo" and it.media_type == MediaType.VIDEO:
+                continue
+            if flt == "video" and it.media_type != MediaType.VIDEO:
+                continue
+            if query:
+                hay = f"{it.filename} {it.camera_model} {it.taken_at.strftime('%Y-%m-%d')}".lower()
+                if query not in hay:
+                    continue
+            visible.append(it)
+
+        self._visible_items = visible
+        self._rebuild_grid()
+        self._update_counters()
+
+    def _show_empty_state(self, title: str, desc: str) -> None:
+        self._grid_container.pack_forget()
+        self._empty_title_var.set(title)
+        self._empty_desc_var.set(desc)
+        self._empty_frame.pack(fill="both", expand=True)
+
+    def _show_grid_state(self) -> None:
+        self._empty_frame.pack_forget()
+        self._grid_container.pack(fill="both", expand=True)
+
+    def _rebuild_grid(self) -> None:
+        self._grid_build_gen += 1
+        build_gen = self._grid_build_gen
+
+        for w in self._grid_frame.winfo_children():
+            w.destroy()
+        self._cards.clear()
+
+        if not self._all_items and self._active_source is None:
+            self._show_empty_state(
+                "Нет открытого источника",
+                "Подключите SD-карту или камеру по USB, либо выберите папку с фотографиями и видео.",
+            )
+            return
+
+        if not self._visible_items:
+            self._show_empty_state(
+                "Медиафайлы не найдены",
+                "В выбранном источнике или по текущему фильтру ничего не найдено.",
+            )
+            return
+
+        self._show_grid_state()
+        self._focused_item = self._visible_items[0]
+        self._canvas.yview_moveto(0.0)
+        self._refresh_focused_preview()
+
+        self._build_cards_batch(0, build_gen)
+
+    def _build_cards_batch(self, start_idx: int, build_gen: int, batch_size: int = 40) -> None:
+        if self._closing or build_gen != self._grid_build_gen:
+            return
+
+        end_idx = min(len(self._visible_items), start_idx + batch_size)
+        for idx in range(start_idx, end_idx):
+            item = self._visible_items[idx]
+            card = self._create_card(item, seq=idx + 1)
+            self._cards[item.uid] = card
+            row, col = divmod(idx, self._current_cols)
+            card.frame.grid(row=row, column=col, padx=5, pady=5, sticky="n")
+
+        self._request_visible_thumbs()
+        if end_idx < len(self._visible_items):
+            self.after(5, lambda: self._build_cards_batch(end_idx, build_gen, batch_size))
+
+    def _schedule_visible_thumbs(self) -> None:
+        if self._closing:
+            return
+        self._request_visible_thumbs()
+
+    def _request_visible_thumbs(self) -> None:
+        if not self._cards or self._closing:
+            return
+        try:
+            top_y = self._canvas.canvasy(0)
+            view_h = max(600, self._canvas.winfo_height())
+        except tk.TclError:
+            return
+        min_y = top_y - 300
+        max_y = top_y + view_h + 500
+        row_step = 240
+        cols = max(1, self._current_cols)
+        gen = self._scan_generation
+
+        for card in self._cards.values():
+            uid = card.item.uid
+            if uid in self._photo_images or uid in self._thumb_requested:
+                continue
+            est_y = ((card.seq - 1) // cols) * row_step
+            if min_y <= est_y <= max_y:
+                self._thumb_requested.add(uid)
+                self._thumb_pool.submit(self._load_thumb_worker, card.item, gen)
+
+    def _format_card_subfolder(self, item: MediaItem, seq: int) -> str:
+        is_video = item.media_type == MediaType.VIDEO
+        sub_tpl = self.config_obj.video_subfolder_template if is_video else self.config_obj.photo_subfolder_template
+        subfolder = build_relative_subfolder(sub_tpl, item, seq=seq)
+        sub_str = str(subfolder)
+        if not sub_str or sub_str == ".":
+            return "(без подпапки)"
+        return f"{sub_str}/"
+
+    def _format_card_new_name(self, item: MediaItem, seq: int) -> tuple[str, bool]:
+        dest = preview_destination(item, self.config_obj, seq=seq)
+        suffix = f" (+{item.companion.ext})" if item.companion else ""
+        changed = dest.name != item.filename
+        return f"→ {dest.name}{suffix}", changed
+
+    def _refresh_card_new_names(self) -> None:
+        for card in self._cards.values():
+            sub_text = self._format_card_subfolder(card.item, card.seq)
+            card.subfolder_lbl.configure(text=sub_text)
+            text, changed = self._format_card_new_name(card.item, card.seq)
+            fg = PALETTE["accent"] if changed else PALETTE["muted"]
+            card.new_name_lbl.configure(text=text, foreground=fg)
+
+    def _relayout_cards(self) -> None:
+        if not self._visible_items:
+            return
+        for idx, item in enumerate(self._visible_items):
+            card = self._cards.get(item.uid)
+            if card:
+                row, col = divmod(idx, self._current_cols)
+                card.frame.grid(row=row, column=col, padx=5, pady=5, sticky="n")
+
+    def _create_card(self, item: MediaItem, seq: int = 1) -> _CardRef:
+        border_color = PALETTE["accent"] if item.selected else PALETTE["border"]
+        bg_color = PALETTE["accent_soft"] if item.selected else PALETTE["surface"]
+
+        frame = tk.Frame(
+            self._grid_frame,
+            width=_CARD_WIDTH,
+            height=230,
+            background=bg_color,
+            highlightbackground=border_color,
+            highlightthickness=2,
+            padx=5,
+            pady=5,
+        )
+        frame.pack_propagate(False)
+
+        thumb_box = tk.Frame(frame, width=_THUMB_W, height=_THUMB_H, background=PALETTE["thumb_bg"])
+        thumb_box.pack_propagate(False)
+        thumb_box.pack(pady=(0, 5))
+
+        placeholder = "VIDEO" if item.media_type == MediaType.VIDEO else item.badge_label
+        img_lbl = tk.Label(
+            thumb_box,
+            text=placeholder,
+            background=PALETTE["thumb_bg"],
+            foreground=PALETTE["muted"],
+            font=("Sans", 11, "bold"),
+        )
+        img_lbl.pack(fill="both", expand=True)
+
+        # Cached Tk image (viewport loader triggers background decoding on demand)
+        cached_img = self._photo_images.get(item.uid)
+        if cached_img is not None:
+            img_lbl.configure(image=cached_img, text="")
+
+        # Checkbox top-left
+        var = tk.BooleanVar(value=item.selected)
+        chk = tk.Checkbutton(
+            thumb_box,
+            variable=var,
+            background=PALETTE["surface"],
+            activebackground=PALETTE["surface"],
+            foreground=PALETTE["text"],
+            activeforeground=PALETTE["text"],
+            selectcolor=PALETTE["surface"],
+            borderwidth=0,
+            highlightthickness=0,
+            cursor="hand2",
+            command=lambda it=item, v=var: self._on_card_check(it, v),
+        )
+        chk.place(x=4, y=4)
+
+        # Type badge top-right
+        if item.is_paired:
+            badge_bg = PALETTE["badge_pair"]
+        elif item.media_type == MediaType.RAW:
+            badge_bg = PALETTE["badge_raw"]
+        elif item.media_type == MediaType.VIDEO:
+            badge_bg = PALETTE["badge_video"]
+        else:
+            badge_bg = PALETTE["badge_jpg"]
+
+        type_badge = tk.Label(
+            thumb_box,
+            text=item.badge_label,
+            background=badge_bg,
+            foreground="#ffffff",
+            font=("Sans", 8, "bold"),
+            padx=5,
+            pady=1,
+        )
+        type_badge.place(relx=1.0, x=-4, y=4, anchor="ne")
+
+        # Duplicate badge bottom-right
+        dup_badge = tk.Label(
+            thumb_box,
+            text="Скачан",
+            background=PALETTE["badge_dup"],
+            foreground="#ffffff",
+            font=("Sans", 8, "bold"),
+            padx=5,
+            pady=1,
+        )
+        if item.is_duplicate:
+            dup_badge.place(relx=1.0, rely=1.0, x=-4, y=-4, anchor="se")
+
+        name_lbl = tk.Label(
+            frame,
+            text=item.filename,
+            background=bg_color,
+            foreground=PALETTE["text"],
+            font=("Sans", 9, "bold"),
+            anchor="w",
+        )
+        name_lbl.pack(fill="x")
+
+        meta_lbl = tk.Label(
+            frame,
+            text=f"{item.taken_at.strftime('%Y-%m-%d %H:%M')} • {format_bytes(item.total_size)}",
+            background=bg_color,
+            foreground=PALETTE["muted"],
+            font=("Sans", 8),
+            anchor="w",
+        )
+        meta_lbl.pack(fill="x")
+
+        sub_text = self._format_card_subfolder(item, seq)
+        subfolder_lbl = tk.Label(
+            frame,
+            text=sub_text,
+            background=bg_color,
+            foreground=PALETTE["muted"],
+            font=("Sans", 8),
+            anchor="w",
+        )
+        subfolder_lbl.pack(fill="x", pady=(1, 0))
+
+        new_text, is_renamed = self._format_card_new_name(item, seq)
+        new_name_lbl = tk.Label(
+            frame,
+            text=new_text,
+            background=bg_color,
+            foreground=PALETTE["accent"] if is_renamed else PALETTE["muted"],
+            font=("Sans", 8, "bold"),
+            anchor="w",
+        )
+        new_name_lbl.pack(fill="x", pady=(1, 0))
+
+        card_ref = _CardRef(
+            item=item,
+            seq=seq,
+            frame=frame,
+            img_label=img_lbl,
+            var=var,
+            dup_badge=dup_badge,
+            name_lbl=name_lbl,
+            meta_lbl=meta_lbl,
+            subfolder_lbl=subfolder_lbl,
+            new_name_lbl=new_name_lbl,
+        )
+
+        def _focus(_e: tk.Event) -> None:
+            self._focused_item = item
+            self._refresh_focused_preview()
+
+        def _toggle_dbl(_e: tk.Event) -> None:
+            item.selected = not item.selected
+            var.set(item.selected)
+            self._sync_card_visual(card_ref)
+            self._update_counters()
+
+        for widget in (frame, thumb_box, img_lbl, name_lbl, meta_lbl, subfolder_lbl, new_name_lbl, type_badge, dup_badge):
+            widget.bind("<Button-1>", _focus, add="+")
+            widget.bind("<Double-Button-1>", _toggle_dbl, add="+")
+            self._bind_mousewheel(widget)
+
+        return card_ref
+
+    def _sync_card_visual(self, card: _CardRef) -> None:
+        item = card.item
+        border_color = PALETTE["accent"] if item.selected else PALETTE["border"]
+        bg_color = PALETTE["accent_soft"] if item.selected else PALETTE["surface"]
+        card.frame.configure(background=bg_color, highlightbackground=border_color)
+        card.name_lbl.configure(background=bg_color)
+        card.meta_lbl.configure(background=bg_color)
+        card.subfolder_lbl.configure(background=bg_color)
+        card.new_name_lbl.configure(background=bg_color)
+        card.var.set(item.selected)
+        if item.is_duplicate:
+            card.dup_badge.place(relx=1.0, rely=1.0, x=-4, y=-4, anchor="se")
+        else:
+            card.dup_badge.place_forget()
+
+    def _load_thumb_worker(self, item: MediaItem, gen: int) -> None:
+        if gen != self._scan_generation or self._closing:
+            return
+        jpeg_bytes = self.thumbs.get_thumbnail_bytes(item)
+        if not jpeg_bytes or gen != self._scan_generation:
+            return
+        try:
+            ppm_bytes = jpeg_bytes_to_tk_ppm(jpeg_bytes, (_THUMB_W, _THUMB_H))
+        except Exception:
+            return
+
+        def _apply() -> None:
+            if gen != self._scan_generation or self._closing:
+                return
+            try:
+                tk_img = tk.PhotoImage(data=ppm_bytes)
+            except tk.TclError:
+                return
+            self._photo_images[item.uid] = tk_img
+            card = self._cards.get(item.uid)
+            if card and card.img_label.winfo_exists():
+                card.img_label.configure(image=tk_img, text="")
+
+        self._post_ui(_apply)
+
+    def _on_card_check(self, item: MediaItem, var: tk.BooleanVar) -> None:
+        item.selected = var.get()
+        self._focused_item = item
+        card = self._cards.get(item.uid)
+        if card:
+            self._sync_card_visual(card)
+        self._update_counters()
+
+    def _on_space_pressed(self, event: tk.Event) -> None:
+        # Don't intercept spacebar inside Entry/Combobox widgets
+        if isinstance(event.widget, (tk.Entry, ttk.Entry, ttk.Combobox, tk.Text)):
+            return
+        if self._focused_item is None:
+            return
+        self._focused_item.selected = not self._focused_item.selected
+        card = self._cards.get(self._focused_item.uid)
+        if card:
+            self._sync_card_visual(card)
+        self._update_counters()
+
+    def _set_selection_mode(self, mode: str) -> None:
+        for item in self._visible_items:
+            if mode == "all":
+                item.selected = True
+            elif mode == "none":
+                item.selected = False
+            elif mode == "new":
+                item.selected = not item.is_duplicate
+            card = self._cards.get(item.uid)
+            if card:
+                self._sync_card_visual(card)
+        self._update_counters()
+
+    def _update_counters(self) -> None:
+        total = len(self._all_items)
+        new_cnt = sum(1 for i in self._all_items if not i.is_duplicate)
+        photo_cnt = sum(1 for i in self._all_items if i.media_type != MediaType.VIDEO)
+        video_cnt = sum(1 for i in self._all_items if i.media_type == MediaType.VIDEO)
+
+        counts = {"all": total, "new": new_cnt, "photo": photo_cnt, "video": video_cnt}
+        for key, rb in self._filter_buttons.items():
+            rb.configure(text=f"{self._filter_labels_base[key]} ({counts[key]})")
+
+        selected = [i for i in self._all_items if i.selected]
+        sel_cnt = len(selected)
+        sel_bytes = sum(i.total_size for i in selected)
+
+        self._selected_stats_var.set(
+            f"Выбрано: {sel_cnt} ({format_bytes(sel_bytes)})" if sel_cnt else "Выбрано: 0"
+        )
+        self._stats_var.set(f"Всего: {total} • Новых: {new_cnt}")
+
+        if sel_cnt > 0 and not self._is_busy:
+            self._import_btn.configure(text=f"Импортировать ({sel_cnt})", state="normal")
+            self._mark_dup_btn.configure(state="normal")
+        else:
+            self._import_btn.configure(text="Импортировать", state="disabled")
+            self._mark_dup_btn.configure(state="disabled")
+
+        self._refresh_focused_preview()
+
+    def _refresh_focused_preview(self) -> None:
+        it = self._focused_item
+        if it is None:
+            self._item_info_var.set("Нажмите на карточку для просмотра пути • Двойной клик или Пробел — отметить")
+            self._dest_preview_var.set("")
+            return
+
+        parts = [it.filename, format_bytes(it.total_size), it.taken_at.strftime("%Y-%m-%d %H:%M")]
+        if it.camera_model:
+            parts.append(it.camera_model)
+        if it.is_duplicate:
+            parts.append("уже скачан")
+        self._item_info_var.set(" • ".join(parts))
+
+        dest = preview_destination(it, self.config_obj)
+        suffix = f" (+ {it.companion.ext})" if it.companion else ""
+        self._dest_preview_var.set(f"→ {dest}{suffix}")
+
+    def _update_dest_summary(self) -> None:
+        self._dest_summary_var.set(f"Куда: {self.config_obj.photo_dest_dir}")
+
+    # ------------------------------------------------------------------ Import
+
+    def _on_reimport_toggled(self) -> None:
+        self.config_obj.skip_duplicates = not self._reimport_var.get()
+        self.config_obj.save()
+
+    def _on_mark_downloaded_clicked(self) -> None:
+        if self._is_busy or not self._all_items:
+            return
+        selected = [i for i in self._all_items if i.selected]
+        if not selected:
+            return
+        confirmed = messagebox.askyesno(
+            "Отметить как загруженные",
+            f"Отметить выбранные элементы ({len(selected)}) в истории как уже загруженные?\n"
+            "Файлы не будут копироваться, но в дальнейшем будут помечаться как «Скачан».",
+            parent=self,
+        )
+        if not confirmed:
+            return
+
+        self._apply_mark_downloaded(selected)
+
+    def _apply_mark_downloaded(self, items_to_mark: list[MediaItem]) -> None:
+        mark_items_as_imported(items_to_mark, history=self.history)
+        if self._filter_var.get() == "new":
+            self._apply_filters()
+            return
+        for card in self._cards.values():
+            self._sync_card_visual(card)
+        self._update_counters()
+
+    def _on_import_clicked(self) -> None:
+        if self._is_busy or not self._all_items:
+            return
+        selected = [i for i in self._all_items if i.selected]
+        if not selected:
+            return
+
+        force_reimport = self._reimport_var.get()
+        if self.config_obj.skip_duplicates and not force_reimport and all(i.is_duplicate for i in selected):
+            confirmed = messagebox.askyesno(
+                "Повторная загрузка",
+                f"Все выбранные файлы ({len(selected)}) уже были импортированы ранее.\n"
+                "Загрузить их повторно?",
+                parent=self,
+            )
+            if not confirmed:
+                return
+            force_reimport = True
+
+        custom_label = ""
+        active_templates: list[str] = []
+        if any(i.media_type != MediaType.VIDEO for i in selected):
+            active_templates.extend((self.config_obj.photo_subfolder_template, self.config_obj.photo_filename_template))
+        if any(i.media_type == MediaType.VIDEO for i in selected):
+            active_templates.extend((self.config_obj.video_subfolder_template, self.config_obj.video_filename_template))
+
+        if template_uses_label(*active_templates):
+            dlg = LabelPromptDialog(
+                parent=self,
+                config=self.config_obj,
+                sample_item=selected[0],
+                initial_label=self.config_obj.last_custom_label,
+            )
+            self.wait_window(dlg)
+            if dlg.result is None:
+                return
+            custom_label = dlg.result
+            self.config_obj.last_custom_label = custom_label
+            if custom_label:
+                self.config_obj.add_custom_label(custom_label)
+            self.config_obj.save()
+
+        self._is_busy = True
+        self._import_btn.configure(state="disabled")
+        self._import_cancel = threading.Event()
+        cancel = self._import_cancel
+        gphoto_port = self._active_source.gphoto_port if self._active_source else None
+
+        self._show_progress("Подготовка к импорту…", 0.0, indeterminate=False)
+
+        def _on_prog(prog: ImportProgress) -> None:
+            def _ui() -> None:
+                msg, pct = self._format_import_status(prog)
+                self._show_progress(msg, pct, indeterminate=False)
+
+            self._post_ui(_ui)
+
+        def _worker() -> None:
+            summary: ImportSummary | None = None
+            err_msg: str | None = None
+            try:
+                summary = run_import(
+                    self._all_items,
+                    config=self.config_obj,
+                    history=self.history,
+                    exiftool=self.exiftool,
+                    gphoto_port=gphoto_port,
+                    force_reimport=force_reimport,
+                    custom_label=custom_label,
+                    cancel=cancel,
+                    on_progress=_on_prog,
+                )
+            except Exception as exc:
+                err_msg = str(exc) or exc.__class__.__name__
+
+            def _done() -> None:
+                self._is_busy = False
+                self._import_cancel = None
+                self._hide_progress()
+
+                if err_msg or summary is None:
+                    messagebox.showerror("Ошибка импорта", err_msg or "Неизвестная ошибка", parent=self)
+                    self._update_counters()
+                    return
+
+                for card in self._cards.values():
+                    self._sync_card_visual(card)
+                self._update_counters()
+
+                parts = [f"Импортировано: {summary.imported_count}"]
+                if summary.skipped_duplicates:
+                    parts.append(f"дубликатов пропущено: {summary.skipped_duplicates}")
+                if summary.skipped_collisions:
+                    parts.append(f"совпадений пропущено: {summary.skipped_collisions}")
+                if summary.failed_count:
+                    parts.append(f"ошибок: {summary.failed_count}")
+                if summary.cancelled:
+                    parts.append("прервано")
+
+                msg = " • ".join(parts)
+                if summary.errors:
+                    messagebox.showwarning(
+                        "Импорт завершён с ошибками",
+                        f"{msg}\n\n" + "\n".join(summary.errors[:10]),
+                        parent=self,
+                    )
+                else:
+                    messagebox.showinfo("Импорт завершён", msg, parent=self)
+
+            self._post_ui(_done)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_cancel_op_clicked(self) -> None:
+        if self._scan_cancel:
+            self._scan_cancel.set()
+        if self._import_cancel:
+            self._import_cancel.set()
+
+    # ------------------------------------------------------------------ Progress, Settings, Close
+
+    def _format_import_status(self, prog: ImportProgress) -> tuple[str, float]:
+        if prog.total_bytes > 0:
+            pct = min(100.0, prog.bytes_copied / prog.total_bytes * 100.0)
+        elif prog.total_files > 0:
+            pct = min(100.0, prog.copied_files / prog.total_files * 100.0)
+        else:
+            pct = 0.0
+
+        speed_str = f"{format_bytes(int(prog.speed_bps))}/с" if prog.speed_bps > 0 else "—"
+        eta_str = format_eta(prog.eta_seconds)
+        msg = (
+            f"Скопировано: {prog.copied_files} / {prog.total_files}"
+            f" • {speed_str}"
+            f" • Осталось: {eta_str}"
+            f" • {prog.current_filename}"
+        )
+        return msg, pct
+
+    def _show_progress(self, text: str, percent: float, *, indeterminate: bool) -> None:
+        self._progress_text_var.set(text)
+        if indeterminate:
+            self._progress_bar.configure(mode="indeterminate")
+            self._progress_bar.start(12)
+        else:
+            self._progress_bar.stop()
+            self._progress_bar.configure(mode="determinate", value=max(0.0, min(100.0, percent)))
+        if self._status_idle_frame.winfo_ismapped():
+            self._status_idle_frame.pack_forget()
+        if not self._status_busy_frame.winfo_ismapped():
+            self._status_busy_frame.pack(fill="x")
+
+    def _hide_progress(self) -> None:
+        self._progress_bar.stop()
+        if self._status_busy_frame.winfo_ismapped():
+            self._status_busy_frame.pack_forget()
+        if not self._status_idle_frame.winfo_ismapped():
+            self._status_idle_frame.pack(fill="x")
+
+    def _theme_button_label(self) -> str:
+        return "Светлая тема" if self.config_obj.theme == "dark" else "Тёмная тема"
+
+    def _on_toggle_theme(self) -> None:
+        self.config_obj.theme = "light" if self.config_obj.theme == "dark" else "dark"
+        self.config_obj.save()
+        self.apply_current_theme()
+
+    def apply_current_theme(self) -> None:
+        apply_theme(self, self.config_obj.theme)
+        self._theme_btn.configure(text=self._theme_button_label())
+        self._sum_card.configure(background=PALETTE["surface"], highlightbackground=PALETTE["border"])
+        self._sum_sel_lbl.configure(background=PALETTE["surface"], foreground=PALETTE["text"])
+        self._sum_stats_lbl.configure(background=PALETTE["surface"], foreground=PALETTE["muted"])
+        self._sum_dest_lbl.configure(background=PALETTE["surface"], foreground=PALETTE["muted"])
+        self._canvas.configure(background=PALETTE["bg"])
+        self._apply_sources(self._sources)
+        self._rebuild_recent_list()
+        self._rebuild_grid()
+
+    def _on_settings_clicked(self) -> None:
+        prev_pair = self.config_obj.pair_raw_jpeg
+        prev_cam_only = self.config_obj.scan_camera_folders_only
+        prev_ignore_sys = self.config_obj.ignore_system_and_hidden_dirs
+        prev_hist = self.history.count()
+        prev_theme = self.config_obj.theme
+
+        def _changed() -> None:
+            nonlocal prev_pair, prev_cam_only, prev_ignore_sys, prev_hist, prev_theme
+            self._reimport_var.set(not self.config_obj.skip_duplicates)
+            self._update_dest_summary()
+            self._refresh_focused_preview()
+            self._refresh_card_new_names()
+            if self.config_obj.theme != prev_theme:
+                prev_theme = self.config_obj.theme
+                self.apply_current_theme()
+            cur_hist = self.history.count()
+            if cur_hist == 0 and prev_hist > 0:
+                for it in self._all_items:
+                    it.is_duplicate = False
+                    it.duplicate_dest = ""
+                self._apply_filters()
+            prev_hist = cur_hist
+
+            need_rescan = (
+                self.config_obj.pair_raw_jpeg != prev_pair
+                or self.config_obj.scan_camera_folders_only != prev_cam_only
+                or self.config_obj.ignore_system_and_hidden_dirs != prev_ignore_sys
+            )
+            if need_rescan:
+                prev_pair = self.config_obj.pair_raw_jpeg
+                prev_cam_only = self.config_obj.scan_camera_folders_only
+                prev_ignore_sys = self.config_obj.ignore_system_and_hidden_dirs
+                if self._active_source and not self._is_busy:
+                    self._start_scan(self._active_source)
+
+        SettingsDialog(
+            parent=self,
+            config=self.config_obj,
+            history=self.history,
+            on_changed=_changed,
+        )
+
+    def _on_open_dest_clicked(self) -> None:
+        dest = Path(self.config_obj.photo_dest_dir).expanduser()
+        dest.mkdir(parents=True, exist_ok=True)
+        opener = shutil.which("xdg-open")
+        if opener:
+            subprocess.Popen([opener, str(dest)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            messagebox.showinfo("Папка назначения", str(dest), parent=self)
+
+    def _on_close(self) -> None:
+        self._closing = True
+        w = self.winfo_width()
+        h = self.winfo_height()
+        if w > 300 and h > 300:
+            self.config_obj.window_width = w
+            self.config_obj.window_height = h
+            self.config_obj.save()
+
+        if self._scan_cancel:
+            self._scan_cancel.set()
+        if self._import_cancel:
+            self._import_cancel.set()
+        self._thumb_pool.shutdown(wait=False, cancel_futures=True)
+        self.destroy()

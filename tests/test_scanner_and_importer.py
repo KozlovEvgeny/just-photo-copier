@@ -1,0 +1,313 @@
+"""End-to-end tests for scanning, RAW+JPEG pairing, importing, and duplicate skipping."""
+
+from pathlib import Path
+
+from PIL import Image
+
+from just_photo_copier.config import AppConfig
+from just_photo_copier.devices import format_eta
+from just_photo_copier.history import HistoryDB
+from just_photo_copier.importer import ImportProgress, mark_items_as_imported, run_import
+from just_photo_copier.metadata import ExifToolSession
+from just_photo_copier.models import MediaSource, MediaType, SourceType
+from just_photo_copier.scanner import scan_source
+
+
+def _make_jpeg(path: Path, dt: str, color: tuple[int, int, int] = (200, 100, 50)) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    img = Image.new("RGB", (100, 80), color=color)
+    exif = img.getexif()
+    exif[36867] = dt
+    exif[272] = "TestCam"
+    img.save(path, exif=exif)
+
+
+def test_scan_pair_import_and_skip_duplicates(tmp_path: Path) -> None:
+    card = tmp_path / "SD_CARD" / "DCIM" / "100CANON"
+    card.mkdir(parents=True)
+
+    # Paired RAW + JPEG
+    _make_jpeg(card / "IMG_0001.JPG", "2026:03:10 11:22:33", (255, 0, 0))
+    (card / "IMG_0001.CR3").write_bytes(b"RAWDATA_0001" * 100)
+
+    # Standalone JPEG
+    _make_jpeg(card / "IMG_0002.JPG", "2026:03:11 12:00:00", (0, 255, 0))
+
+    # Video file
+    (card / "CLIP_0003.MP4").write_bytes(b"MP4DATA_0003" * 200)
+
+    # Ignored file
+    (card / "README.TXT").write_text("ignore me", encoding="utf-8")
+
+    dest = tmp_path / "Pictures"
+    cfg = AppConfig(
+        photo_dest_dir=str(dest),
+        photo_subfolder_template="{YYYY}/{YYYY}-{MM}-{DD}",
+        photo_filename_template="{orig}",
+        video_subfolder_template="{YYYY}/{YYYY}-{MM}-{DD}",
+        video_filename_template="{orig}",
+        pair_raw_jpeg=True,
+        skip_duplicates=True,
+    )
+    history = HistoryDB(tmp_path / "history.db")
+    exiftool = ExifToolSession()
+
+    try:
+        source = MediaSource(
+            id="folder:card",
+            name="SD_CARD",
+            subtitle=str(card),
+            source_type=SourceType.FOLDER,
+            path=tmp_path / "SD_CARD",
+        )
+        items = scan_source(source, exiftool=exiftool, history=history, pair_raw_jpeg=True)
+        assert len(items) == 3  # 1 paired RAW+JPG, 1 JPG, 1 MP4
+
+        paired = [i for i in items if i.is_paired]
+        assert len(paired) == 1
+        assert paired[0].badge_label == "RAW+JPG"
+        # Companion JPEG shares EXIF date 2026-03-10 with RAW
+        assert paired[0].taken_at.year == 2026
+        assert paired[0].taken_at.month == 3
+        assert paired[0].taken_at.day == 10
+
+        videos = [i for i in items if i.media_type == MediaType.VIDEO]
+        assert len(videos) == 1
+
+        summary = run_import(items, config=cfg, history=history, exiftool=exiftool)
+        assert summary.imported_count == 4  # CR3 + JPG + JPG + MP4
+        assert summary.failed_count == 0
+        assert (dest / "2026" / "2026-03-10" / "IMG_0001.CR3").exists()
+        assert (dest / "2026" / "2026-03-10" / "IMG_0001.JPG").exists()
+        assert (dest / "2026" / "2026-03-11" / "IMG_0002.JPG").exists()
+
+        # Re-scan must mark all items as duplicates and deselected by default
+        rescan = scan_source(source, exiftool=exiftool, history=history, pair_raw_jpeg=True)
+        assert len(rescan) == 3
+        assert all(i.is_duplicate for i in rescan)
+        assert all(not i.selected for i in rescan)
+
+        # Even if user selects them again, skip_duplicates=True skips them
+        for i in rescan:
+            i.selected = True
+        summary2 = run_import(rescan, config=cfg, history=history, exiftool=exiftool)
+        assert summary2.imported_count == 0
+        assert summary2.skipped_duplicates == 4
+
+        # With force_reimport=True (or skip_duplicates=False), already-imported files can be re-downloaded
+        for i in rescan:
+            i.selected = True
+        summary3 = run_import(rescan, config=cfg, history=history, exiftool=exiftool, force_reimport=True)
+        assert summary3.imported_count == 4
+        assert summary3.skipped_duplicates == 0
+        assert (dest / "2026" / "2026-03-11" / "IMG_0002_1.JPG").exists()
+    finally:
+        exiftool.close()
+        history.close()
+
+
+def test_mark_items_as_imported(tmp_path: Path) -> None:
+    card = tmp_path / "SD_CARD" / "DCIM"
+    _make_jpeg(card / "IMG_0010.JPG", "2026:05:01 10:00:00", (10, 20, 30))
+    (card / "IMG_0010.CR3").write_bytes(b"RAWDATA_0010" * 50)
+    _make_jpeg(card / "IMG_0011.JPG", "2026:05:01 10:05:00", (40, 50, 60))
+
+    history = HistoryDB(tmp_path / "history.db")
+    exiftool = ExifToolSession()
+    try:
+        source = MediaSource(
+            id="folder:card",
+            name="SD_CARD",
+            subtitle=str(card),
+            source_type=SourceType.FOLDER,
+            path=tmp_path / "SD_CARD",
+        )
+        items = scan_source(source, exiftool=exiftool, history=history, pair_raw_jpeg=True)
+        assert len(items) == 2
+
+        # Select only the paired item to mark as already downloaded
+        items[0].selected = True
+        items[1].selected = False
+        marked = mark_items_as_imported(items, history=history)
+        assert marked == 2  # CR3 + JPG
+        assert items[0].is_duplicate is True
+        assert items[0].selected is False
+        assert items[1].is_duplicate is False
+
+        # Re-scanning sees the marked pair as already downloaded
+        rescan = scan_source(source, exiftool=exiftool, history=history, pair_raw_jpeg=True)
+        by_name = {i.stem: i for i in rescan}
+        assert by_name["IMG_0010"].is_duplicate is True
+        assert by_name["IMG_0010"].selected is False
+        assert by_name["IMG_0011"].is_duplicate is False
+        assert by_name["IMG_0011"].selected is True
+    finally:
+        exiftool.close()
+        history.close()
+
+
+def test_device_camera_folders_and_system_hidden_filters(tmp_path: Path) -> None:
+    card = tmp_path / "SD_CARD"
+    _make_jpeg(card / "DCIM" / "100MSDCF" / "DSC0001.JPG", "2026:06:01 10:00:00", (10, 20, 30))
+    (card / "PRIVATE" / "M4ROOT" / "CLIP").mkdir(parents=True)
+    (card / "PRIVATE" / "M4ROOT" / "CLIP" / "C0001.MP4").write_bytes(b"MP4" * 50)
+    # System/thumbnail folder inside M4ROOT must be ignored when ignore_system_hidden=True
+    _make_jpeg(card / "PRIVATE" / "M4ROOT" / "THMBNL" / "C0001T01.JPG", "2026:06:01 10:00:00", (90, 90, 90))
+    # Hidden folder inside DCIM
+    _make_jpeg(card / "DCIM" / ".thumbnails" / "thumb.jpg", "2026:06:01 10:00:00", (50, 50, 50))
+    # Non-camera folders and system folders at root
+    _make_jpeg(card / "Wallpapers" / "wall.jpg", "2026:06:01 10:00:00", (70, 80, 90))
+    _make_jpeg(card / ".Trash-1000" / "trashed.jpg", "2026:06:01 10:00:00", (80, 80, 80))
+    _make_jpeg(card / "System Volume Information" / "sys.jpg", "2026:06:01 10:00:00", (80, 80, 80))
+    _make_jpeg(card / "Android" / "data" / "app.jpg", "2026:06:01 10:00:00", (80, 80, 80))
+
+    history = HistoryDB(tmp_path / "history.db")
+    exiftool = ExifToolSession()
+    try:
+        mount_src = MediaSource(
+            id="mount:card",
+            name="SD_CARD",
+            subtitle=str(card),
+            source_type=SourceType.MOUNT,
+            path=card,
+        )
+
+        # Default: camera_folders_only=True, ignore_system_hidden=True
+        default_items = scan_source(
+            mount_src,
+            exiftool=exiftool,
+            history=history,
+            camera_folders_only=True,
+            ignore_system_hidden=True,
+        )
+        assert {i.filename for i in default_items} == {"DSC0001.JPG", "C0001.MP4"}
+
+        # camera_folders_only=False, ignore_system_hidden=True -> includes Wallpapers, still ignores system/hidden
+        all_non_sys = scan_source(
+            mount_src,
+            exiftool=exiftool,
+            history=history,
+            camera_folders_only=False,
+            ignore_system_hidden=True,
+        )
+        assert {i.filename for i in all_non_sys} == {"DSC0001.JPG", "C0001.MP4", "wall.jpg"}
+
+        # camera_folders_only=False, ignore_system_hidden=False -> includes everything
+        everything = scan_source(
+            mount_src,
+            exiftool=exiftool,
+            history=history,
+            camera_folders_only=False,
+            ignore_system_hidden=False,
+        )
+        assert {i.filename for i in everything} == {
+            "DSC0001.JPG",
+            "C0001.MP4",
+            "C0001T01.JPG",
+            "thumb.jpg",
+            "wall.jpg",
+            "trashed.jpg",
+            "sys.jpg",
+            "app.jpg",
+        }
+
+        # MTP phone nested storage container ("Internal shared storage/DCIM")
+        mtp_root = tmp_path / "MTP_PHONE"
+        _make_jpeg(mtp_root / "Internal shared storage" / "DCIM" / "Camera" / "PXL_1.JPG", "2026:06:01 11:00:00")
+        _make_jpeg(mtp_root / "Internal shared storage" / "Download" / "meme.jpg", "2026:06:01 11:00:00")
+        mtp_src = MediaSource(
+            id="gvfs:phone",
+            name="Pixel",
+            subtitle=str(mtp_root),
+            source_type=SourceType.GVFS,
+            path=mtp_root,
+        )
+        mtp_items = scan_source(
+            mtp_src,
+            exiftool=exiftool,
+            history=history,
+            camera_folders_only=True,
+            ignore_system_hidden=True,
+        )
+        assert [i.filename for i in mtp_items] == ["PXL_1.JPG"]
+    finally:
+        exiftool.close()
+        history.close()
+
+
+def test_import_with_custom_label_and_empty_label(tmp_path: Path) -> None:
+    card = tmp_path / "CARD"
+    _make_jpeg(card / "IMG_1.JPG", "2026:07:15 12:00:00", (10, 20, 30))
+    _make_jpeg(card / "IMG_2.JPG", "2026:07:15 12:05:00", (40, 50, 60))
+
+    dest = tmp_path / "Out"
+    cfg = AppConfig(
+        photo_dest_dir=str(dest),
+        photo_subfolder_template="{YYYY}/{YYYY}-{MM}-{DD}_{label}",
+        photo_filename_template="{orig}",
+    )
+    history = HistoryDB(tmp_path / "history.db")
+    exiftool = ExifToolSession()
+    try:
+        src = MediaSource(id="folder:c", name="CARD", subtitle=str(card), source_type=SourceType.FOLDER, path=card)
+        items = scan_source(src, exiftool=exiftool, history=history)
+        items[1].selected = False
+
+        # Import first file with label
+        sum1 = run_import(items, config=cfg, history=history, exiftool=exiftool, custom_label="Кавказ")
+        assert sum1.imported_count == 1
+        assert (dest / "2026" / "2026-07-15_Кавказ" / "IMG_1.JPG").exists()
+
+        # Import second file with empty label -> separator '_' removed cleanly
+        items[1].selected = True
+        sum2 = run_import(items, config=cfg, history=history, exiftool=exiftool, custom_label="")
+        assert sum2.imported_count == 1
+        assert (dest / "2026" / "2026-07-15" / "IMG_2.JPG").exists()
+    finally:
+        exiftool.close()
+        history.close()
+
+
+def test_import_burst_series_renaming(tmp_path: Path) -> None:
+    card = tmp_path / "BURST_CARD"
+    _make_jpeg(card / "IMG_2450_1.JPG", "2026:08:01 15:00:00", (10, 10, 10))
+    _make_jpeg(card / "IMG_2450_2.JPG", "2026:08:01 15:00:00", (20, 20, 20))
+    _make_jpeg(card / "IMG_2450_03.JPG", "2026:08:01 15:00:00", (30, 30, 30))
+
+    dest = tmp_path / "Out"
+    cfg = AppConfig(
+        photo_dest_dir=str(dest),
+        photo_subfolder_template="{YYYY}-{MM}-{DD}",
+        photo_filename_template="{YYYY}{MM}{DD}_{HH}{mm}{ss}_{num}",
+    )
+    history = HistoryDB(tmp_path / "history.db")
+    exiftool = ExifToolSession()
+    try:
+        src = MediaSource(id="folder:b", name="BURST", subtitle=str(card), source_type=SourceType.FOLDER, path=card)
+        items = scan_source(src, exiftool=exiftool, history=history)
+        progress_events: list[ImportProgress] = []
+        summary = run_import(
+            items,
+            config=cfg,
+            history=history,
+            exiftool=exiftool,
+            on_progress=progress_events.append,
+        )
+        assert summary.imported_count == 3
+        assert (dest / "2026-08-01" / "20260801_150000_2450-1.JPG").exists()
+        assert (dest / "2026-08-01" / "20260801_150000_2450-2.JPG").exists()
+        assert (dest / "2026-08-01" / "20260801_150000_2450-03.JPG").exists()
+
+        assert progress_events
+        last = progress_events[-1]
+        assert last.copied_files == 3
+        assert last.total_files == 3
+        assert last.speed_bps > 0
+        assert last.eta_seconds == 0.0
+        assert format_eta(None) == "расчёт…"
+        assert format_eta(12.2) == "12 сек"
+        assert format_eta(135.0) == "2 мин 15 сек"
+        assert format_eta(3665.0) == "1 ч 01 мин"
+    finally:
+        exiftool.close()
+        history.close()
