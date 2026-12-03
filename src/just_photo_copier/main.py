@@ -5,19 +5,22 @@ from __future__ import annotations
 import argparse
 import sys
 
+from .config import AppConfig
+from .i18n import set_locale, tr
 from .ui.app import run_app
 
 
 def main(argv: list[str] | None = None) -> int:
+    set_locale(AppConfig.load().language)
     parser = argparse.ArgumentParser(
         prog="just-photo-copier",
-        description="Лёгкий импортёр фото, RAW и видео на Tkinter (аналог Rapid Photo Downloader)",
+        description=tr("cli.description"),
     )
     parser.add_argument(
         "folder",
         nargs="?",
         default=None,
-        help="Необязательная папка источника для автоматического сканирования при запуске",
+        help=tr("cli.folder_help"),
     )
     args = parser.parse_args(argv)
     return run_app(initial_folder=args.folder)

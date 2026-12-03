@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Callable
 
 from .history import HistoryDB, compute_quick_hash
+from .i18n import tr
 from .metadata import ExifToolSession, extract_orig_number
 from .models import MediaItem, MediaSource, MediaType, SourceType, classify_extension
 
@@ -211,7 +212,7 @@ def _scan_gphoto2(
         return []
 
     if on_progress:
-        on_progress("Чтение списка файлов с камеры…", 0, 0)
+        on_progress(tr("scan.reading_camera_list"), 0, 0)
 
     try:
         res = subprocess.run(
@@ -315,7 +316,7 @@ def scan_source(
         return []
 
     if on_progress:
-        on_progress("Поиск медиафайлов…", 0, 0)
+        on_progress(tr("scan.searching_media"), 0, 0)
 
     is_device = source.source_type in (SourceType.MOUNT, SourceType.GVFS)
     if is_device and camera_folders_only:
@@ -338,7 +339,7 @@ def scan_source(
         return []
 
     if on_progress:
-        on_progress(f"Чтение EXIF ({total} файлов)…", 0, total)
+        on_progress(tr("scan.reading_exif", total=total), 0, total)
 
     meta_map = exiftool.extract_batch(paths)
     if stop.is_set():
@@ -412,7 +413,7 @@ def scan_source(
         )
 
         if on_progress and (idx % 25 == 0 or idx == total):
-            on_progress(f"Проверка дубликатов: {idx} / {total}", idx, total)
+            on_progress(tr("scan.checking_duplicates", idx=idx, total=total), idx, total)
 
     if pair_raw_jpeg:
         return pair_raw_and_jpeg(items)

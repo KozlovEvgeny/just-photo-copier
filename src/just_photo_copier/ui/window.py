@@ -17,6 +17,7 @@ from .. import APP_NAME
 from ..config import AppConfig
 from ..devices import discover_all_sources, format_bytes, format_eta, mount_block_device
 from ..history import HistoryDB
+from ..i18n import tr
 from ..importer import ImportProgress, ImportSummary, mark_items_as_imported, run_import
 from ..metadata import ExifToolSession
 from ..models import MediaItem, MediaSource, MediaType, SourceType
@@ -71,7 +72,7 @@ class LabelPromptDialog(tk.Toplevel):
         initial_label: str = "",
     ) -> None:
         super().__init__(parent)
-        self.title("Пользовательская метка")
+        self.title(tr("label_dlg.title"))
         self.configure(background=PALETTE["bg"])
         self.resizable(False, False)
         self.transient(parent)
@@ -87,12 +88,12 @@ class LabelPromptDialog(tk.Toplevel):
 
         ttk.Label(
             outer,
-            text="Введите пользовательскую метку для поля {label} в шаблоне:",
+            text=tr("label_dlg.prompt"),
             font=("Sans", 10, "bold"),
         ).pack(anchor="w")
         ttk.Label(
             outer,
-            text="Если оставить поле пустым, метка и разделитель перед ней будут пропущены.",
+            text=tr("label_dlg.hint"),
             style="Muted.TLabel",
         ).pack(anchor="w", pady=(2, 10))
 
@@ -134,15 +135,15 @@ class LabelPromptDialog(tk.Toplevel):
         btns.pack(fill="x")
         self._reset_btn = ttk.Button(
             btns,
-            text="Сбросить историю",
+            text=tr("label_dlg.reset_history"),
             state="normal" if self._config.custom_label_history else "disabled",
             command=self._on_reset_history,
         )
         self._reset_btn.pack(side="left")
 
-        ttk.Button(btns, text="Отмена", command=self._cancel).pack(side="right", padx=(6, 0))
-        ttk.Button(btns, text="Без метки", command=self._skip_label).pack(side="right", padx=(6, 0))
-        ttk.Button(btns, text="Продолжить", style="Accent.TButton", command=self._confirm).pack(side="right")
+        ttk.Button(btns, text=tr("common.cancel"), command=self._cancel).pack(side="right", padx=(6, 0))
+        ttk.Button(btns, text=tr("label_dlg.without_label"), command=self._skip_label).pack(side="right", padx=(6, 0))
+        ttk.Button(btns, text=tr("label_dlg.continue"), style="Accent.TButton", command=self._confirm).pack(side="right")
 
         self._entry.bind("<Down>", self._on_entry_down)
         self._entry.bind("<Return>", lambda _e: self._confirm())
@@ -226,8 +227,8 @@ class LabelPromptDialog(tk.Toplevel):
 
     def _on_reset_history(self) -> None:
         confirmed = messagebox.askyesno(
-            "Сбросить историю меток?",
-            "Удалить все ранее введённые пользовательские метки?",
+            tr("label_dlg.confirm_reset_title"),
+            tr("label_dlg.confirm_reset_body"),
             parent=self,
         )
         if not confirmed:
@@ -250,7 +251,7 @@ class LabelPromptDialog(tk.Toplevel):
             seq=1,
             custom_label=self._label_var.get(),
         )
-        self._preview_var.set(f"Пример пути: {dest}")
+        self._preview_var.set(tr("label_dlg.preview", path=dest))
 
     def _confirm(self) -> None:
         self.result = self._label_var.get().strip()
@@ -362,31 +363,31 @@ class MainWindow(tk.Tk):
         # Header
         top = ttk.Frame(sb, style="Sidebar.TFrame")
         top.pack(fill="x", pady=(0, 8))
-        ttk.Label(top, text="Источники", style="Sidebar.TLabel", font=("Sans", 12, "bold")).pack(side="left")
+        ttk.Label(top, text=tr("main.sidebar.title"), style="Sidebar.TLabel", font=("Sans", 12, "bold")).pack(side="left")
         ref_btn = ttk.Button(top, text="↻", width=3, command=self._refresh_sources)
         ref_btn.pack(side="right")
-        ToolTip(ref_btn, "Обновить список устройств и камер")
+        ToolTip(ref_btn, tr("main.sidebar.refresh_tip"))
 
         # Devices & Cameras
-        ttk.Label(sb, text="УСТРОЙСТВА И КАМЕРЫ", style="Section.TLabel").pack(anchor="w", pady=(4, 4))
+        ttk.Label(sb, text=tr("main.sidebar.devices_hdr"), style="Section.TLabel").pack(anchor="w", pady=(4, 4))
         self._devices_container = ttk.Frame(sb, style="Sidebar.TFrame")
         self._devices_container.pack(fill="x", pady=(0, 8))
 
         # Folders
-        ttk.Label(sb, text="ПАПКИ", style="Section.TLabel").pack(anchor="w", pady=(6, 4))
-        ttk.Button(sb, text="Выбрать папку…", command=self._choose_source_folder).pack(fill="x", pady=(0, 4))
+        ttk.Label(sb, text=tr("main.sidebar.folders_hdr"), style="Section.TLabel").pack(anchor="w", pady=(6, 4))
+        ttk.Button(sb, text=tr("main.sidebar.choose_folder"), command=self._choose_source_folder).pack(fill="x", pady=(0, 4))
         self._recent_container = ttk.Frame(sb, style="Sidebar.TFrame")
         self._recent_container.pack(fill="x", pady=(0, 8))
         self._rebuild_recent_list()
 
         # Filters
-        ttk.Label(sb, text="ФИЛЬТР", style="Section.TLabel").pack(anchor="w", pady=(6, 4))
+        ttk.Label(sb, text=tr("main.sidebar.filter_hdr"), style="Section.TLabel").pack(anchor="w", pady=(6, 4))
         self._filter_buttons: dict[str, ttk.Radiobutton] = {}
         self._filter_labels_base = {
-            "all": "Все файлы",
-            "new": "Только новые",
-            "photo": "Фото и RAW",
-            "video": "Видео",
+            "all": tr("main.filter.all"),
+            "new": tr("main.filter.new"),
+            "photo": tr("main.filter.photo"),
+            "video": tr("main.filter.video"),
         }
         for key, title in self._filter_labels_base.items():
             rb = ttk.Radiobutton(
@@ -413,8 +414,8 @@ class MainWindow(tk.Tk):
         )
         self._sum_card.pack(fill="x", pady=(8, 0))
 
-        self._selected_stats_var = tk.StringVar(value="Выбрано: 0")
-        self._stats_var = tk.StringVar(value="Всего: 0 • Новых: 0")
+        self._selected_stats_var = tk.StringVar(value=tr("main.stats.selected_zero"))
+        self._stats_var = tk.StringVar(value=tr("main.stats.totals", total=0, new=0))
         self._dest_summary_var = tk.StringVar(value="")
 
         self._sum_sel_lbl = tk.Label(
@@ -456,53 +457,53 @@ class MainWindow(tk.Tk):
         top_bar = ttk.Frame(main, style="Toolbar.TFrame", padding=(10, 8, 10, 4))
         top_bar.pack(fill="x")
 
-        self._source_title_var = tk.StringVar(value="Выберите источник слева")
+        self._source_title_var = tk.StringVar(value=tr("main.source.select_prompt"))
         ttk.Label(top_bar, textvariable=self._source_title_var, style="SurfaceMuted.TLabel").pack(
             side="left", fill="x", expand=True
         )
 
-        ttk.Label(top_bar, text="Поиск:", style="SurfaceMuted.TLabel").pack(side="left", padx=(6, 4))
+        ttk.Label(top_bar, text=tr("main.search.label"), style="SurfaceMuted.TLabel").pack(side="left", padx=(6, 4))
         search_entry = ttk.Entry(top_bar, textvariable=self._search_var, width=20)
         search_entry.pack(side="left", padx=(0, 8))
         self._search_var.trace_add("write", lambda *_: self._apply_filters())
 
         self._theme_btn = ttk.Button(top_bar, text=self._theme_button_label(), command=self._on_toggle_theme)
         self._theme_btn.pack(side="left", padx=(0, 6))
-        ToolTip(self._theme_btn, "Переключить светлую / тёмную тему окна")
+        ToolTip(self._theme_btn, tr("main.theme.tip"))
 
-        ttk.Button(top_bar, text="Настройки", command=self._on_settings_clicked).pack(side="left")
+        ttk.Button(top_bar, text=tr("main.settings.btn"), command=self._on_settings_clicked).pack(side="left")
 
         # Top bar row 2: Selection & import actions
         action_bar = ttk.Frame(main, style="Toolbar.TFrame", padding=(10, 4, 10, 8))
         action_bar.pack(fill="x")
 
-        ttk.Button(action_bar, text="Новые", command=lambda: self._set_selection_mode("new")).pack(side="left", padx=(0, 4))
-        ttk.Button(action_bar, text="Все", command=lambda: self._set_selection_mode("all")).pack(side="left", padx=(0, 4))
-        ttk.Button(action_bar, text="Снять", command=lambda: self._set_selection_mode("none")).pack(side="left", padx=(0, 8))
+        ttk.Button(action_bar, text=tr("main.action.new"), command=lambda: self._set_selection_mode("new")).pack(side="left", padx=(0, 4))
+        ttk.Button(action_bar, text=tr("main.action.all"), command=lambda: self._set_selection_mode("all")).pack(side="left", padx=(0, 4))
+        ttk.Button(action_bar, text=tr("main.action.none"), command=lambda: self._set_selection_mode("none")).pack(side="left", padx=(0, 8))
 
         self._mark_dup_btn = ttk.Button(
             action_bar,
-            text="Отметить скачанными",
+            text=tr("main.action.mark_downloaded"),
             state="disabled",
             command=self._on_mark_downloaded_clicked,
         )
         self._mark_dup_btn.pack(side="left")
-        ToolTip(self._mark_dup_btn, "Записать выбранные файлы в историю как уже загруженные (без копирования)")
+        ToolTip(self._mark_dup_btn, tr("main.action.mark_downloaded_tip"))
 
         ttk.Frame(action_bar, style="Toolbar.TFrame").pack(side="left", fill="x", expand=True)
 
         reimport_chk = ttk.Checkbutton(
             action_bar,
-            text="Загружать повторно",
+            text=tr("main.action.reimport"),
             variable=self._reimport_var,
             style="Toolbar.TCheckbutton",
             command=self._on_reimport_toggled,
         )
         reimport_chk.pack(side="left", padx=(0, 10))
-        ToolTip(reimport_chk, "Разрешить загрузку файлов, уже отмеченных как «Скачан»")
+        ToolTip(reimport_chk, tr("main.action.reimport_tip"))
         self._import_btn = ttk.Button(
             action_bar,
-            text="Импортировать",
+            text=tr("main.action.import"),
             style="Accent.TButton",
             state="disabled",
             command=self._on_import_clicked,
@@ -516,9 +517,9 @@ class MainWindow(tk.Tk):
         self._center_frame.pack(fill="both", expand=True)
 
         self._empty_frame = ttk.Frame(self._center_frame)
-        self._empty_title_var = tk.StringVar(value="Нет открытого источника")
+        self._empty_title_var = tk.StringVar(value=tr("main.empty.no_source_title"))
         self._empty_desc_var = tk.StringVar(
-            value="Подключите SD-карту или камеру по USB, либо выберите папку с фотографиями и видео."
+            value=tr("main.empty.no_source_subtitle")
         )
         inner_empty = ttk.Frame(self._empty_frame)
         inner_empty.place(relx=0.5, rely=0.45, anchor="center")
@@ -526,7 +527,7 @@ class MainWindow(tk.Tk):
         ttk.Label(inner_empty, textvariable=self._empty_desc_var, style="Muted.TLabel", wraplength=420, justify="center").pack(
             pady=(0, 14)
         )
-        ttk.Button(inner_empty, text="Выбрать папку…", style="Accent.TButton", command=self._choose_source_folder).pack()
+        ttk.Button(inner_empty, text=tr("main.sidebar.choose_folder"), style="Accent.TButton", command=self._choose_source_folder).pack()
 
         # Grid canvas
         self._grid_container = ttk.Frame(self._center_frame)
@@ -545,8 +546,8 @@ class MainWindow(tk.Tk):
         self._bind_mousewheel(self._grid_frame)
 
         self._show_empty_state(
-            "Нет открытого источника",
-            "Подключите SD-карту или камеру по USB, либо выберите папку с фотографиями и видео.",
+            tr("main.empty.no_source_title"),
+            tr("main.empty.no_source_subtitle"),
         )
 
         # Bottom status bar (switches between idle preview and active scan/copy progress)
@@ -558,7 +559,7 @@ class MainWindow(tk.Tk):
         self._status_idle_frame.pack(fill="x")
 
         self._item_info_var = tk.StringVar(
-            value="Нажмите на карточку для просмотра пути • Двойной клик или Пробел — отметить"
+            value=tr("main.card.hint_default")
         )
         self._dest_preview_var = tk.StringVar(value="")
 
@@ -568,7 +569,7 @@ class MainWindow(tk.Tk):
         ttk.Label(self._status_idle_frame, textvariable=self._dest_preview_var, style="Mono.TLabel").pack(
             side="left", padx=(8, 8)
         )
-        ttk.Button(self._status_idle_frame, text="Открыть папку", command=self._on_open_dest_clicked).pack(side="right")
+        ttk.Button(self._status_idle_frame, text=tr("main.status.open_folder"), command=self._on_open_dest_clicked).pack(side="right")
 
         self._status_busy_frame = ttk.Frame(self._status_bar, style="Toolbar.TFrame")
         self._progress_text_var = tk.StringVar(value="")
@@ -582,7 +583,7 @@ class MainWindow(tk.Tk):
         self._progress_lbl.pack(side="left", fill="x", expand=True)
         ttk.Button(
             self._status_busy_frame,
-            text="Отмена",
+            text=tr("common.cancel"),
             style="Danger.TButton",
             command=self._on_cancel_op_clicked,
         ).pack(side="right", padx=(8, 0))
@@ -666,7 +667,7 @@ class MainWindow(tk.Tk):
         if not found:
             ttk.Label(
                 self._devices_container,
-                text="Нет подключённых карт и камер",
+                text=tr("main.devices.none"),
                 style="Sidebar.TLabel",
                 foreground=PALETTE["muted"],
                 font=("Sans", 9),
@@ -675,8 +676,10 @@ class MainWindow(tk.Tk):
             return
 
         for src in found:
-            prefix = "[Камера]" if src.source_type in (SourceType.GVFS, SourceType.GPHOTO2) else (
-                "[DCIM]" if src.has_dcim else ("[Диск]" if src.is_mounted else "[Не подкл.]")
+            prefix = tr("main.devices.badge.camera") if src.source_type in (SourceType.GVFS, SourceType.GPHOTO2) else (
+                tr("main.devices.badge.dcim") if src.has_dcim else (
+                    tr("main.devices.badge.drive") if src.is_mounted else tr("main.devices.badge.unmounted")
+                )
             )
             btn = tk.Button(
                 self._devices_container,
@@ -724,7 +727,7 @@ class MainWindow(tk.Tk):
         if self._is_busy:
             return
         if not src.is_mounted and src.uri:
-            self._show_progress(f"Подключение {src.name}…", 0.0, indeterminate=True)
+            self._show_progress(tr("main.status.connecting", name=src.name), 0.0, indeterminate=True)
 
             def _mount_worker() -> None:
                 try:
@@ -755,7 +758,7 @@ class MainWindow(tk.Tk):
 
     def _on_mount_error(self, err: str) -> None:
         self._hide_progress()
-        messagebox.showerror("Ошибка подключения", err, parent=self)
+        messagebox.showerror(tr("main.err.connect_title"), err, parent=self)
 
     def _choose_source_folder(self) -> None:
         if self._is_busy:
@@ -763,14 +766,18 @@ class MainWindow(tk.Tk):
         initial = self.config_obj.recent_folders[0] if self.config_obj.recent_folders else str(Path.home())
         if not Path(initial).exists():
             initial = str(Path.home())
-        picked = filedialog.askdirectory(parent=self, title="Выберите папку с фото или видео", initialdir=initial)
+        picked = filedialog.askdirectory(parent=self, title=tr("main.pick_source_title"), initialdir=initial)
         if picked:
             self._open_local_folder(picked)
 
     def _open_local_folder(self, folder_path: str) -> None:
         p = Path(folder_path)
         if not p.is_dir():
-            messagebox.showwarning("Папка не найдена", f"Путь не существует: {folder_path}", parent=self)
+            messagebox.showwarning(
+                tr("main.err.folder_missing_title"),
+                tr("main.err.folder_missing_body", path=folder_path),
+                parent=self,
+            )
             return
         self.config_obj.add_recent_folder(str(p))
         self.config_obj.save()
@@ -801,7 +808,7 @@ class MainWindow(tk.Tk):
         cancel = self._scan_cancel
 
         self._source_title_var.set(f"{source.name} — {source.subtitle}")
-        self._show_progress("Сканирование…", 0.0, indeterminate=True)
+        self._show_progress(tr("main.status.scanning"), 0.0, indeterminate=True)
 
         def _progress(msg: str, cur: int, total: int) -> None:
             def _ui() -> None:
@@ -838,7 +845,7 @@ class MainWindow(tk.Tk):
                 self._scan_cancel = None
                 self._hide_progress()
                 if err_msg:
-                    messagebox.showerror("Ошибка чтения источника", err_msg, parent=self)
+                    messagebox.showerror(tr("main.err.scan_title"), err_msg, parent=self)
                 self._all_items = items
                 self._photo_images.clear()
                 self._thumb_requested.clear()
@@ -892,15 +899,15 @@ class MainWindow(tk.Tk):
 
         if not self._all_items and self._active_source is None:
             self._show_empty_state(
-                "Нет открытого источника",
-                "Подключите SD-карту или камеру по USB, либо выберите папку с фотографиями и видео.",
+                tr("main.empty.no_source_title"),
+                tr("main.empty.no_source_subtitle"),
             )
             return
 
         if not self._visible_items:
             self._show_empty_state(
-                "Медиафайлы не найдены",
-                "В выбранном источнике или по текущему фильтру ничего не найдено.",
+                tr("main.empty.no_media_title"),
+                tr("main.empty.no_media_subtitle"),
             )
             return
 
@@ -961,7 +968,7 @@ class MainWindow(tk.Tk):
         subfolder = build_relative_subfolder(sub_tpl, item, seq=seq)
         sub_str = str(subfolder)
         if not sub_str or sub_str == ".":
-            return "(без подпапки)"
+            return tr("main.card.no_subfolder")
         return f"{sub_str}/"
 
     def _format_card_new_name(self, item: MediaItem, seq: int) -> tuple[str, bool]:
@@ -1063,7 +1070,7 @@ class MainWindow(tk.Tk):
         # Duplicate badge bottom-right
         dup_badge = tk.Label(
             thumb_box,
-            text="Скачан",
+            text=tr("main.card.downloaded_badge"),
             background=PALETTE["badge_dup"],
             foreground="#ffffff",
             font=("Sans", 8, "bold"),
@@ -1233,15 +1240,17 @@ class MainWindow(tk.Tk):
         sel_bytes = sum(i.total_size for i in selected)
 
         self._selected_stats_var.set(
-            f"Выбрано: {sel_cnt} ({format_bytes(sel_bytes)})" if sel_cnt else "Выбрано: 0"
+            tr("main.stats.selected", count=sel_cnt, size=format_bytes(sel_bytes))
+            if sel_cnt
+            else tr("main.stats.selected_zero")
         )
-        self._stats_var.set(f"Всего: {total} • Новых: {new_cnt}")
+        self._stats_var.set(tr("main.stats.totals", total=total, new=new_cnt))
 
         if sel_cnt > 0 and not self._is_busy:
-            self._import_btn.configure(text=f"Импортировать ({sel_cnt})", state="normal")
+            self._import_btn.configure(text=tr("main.action.import_count", count=sel_cnt), state="normal")
             self._mark_dup_btn.configure(state="normal")
         else:
-            self._import_btn.configure(text="Импортировать", state="disabled")
+            self._import_btn.configure(text=tr("main.action.import"), state="disabled")
             self._mark_dup_btn.configure(state="disabled")
 
         self._refresh_focused_preview()
@@ -1249,7 +1258,7 @@ class MainWindow(tk.Tk):
     def _refresh_focused_preview(self) -> None:
         it = self._focused_item
         if it is None:
-            self._item_info_var.set("Нажмите на карточку для просмотра пути • Двойной клик или Пробел — отметить")
+            self._item_info_var.set(tr("main.card.hint_default"))
             self._dest_preview_var.set("")
             return
 
@@ -1257,7 +1266,7 @@ class MainWindow(tk.Tk):
         if it.camera_model:
             parts.append(it.camera_model)
         if it.is_duplicate:
-            parts.append("уже скачан")
+            parts.append(tr("main.card.already_downloaded"))
         self._item_info_var.set(" • ".join(parts))
 
         dest = preview_destination(it, self.config_obj)
@@ -1265,7 +1274,7 @@ class MainWindow(tk.Tk):
         self._dest_preview_var.set(f"→ {dest}{suffix}")
 
     def _update_dest_summary(self) -> None:
-        self._dest_summary_var.set(f"Куда: {self.config_obj.photo_dest_dir}")
+        self._dest_summary_var.set(tr("main.status.dest", path=self.config_obj.photo_dest_dir))
 
     # ------------------------------------------------------------------ Import
 
@@ -1280,9 +1289,8 @@ class MainWindow(tk.Tk):
         if not selected:
             return
         confirmed = messagebox.askyesno(
-            "Отметить как загруженные",
-            f"Отметить выбранные элементы ({len(selected)}) в истории как уже загруженные?\n"
-            "Файлы не будут копироваться, но в дальнейшем будут помечаться как «Скачан».",
+            tr("main.mark.confirm_title"),
+            tr("main.mark.confirm_body", count=len(selected)),
             parent=self,
         )
         if not confirmed:
@@ -1309,9 +1317,8 @@ class MainWindow(tk.Tk):
         force_reimport = self._reimport_var.get()
         if self.config_obj.skip_duplicates and not force_reimport and all(i.is_duplicate for i in selected):
             confirmed = messagebox.askyesno(
-                "Повторная загрузка",
-                f"Все выбранные файлы ({len(selected)}) уже были импортированы ранее.\n"
-                "Загрузить их повторно?",
+                tr("main.reimport.confirm_title"),
+                tr("main.reimport.confirm_body", count=len(selected)),
                 parent=self,
             )
             if not confirmed:
@@ -1347,7 +1354,7 @@ class MainWindow(tk.Tk):
         cancel = self._import_cancel
         gphoto_port = self._active_source.gphoto_port if self._active_source else None
 
-        self._show_progress("Подготовка к импорту…", 0.0, indeterminate=False)
+        self._show_progress(tr("main.status.preparing_import"), 0.0, indeterminate=False)
 
         def _on_prog(prog: ImportProgress) -> None:
             def _ui() -> None:
@@ -1380,7 +1387,11 @@ class MainWindow(tk.Tk):
                 self._hide_progress()
 
                 if err_msg or summary is None:
-                    messagebox.showerror("Ошибка импорта", err_msg or "Неизвестная ошибка", parent=self)
+                    messagebox.showerror(
+                        tr("main.err.import_title"),
+                        err_msg or tr("main.err.unknown"),
+                        parent=self,
+                    )
                     self._update_counters()
                     return
 
@@ -1388,25 +1399,25 @@ class MainWindow(tk.Tk):
                     self._sync_card_visual(card)
                 self._update_counters()
 
-                parts = [f"Импортировано: {summary.imported_count}"]
+                parts = [tr("main.import.summary.imported", count=summary.imported_count)]
                 if summary.skipped_duplicates:
-                    parts.append(f"дубликатов пропущено: {summary.skipped_duplicates}")
+                    parts.append(tr("main.import.summary.dup_skipped", count=summary.skipped_duplicates))
                 if summary.skipped_collisions:
-                    parts.append(f"совпадений пропущено: {summary.skipped_collisions}")
+                    parts.append(tr("main.import.summary.col_skipped", count=summary.skipped_collisions))
                 if summary.failed_count:
-                    parts.append(f"ошибок: {summary.failed_count}")
+                    parts.append(tr("main.import.summary.errors", count=summary.failed_count))
                 if summary.cancelled:
-                    parts.append("прервано")
+                    parts.append(tr("main.import.summary.cancelled"))
 
                 msg = " • ".join(parts)
                 if summary.errors:
                     messagebox.showwarning(
-                        "Импорт завершён с ошибками",
+                        tr("main.import.done_with_errors"),
                         f"{msg}\n\n" + "\n".join(summary.errors[:10]),
                         parent=self,
                     )
                 else:
-                    messagebox.showinfo("Импорт завершён", msg, parent=self)
+                    messagebox.showinfo(tr("main.import.done"), msg, parent=self)
 
             self._post_ui(_done)
 
@@ -1428,13 +1439,17 @@ class MainWindow(tk.Tk):
         else:
             pct = 0.0
 
-        speed_str = f"{format_bytes(int(prog.speed_bps))}/с" if prog.speed_bps > 0 else "—"
+        speed_str = tr("unit.speed", size=format_bytes(int(prog.speed_bps))) if prog.speed_bps > 0 else "—"
         eta_str = format_eta(prog.eta_seconds)
         msg = (
-            f"Скопировано: {prog.copied_files} / {prog.total_files}"
-            f" • {speed_str}"
-            f" • Осталось: {eta_str}"
-            f" • {prog.current_filename}"
+            tr(
+                "main.import.progress_line",
+                copied=prog.copied_files,
+                total=prog.total_files,
+                speed=speed_str,
+                eta=eta_str,
+            )
+            + f" • {prog.current_filename}"
         )
         return msg, pct
 
@@ -1459,7 +1474,7 @@ class MainWindow(tk.Tk):
             self._status_idle_frame.pack(fill="x")
 
     def _theme_button_label(self) -> str:
-        return "Светлая тема" if self.config_obj.theme == "dark" else "Тёмная тема"
+        return tr("main.theme.light") if self.config_obj.theme == "dark" else tr("main.theme.dark")
 
     def _on_toggle_theme(self) -> None:
         self.config_obj.theme = "light" if self.config_obj.theme == "dark" else "dark"
@@ -1528,7 +1543,7 @@ class MainWindow(tk.Tk):
         if opener:
             subprocess.Popen([opener, str(dest)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         else:
-            messagebox.showinfo("Папка назначения", str(dest), parent=self)
+            messagebox.showinfo(tr("main.dest.info_title"), str(dest), parent=self)
 
     def _on_close(self) -> None:
         self._closing = True

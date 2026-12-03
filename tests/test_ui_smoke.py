@@ -8,9 +8,11 @@ from PIL import Image
 
 from just_photo_copier.config import AppConfig
 from just_photo_copier.history import HistoryDB
+from just_photo_copier.i18n import set_locale, tr_for
 from just_photo_copier.importer import ImportProgress
 from just_photo_copier.metadata import ExifToolSession
 from just_photo_copier.thumbnails import ThumbnailService
+from just_photo_copier.ui import settings_dialog as settings_mod
 from just_photo_copier.ui.settings_dialog import SettingsDialog
 from just_photo_copier.ui.window import LabelPromptDialog, MainWindow, _resolve_initial_folder_arg
 
@@ -41,6 +43,8 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
     )
 
     cfg = AppConfig.load()
+    assert cfg.language == "en"
+    set_locale(cfg.language)
     history = HistoryDB()
     exiftool = ExifToolSession()
     thumbs = ThumbnailService(exiftool)
@@ -71,7 +75,27 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
             assert dlg._photo_name_var.get() == "{YYYY}_{num}"
 
             dlg._photo_name_var.set("{bad_tag}")
-            assert "неизвестные теги: {bad_tag}" in dlg._photo_preview_lbl.cget("text")
+            assert "unknown tags: {bad_tag}" in dlg._photo_preview_lbl.cget("text")
+
+            # Language selector updates config and shows restart notice in current session locale
+            info_calls: list[tuple[str, str]] = []
+            monkeypatch.setattr(
+                settings_mod.messagebox,
+                "showinfo",
+                lambda title, msg, **_kw: info_calls.append((title, msg)),
+            )
+            fr_idx = dlg._language_codes.index("fr")
+            dlg._language_combo.current(fr_idx)
+            dlg._on_language_changed(None)  # type: ignore[arg-type]
+            assert cfg.language == "fr"
+            assert info_calls
+            assert info_calls[-1][0] == tr_for("en", "settings.language.restart_title")
+            assert "Français" in info_calls[-1][1]
+            # Restore default English cleanly in persisted test config
+            en_idx = dlg._language_codes.index("en")
+            dlg._language_combo.current(en_idx)
+            dlg._on_language_changed(None)  # type: ignore[arg-type]
+            assert cfg.language == "en"
 
             assert dlg._camera_only_var.get() is True
             assert dlg._ignore_sys_var.get() is True
@@ -81,6 +105,11 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
             dlg._on_ignore_sys_toggled()
             assert cfg.scan_camera_folders_only is False
             assert cfg.ignore_system_and_hidden_dirs is False
+
+            # About tab content
+            assert dlg._about_author_lbl.cget("text") == "Evgeny Kozlov"
+            assert dlg._about_email_lbl.cget("text") == "evgeny.kozlov.mailbox@gmail.com"
+            assert dlg._about_repo_lbl.cget("text") == "https://github.com/KozlovEvgeny/just-photo-copier"
             dlg._close()
 
             # Toggle re-import duplicates checkbox in main toolbar
@@ -104,10 +133,10 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
             assert cfg.theme == "light"
             win._on_toggle_theme()
             assert cfg.theme == "dark"
-            assert win._theme_btn.cget("text") == "Светлая тема"
+            assert win._theme_btn.cget("text") == "Light theme"
             win._on_toggle_theme()
             assert cfg.theme == "light"
-            assert win._theme_btn.cget("text") == "Тёмная тема"
+            assert win._theme_btn.cget("text") == "Dark theme"
 
             # Mark a selected card as already downloaded
             win._apply_mark_downloaded([card.item])
@@ -150,8 +179,8 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
                 )
             )
             assert pct == pytest.approx(40.0)
-            assert "Скопировано: 2 / 5" in status_msg
-            assert "Осталось: 6 сек" in status_msg
+            assert "Copied: 2 / 5" in status_msg
+            assert "Remaining: 6 sec" in status_msg
             assert "IMG_1001.JPG" in status_msg
             win._show_progress(status_msg, pct, indeterminate=False)
             assert win._progress_text_var.get() == status_msg

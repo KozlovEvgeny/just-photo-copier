@@ -3,26 +3,36 @@
 from __future__ import annotations
 
 import tkinter as tk
+import webbrowser
 from tkinter import filedialog, messagebox, ttk
 from typing import Callable
 
+from .. import APP_AUTHOR, APP_EMAIL, APP_NAME, APP_REPO_URL, __version__
 from ..config import AppConfig
 from ..history import HistoryDB
+from ..i18n import (
+    LOCALE_DISPLAY_NAMES,
+    SUPPORTED_LOCALES,
+    get_locale,
+    normalize_locale,
+    tr,
+    tr_for,
+)
 from ..models import MediaType
 from ..templates import (
-    FILENAME_PRESETS,
-    SUBFOLDER_PRESETS,
-    TAG_SPECS,
     TagSpec,
     find_unknown_tokens,
     format_example,
+    get_filename_presets,
+    get_subfolder_presets,
+    get_tag_specs,
 )
 from .theme import PALETTE, ToolTip, apply_theme
 
 
 def _group_tag_specs() -> list[tuple[str, list[TagSpec]]]:
     groups: dict[str, list[TagSpec]] = {}
-    for spec in TAG_SPECS:
+    for spec in get_tag_specs():
         groups.setdefault(spec.category, []).append(spec)
     return list(groups.items())
 
@@ -39,9 +49,10 @@ class SettingsDialog(tk.Toplevel):
         on_changed: Callable[[], None],
     ) -> None:
         super().__init__(parent)
-        self.title("Настройки импорта")
+        self._session_lang = get_locale()
+        self.title(tr("settings.title"))
         self.configure(background=PALETTE["bg"])
-        self.geometry("760x660")
+        self.geometry("760x680")
         self.minsize(640, 520)
         self.transient(parent)
         self.after(20, self._safe_grab)
@@ -52,6 +63,8 @@ class SettingsDialog(tk.Toplevel):
         self._syncing_presets = False
         self._active_entry: ttk.Entry | None = None
         self._tag_popup: tk.Toplevel | None = None
+        self._sub_presets = get_subfolder_presets()
+        self._name_presets = get_filename_presets()
 
         self._build_ui()
         self.protocol("WM_DELETE_WINDOW", self._close)
@@ -80,15 +93,18 @@ class SettingsDialog(tk.Toplevel):
 
         paths_tab = ttk.Frame(notebook, padding=12)
         behavior_tab = ttk.Frame(notebook, padding=12)
-        notebook.add(paths_tab, text="Папки и шаблоны")
-        notebook.add(behavior_tab, text="Импорт и дубликаты")
+        about_tab = ttk.Frame(notebook, padding=12)
+        notebook.add(paths_tab, text=tr("settings.tab.paths"))
+        notebook.add(behavior_tab, text=tr("settings.tab.behavior"))
+        notebook.add(about_tab, text=tr("settings.tab.about"))
 
         self._build_paths_tab(paths_tab)
         self._build_behavior_tab(behavior_tab)
+        self._build_about_tab(about_tab)
 
         btn_bar = ttk.Frame(outer)
         btn_bar.pack(fill="x", pady=(10, 0))
-        ttk.Button(btn_bar, text="Закрыть", command=self._close).pack(side="right")
+        ttk.Button(btn_bar, text=tr("common.close"), command=self._close).pack(side="right")
 
     # ------------------------------------------------------------------ Tab 1: Paths & Templates
 
@@ -107,47 +123,47 @@ class SettingsDialog(tk.Toplevel):
         canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win_id, width=e.width))
 
         # Destination folders
-        dest_lf = ttk.LabelFrame(body, text="Папки назначения", padding=10)
+        dest_lf = ttk.LabelFrame(body, text=tr("settings.dest.frame"), padding=10)
         dest_lf.pack(fill="x", pady=(0, 10))
         dest_lf.columnconfigure(1, weight=1)
 
         self._photo_dir_var = tk.StringVar(value=self._config.photo_dest_dir)
-        ttk.Label(dest_lf, text="Фото и RAW:").grid(row=0, column=0, sticky="w", padx=(0, 8), pady=3)
+        ttk.Label(dest_lf, text=tr("settings.dest.photo_raw")).grid(row=0, column=0, sticky="w", padx=(0, 8), pady=3)
         ttk.Entry(dest_lf, textvariable=self._photo_dir_var, state="readonly").grid(
             row=0, column=1, sticky="ew", pady=3
         )
-        ttk.Button(dest_lf, text="Выбрать…", command=self._on_pick_photo_dir).grid(
+        ttk.Button(dest_lf, text=tr("common.choose_ellipsis"), command=self._on_pick_photo_dir).grid(
             row=0, column=2, padx=(8, 0), pady=3
         )
 
         self._sep_video_var = tk.BooleanVar(value=self._config.separate_video_dir)
         ttk.Checkbutton(
             dest_lf,
-            text="Отдельная папка для видео",
+            text=tr("settings.dest.separate_video"),
             variable=self._sep_video_var,
             command=self._on_sep_video_toggled,
         ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 3))
 
         self._video_dir_var = tk.StringVar(value=self._config.video_dest_dir)
-        ttk.Label(dest_lf, text="Видео:").grid(row=2, column=0, sticky="w", padx=(0, 8), pady=3)
+        ttk.Label(dest_lf, text=tr("settings.dest.video")).grid(row=2, column=0, sticky="w", padx=(0, 8), pady=3)
         self._video_dir_entry = ttk.Entry(dest_lf, textvariable=self._video_dir_var, state="readonly")
         self._video_dir_entry.grid(row=2, column=1, sticky="ew", pady=3)
-        self._video_pick_btn = ttk.Button(dest_lf, text="Выбрать…", command=self._on_pick_video_dir)
+        self._video_pick_btn = ttk.Button(dest_lf, text=tr("common.choose_ellipsis"), command=self._on_pick_video_dir)
         self._video_pick_btn.grid(row=2, column=2, padx=(8, 0), pady=3)
         self._sync_video_dir_state()
 
         # Photo/RAW templates
         photo_lf = ttk.LabelFrame(
             body,
-            text="Шаблоны для фото и RAW (нажмите «{…}» для подсказки и вставки EXIF-тегов)",
+            text=tr("settings.photo_tpl.frame"),
             padding=10,
         )
         photo_lf.pack(fill="x", pady=(0, 10))
         photo_lf.columnconfigure(1, weight=1)
 
-        sub_labels = [label for label, _ in SUBFOLDER_PRESETS] + ["Свой шаблон"]
+        sub_labels = [label for label, _ in self._sub_presets] + [tr("preset.custom")]
         self._photo_sub_preset_var = tk.StringVar()
-        ttk.Label(photo_lf, text="Пресет подпапки:").grid(row=0, column=0, sticky="w", padx=(0, 8), pady=3)
+        ttk.Label(photo_lf, text=tr("settings.tpl.subfolder_preset")).grid(row=0, column=0, sticky="w", padx=(0, 8), pady=3)
         self._photo_sub_combo = ttk.Combobox(
             photo_lf, textvariable=self._photo_sub_preset_var, values=sub_labels, state="readonly"
         )
@@ -155,14 +171,14 @@ class SettingsDialog(tk.Toplevel):
         self._photo_sub_combo.bind("<<ComboboxSelected>>", self._on_photo_sub_preset)
 
         self._photo_sub_var = tk.StringVar(value=self._config.photo_subfolder_template)
-        ttk.Label(photo_lf, text="Шаблон подпапки:").grid(row=1, column=0, sticky="w", padx=(0, 8), pady=3)
+        ttk.Label(photo_lf, text=tr("settings.tpl.subfolder_tpl")).grid(row=1, column=0, sticky="w", padx=(0, 8), pady=3)
         self._photo_sub_entry = ttk.Entry(photo_lf, textvariable=self._photo_sub_var)
         self._photo_sub_entry.grid(row=1, column=1, sticky="ew", pady=3)
         self._attach_tag_picker(photo_lf, self._photo_sub_entry, row=1, col=2)
 
-        name_labels = [label for label, _ in FILENAME_PRESETS] + ["Свой шаблон"]
+        name_labels = [label for label, _ in self._name_presets] + [tr("preset.custom")]
         self._photo_name_preset_var = tk.StringVar()
-        ttk.Label(photo_lf, text="Пресет имени:").grid(row=2, column=0, sticky="w", padx=(0, 8), pady=3)
+        ttk.Label(photo_lf, text=tr("settings.tpl.filename_preset")).grid(row=2, column=0, sticky="w", padx=(0, 8), pady=3)
         self._photo_name_combo = ttk.Combobox(
             photo_lf, textvariable=self._photo_name_preset_var, values=name_labels, state="readonly"
         )
@@ -170,40 +186,40 @@ class SettingsDialog(tk.Toplevel):
         self._photo_name_combo.bind("<<ComboboxSelected>>", self._on_photo_name_preset)
 
         self._photo_name_var = tk.StringVar(value=self._config.photo_filename_template)
-        ttk.Label(photo_lf, text="Шаблон имени файла:").grid(row=3, column=0, sticky="w", padx=(0, 8), pady=3)
+        ttk.Label(photo_lf, text=tr("settings.tpl.filename_tpl")).grid(row=3, column=0, sticky="w", padx=(0, 8), pady=3)
         self._photo_name_entry = ttk.Entry(photo_lf, textvariable=self._photo_name_var)
         self._photo_name_entry.grid(row=3, column=1, sticky="ew", pady=3)
         self._attach_tag_picker(photo_lf, self._photo_name_entry, row=3, col=2)
         self._active_entry = self._photo_name_entry
 
-        ttk.Label(photo_lf, text="Пример пути:").grid(row=4, column=0, sticky="w", padx=(0, 8), pady=(6, 2))
+        ttk.Label(photo_lf, text=tr("settings.tpl.example_path")).grid(row=4, column=0, sticky="w", padx=(0, 8), pady=(6, 2))
         self._photo_preview_lbl = ttk.Label(photo_lf, text="", style="Muted.TLabel")
         self._photo_preview_lbl.grid(row=4, column=1, columnspan=2, sticky="w", pady=(6, 2))
 
-        self._sync_combo_to_value(SUBFOLDER_PRESETS, self._photo_sub_combo, self._photo_sub_var.get())
-        self._sync_combo_to_value(FILENAME_PRESETS, self._photo_name_combo, self._photo_name_var.get())
+        self._sync_combo_to_value(self._sub_presets, self._photo_sub_combo, self._photo_sub_var.get())
+        self._sync_combo_to_value(self._name_presets, self._photo_name_combo, self._photo_name_var.get())
         self._photo_sub_var.trace_add("write", lambda *_: self._on_photo_tpl_changed())
         self._photo_name_var.trace_add("write", lambda *_: self._on_photo_tpl_changed())
         self._update_photo_preview()
 
         # Video templates
-        video_lf = ttk.LabelFrame(body, text="Шаблоны для видео", padding=10)
+        video_lf = ttk.LabelFrame(body, text=tr("settings.video_tpl.frame"), padding=10)
         video_lf.pack(fill="x", pady=(0, 10))
         video_lf.columnconfigure(1, weight=1)
 
         self._video_sub_var = tk.StringVar(value=self._config.video_subfolder_template)
-        ttk.Label(video_lf, text="Шаблон подпапки:").grid(row=0, column=0, sticky="w", padx=(0, 8), pady=3)
+        ttk.Label(video_lf, text=tr("settings.tpl.subfolder_tpl")).grid(row=0, column=0, sticky="w", padx=(0, 8), pady=3)
         self._video_sub_entry = ttk.Entry(video_lf, textvariable=self._video_sub_var)
         self._video_sub_entry.grid(row=0, column=1, sticky="ew", pady=3)
         self._attach_tag_picker(video_lf, self._video_sub_entry, row=0, col=2)
 
         self._video_name_var = tk.StringVar(value=self._config.video_filename_template)
-        ttk.Label(video_lf, text="Шаблон имени видео:").grid(row=1, column=0, sticky="w", padx=(0, 8), pady=3)
+        ttk.Label(video_lf, text=tr("settings.tpl.video_filename_tpl")).grid(row=1, column=0, sticky="w", padx=(0, 8), pady=3)
         self._video_name_entry = ttk.Entry(video_lf, textvariable=self._video_name_var)
         self._video_name_entry.grid(row=1, column=1, sticky="ew", pady=3)
         self._attach_tag_picker(video_lf, self._video_name_entry, row=1, col=2)
 
-        ttk.Label(video_lf, text="Пример пути:").grid(row=2, column=0, sticky="w", padx=(0, 8), pady=(6, 2))
+        ttk.Label(video_lf, text=tr("settings.tpl.example_path")).grid(row=2, column=0, sticky="w", padx=(0, 8), pady=(6, 2))
         self._video_preview_lbl = ttk.Label(video_lf, text="", style="Muted.TLabel")
         self._video_preview_lbl.grid(row=2, column=1, columnspan=2, sticky="w", pady=(6, 2))
 
@@ -217,7 +233,7 @@ class SettingsDialog(tk.Toplevel):
     def _build_cheatsheet(self, parent: ttk.Frame) -> None:
         lf = ttk.LabelFrame(
             parent,
-            text="Справочник EXIF-тегов (клик вставляет тег в активное поле шаблона)",
+            text=tr("settings.exif.frame"),
             padding=10,
         )
         lf.pack(fill="x", pady=(0, 6))
@@ -225,7 +241,7 @@ class SettingsDialog(tk.Toplevel):
         self._cheatsheet_open = False
         self._cheatsheet_btn = ttk.Button(
             lf,
-            text="Показать список всех EXIF-тегов ▾",
+            text=tr("settings.exif.show_all"),
             command=self._toggle_cheatsheet,
         )
         self._cheatsheet_btn.pack(anchor="w")
@@ -245,15 +261,18 @@ class SettingsDialog(tk.Toplevel):
                     command=lambda t=spec.token: self._insert_into_active(t),
                 )
                 btn.grid(row=idx // 5, column=idx % 5, padx=3, pady=3, sticky="w")
-                ToolTip(btn, f"{spec.label}\nПример: {spec.example}\nНажмите для вставки")
+                ToolTip(
+                    btn,
+                    tr("settings.exif.tooltip_chip", label=spec.label, example=spec.example),
+                )
 
     def _toggle_cheatsheet(self) -> None:
         self._cheatsheet_open = not self._cheatsheet_open
         if self._cheatsheet_open:
-            self._cheatsheet_btn.configure(text="Скрыть список EXIF-тегов ▴")
+            self._cheatsheet_btn.configure(text=tr("settings.exif.hide_all"))
             self._cheatsheet_body.pack(fill="x", pady=(6, 0))
         else:
-            self._cheatsheet_btn.configure(text="Показать список всех EXIF-тегов ▾")
+            self._cheatsheet_btn.configure(text=tr("settings.exif.show_all"))
             self._cheatsheet_body.pack_forget()
 
     def _attach_tag_picker(self, parent: ttk.Frame, entry: ttk.Entry, *, row: int, col: int) -> None:
@@ -267,7 +286,7 @@ class SettingsDialog(tk.Toplevel):
         )
         btn.configure(command=lambda ent=entry, widget=btn: self._open_tag_popup(widget, ent))
         btn.grid(row=row, column=col, padx=(6, 0), pady=3)
-        ToolTip(btn, "Подсказка и вставка EXIF-тегов")
+        ToolTip(btn, tr("settings.exif.tooltip_btn"))
 
     def _insert_into_active(self, token: str) -> None:
         target = self._active_entry or self._photo_name_entry
@@ -288,7 +307,7 @@ class SettingsDialog(tk.Toplevel):
     def _open_tag_popup(self, anchor_widget: tk.Widget, entry: ttk.Entry) -> None:
         self._close_tag_popup()
         popup = tk.Toplevel(self)
-        popup.title("Выбор EXIF-тега")
+        popup.title(tr("settings.exif.popup_title"))
         popup.transient(self)
         popup.configure(background=PALETTE["surface"])
         self._tag_popup = popup
@@ -299,7 +318,7 @@ class SettingsDialog(tk.Toplevel):
 
         header = ttk.Label(
             popup,
-            text="Нажмите на тег, чтобы вставить его в шаблон:",
+            text=tr("settings.exif.popup_hint"),
             style="SurfaceMuted.TLabel",
             padding=(10, 8, 10, 4),
         )
@@ -376,13 +395,13 @@ class SettingsDialog(tk.Toplevel):
     # ------------------------------------------------------------------ Tab 2: Behavior & History
 
     def _build_behavior_tab(self, parent: ttk.Frame) -> None:
-        rules_lf = ttk.LabelFrame(parent, text="Правила импорта", padding=12)
+        rules_lf = ttk.LabelFrame(parent, text=tr("settings.rules.frame"), padding=12)
         rules_lf.pack(fill="x", pady=(0, 12))
 
         self._pair_var = tk.BooleanVar(value=self._config.pair_raw_jpeg)
         ttk.Checkbutton(
             rules_lf,
-            text="Группировать пары RAW + JPEG с общим именем в одну карточку",
+            text=tr("settings.rules.pair_raw_jpeg"),
             variable=self._pair_var,
             command=self._on_pair_toggled,
         ).pack(anchor="w", pady=4)
@@ -390,7 +409,7 @@ class SettingsDialog(tk.Toplevel):
         self._dedup_var = tk.BooleanVar(value=self._config.skip_duplicates)
         ttk.Checkbutton(
             rules_lf,
-            text="Защита от дубликатов (пропускать уже импортированные по хешу и истории)",
+            text=tr("settings.rules.skip_duplicates"),
             variable=self._dedup_var,
             command=self._on_dedup_toggled,
         ).pack(anchor="w", pady=4)
@@ -398,7 +417,7 @@ class SettingsDialog(tk.Toplevel):
         self._camera_only_var = tk.BooleanVar(value=self._config.scan_camera_folders_only)
         ttk.Checkbutton(
             rules_lf,
-            text="На картах памяти и устройствах искать только в папках камеры (DCIM, PRIVATE/AVCHD, M4ROOT, MP_ROOT)",
+            text=tr("settings.rules.camera_only"),
             variable=self._camera_only_var,
             command=self._on_camera_only_toggled,
         ).pack(anchor="w", pady=4)
@@ -406,17 +425,21 @@ class SettingsDialog(tk.Toplevel):
         self._ignore_sys_var = tk.BooleanVar(value=self._config.ignore_system_and_hidden_dirs)
         ttk.Checkbutton(
             rules_lf,
-            text="Игнорировать системные и скрытые папки (.Trash, System Volume Information, $RECYCLE.BIN, Android и др.)",
+            text=tr("settings.rules.ignore_system"),
             variable=self._ignore_sys_var,
             command=self._on_ignore_sys_toggled,
         ).pack(anchor="w", pady=4)
 
         col_row = ttk.Frame(rules_lf)
         col_row.pack(fill="x", pady=(8, 2))
-        ttk.Label(col_row, text="При совпадении имени файла в папке назначения:").pack(side="left", padx=(0, 8))
+        ttk.Label(col_row, text=tr("settings.rules.collision_label")).pack(side="left", padx=(0, 8))
 
         self._collision_policies = ["rename", "skip", "overwrite"]
-        self._collision_labels = ["Переименовать (_1, _2)", "Пропустить", "Перезаписать"]
+        self._collision_labels = [
+            tr("settings.collision.rename"),
+            tr("settings.collision.skip"),
+            tr("settings.collision.overwrite"),
+        ]
         idx = (
             self._collision_policies.index(self._config.collision_policy)
             if self._config.collision_policy in self._collision_policies
@@ -433,50 +456,141 @@ class SettingsDialog(tk.Toplevel):
         self._collision_combo.pack(side="left")
         self._collision_combo.bind("<<ComboboxSelected>>", self._on_collision_changed)
 
-        hist_lf = ttk.LabelFrame(parent, text="База истории импорта (SQLite)", padding=12)
+        hist_lf = ttk.LabelFrame(parent, text=tr("settings.history.frame"), padding=12)
         hist_lf.pack(fill="x", pady=(0, 12))
 
-        self._history_count_var = tk.StringVar(value=f"Записей в истории: {self._history.count()} файлов")
+        self._history_count_var = tk.StringVar(
+            value=tr("settings.history.count", count=self._history.count())
+        )
         ttk.Label(hist_lf, textvariable=self._history_count_var).pack(side="left")
         ttk.Button(
             hist_lf,
-            text="Очистить историю",
+            text=tr("settings.history.clear_btn"),
             style="Danger.TButton",
             command=self._on_clear_history_clicked,
         ).pack(side="right")
 
-        labels_lf = ttk.LabelFrame(parent, text="История пользовательских меток", padding=12)
-        labels_lf.pack(fill="x", pady=(0, 12))
+        labels_lf = ttk.LabelFrame(parent, text=tr("settings.labels.frame"), padding=12)
+        labels_lf.pack(fill="x")
 
         self._labels_count_var = tk.StringVar(
-            value=f"Сохранённых меток: {len(self._config.custom_label_history)}"
+            value=tr("settings.labels.count", count=len(self._config.custom_label_history))
         )
         ttk.Label(labels_lf, textvariable=self._labels_count_var).pack(side="left")
         ttk.Button(
             labels_lf,
-            text="Сбросить историю меток",
+            text=tr("settings.labels.clear_btn"),
             style="Danger.TButton",
             command=self._on_clear_labels_clicked,
         ).pack(side="right")
 
-        theme_lf = ttk.LabelFrame(parent, text="Оформление окна", padding=12)
+    # ------------------------------------------------------------------ Tab 3: About
+
+    def _build_about_tab(self, parent: ttk.Frame) -> None:
+        header_lf = ttk.LabelFrame(parent, text=tr("settings.about.app_frame"), padding=14)
+        header_lf.pack(fill="x", pady=(0, 12))
+
+        ttk.Label(header_lf, text=APP_NAME, font=("Sans", 14, "bold")).pack(anchor="w")
+        ttk.Label(
+            header_lf,
+            text=tr("settings.about.version", version=__version__),
+            style="Muted.TLabel",
+        ).pack(anchor="w", pady=(2, 8))
+        ttk.Label(
+            header_lf,
+            text=tr("settings.about.tagline"),
+            wraplength=640,
+            justify="left",
+        ).pack(anchor="w")
+
+        info_lf = ttk.LabelFrame(parent, text=tr("settings.about.author_repo_frame"), padding=14)
+        info_lf.pack(fill="x", pady=(0, 12))
+        info_lf.columnconfigure(1, weight=1)
+
+        ttk.Label(info_lf, text=tr("settings.about.author"), font=("Sans", 10, "bold")).grid(
+            row=0, column=0, sticky="w", padx=(0, 12), pady=4
+        )
+        self._about_author_lbl = ttk.Label(info_lf, text=APP_AUTHOR)
+        self._about_author_lbl.grid(row=0, column=1, sticky="w", pady=4)
+
+        ttk.Label(info_lf, text=tr("settings.about.email"), font=("Sans", 10, "bold")).grid(
+            row=1, column=0, sticky="w", padx=(0, 12), pady=4
+        )
+        self._about_email_lbl = ttk.Label(
+            info_lf,
+            text=APP_EMAIL,
+            style="Link.TLabel",
+            cursor="hand2",
+        )
+        self._about_email_lbl.grid(row=1, column=1, sticky="w", pady=4)
+        self._about_email_lbl.bind("<Button-1>", lambda _e: webbrowser.open(f"mailto:{APP_EMAIL}"))
+        ToolTip(self._about_email_lbl, tr("settings.about.email_tooltip"))
+        ttk.Button(
+            info_lf,
+            text=tr("common.copy"),
+            command=lambda: self._copy_text(APP_EMAIL),
+        ).grid(row=1, column=2, padx=(8, 0), pady=4)
+
+        ttk.Label(info_lf, text=tr("settings.about.github"), font=("Sans", 10, "bold")).grid(
+            row=2, column=0, sticky="w", padx=(0, 12), pady=4
+        )
+        self._about_repo_lbl = ttk.Label(
+            info_lf,
+            text=APP_REPO_URL,
+            style="Link.TLabel",
+            cursor="hand2",
+        )
+        self._about_repo_lbl.grid(row=2, column=1, sticky="w", pady=4)
+        self._about_repo_lbl.bind("<Button-1>", lambda _e: webbrowser.open(APP_REPO_URL))
+        ToolTip(self._about_repo_lbl, tr("settings.about.repo_tooltip"))
+        ttk.Button(
+            info_lf,
+            text=tr("common.open"),
+            command=lambda: webbrowser.open(APP_REPO_URL),
+        ).grid(row=2, column=2, padx=(8, 0), pady=4)
+
+        theme_lf = ttk.LabelFrame(parent, text=tr("settings.appearance.frame"), padding=12)
         theme_lf.pack(fill="x")
 
+        theme_row = ttk.Frame(theme_lf)
+        theme_row.pack(fill="x", pady=(0, 8))
         self._theme_var = tk.StringVar(value=self._config.theme)
         ttk.Radiobutton(
-            theme_lf,
-            text="Светлая тема",
+            theme_row,
+            text=tr("settings.appearance.light"),
             value="light",
             variable=self._theme_var,
             command=self._on_theme_changed,
         ).pack(side="left", padx=(0, 16))
         ttk.Radiobutton(
-            theme_lf,
-            text="Тёмная тема",
+            theme_row,
+            text=tr("settings.appearance.dark"),
             value="dark",
             variable=self._theme_var,
             command=self._on_theme_changed,
         ).pack(side="left")
+
+        lang_row = ttk.Frame(theme_lf)
+        lang_row.pack(fill="x")
+        ttk.Label(lang_row, text=tr("settings.language.label")).pack(side="left", padx=(0, 8))
+        self._language_codes = list(SUPPORTED_LOCALES)
+        self._language_labels = [LOCALE_DISPLAY_NAMES[c] for c in self._language_codes]
+        current_lang = normalize_locale(self._config.language)
+        lang_idx = self._language_codes.index(current_lang)
+        self._language_var = tk.StringVar(value=self._language_labels[lang_idx])
+        self._language_combo = ttk.Combobox(
+            lang_row,
+            textvariable=self._language_var,
+            values=self._language_labels,
+            state="readonly",
+            width=22,
+        )
+        self._language_combo.pack(side="left")
+        self._language_combo.bind("<<ComboboxSelected>>", self._on_language_changed)
+
+    def _copy_text(self, text: str) -> None:
+        self.clipboard_clear()
+        self.clipboard_append(text)
 
     # ------------------------------------------------------------------ Callbacks & Preview
 
@@ -501,7 +615,7 @@ class SettingsDialog(tk.Toplevel):
         unknown = find_unknown_tokens(sub, name)
         if unknown:
             label.configure(
-                text=f"{example}   (неизвестные теги: {', '.join(unknown)})",
+                text=tr("settings.tpl.unknown_tags", example=example, tags=", ".join(unknown)),
                 style="Warning.TLabel",
             )
         else:
@@ -532,7 +646,7 @@ class SettingsDialog(tk.Toplevel):
     def _on_pick_photo_dir(self) -> None:
         picked = filedialog.askdirectory(
             parent=self,
-            title="Папка назначения для фото",
+            title=tr("settings.pick_photo_title"),
             initialdir=self._config.photo_dest_dir,
         )
         if picked:
@@ -543,7 +657,7 @@ class SettingsDialog(tk.Toplevel):
     def _on_pick_video_dir(self) -> None:
         picked = filedialog.askdirectory(
             parent=self,
-            title="Папка назначения для видео",
+            title=tr("settings.pick_video_title"),
             initialdir=self._config.video_dest_dir,
         )
         if picked:
@@ -560,11 +674,11 @@ class SettingsDialog(tk.Toplevel):
         if self._syncing_presets:
             return
         idx = self._photo_sub_combo.current()
-        if 0 <= idx < len(SUBFOLDER_PRESETS):
+        if 0 <= idx < len(self._sub_presets):
             self._syncing_presets = True
-            self._photo_sub_var.set(SUBFOLDER_PRESETS[idx][1])
+            self._photo_sub_var.set(self._sub_presets[idx][1])
             self._syncing_presets = False
-            self._config.photo_subfolder_template = SUBFOLDER_PRESETS[idx][1]
+            self._config.photo_subfolder_template = self._sub_presets[idx][1]
             self._update_photo_preview()
             self._notify_change()
 
@@ -572,11 +686,11 @@ class SettingsDialog(tk.Toplevel):
         if self._syncing_presets:
             return
         idx = self._photo_name_combo.current()
-        if 0 <= idx < len(FILENAME_PRESETS):
+        if 0 <= idx < len(self._name_presets):
             self._syncing_presets = True
-            self._photo_name_var.set(FILENAME_PRESETS[idx][1])
+            self._photo_name_var.set(self._name_presets[idx][1])
             self._syncing_presets = False
-            self._config.photo_filename_template = FILENAME_PRESETS[idx][1]
+            self._config.photo_filename_template = self._name_presets[idx][1]
             self._update_photo_preview()
             self._notify_change()
 
@@ -587,8 +701,8 @@ class SettingsDialog(tk.Toplevel):
         name = self._photo_name_var.get()
         self._config.photo_subfolder_template = sub
         self._config.photo_filename_template = name
-        self._sync_combo_to_value(SUBFOLDER_PRESETS, self._photo_sub_combo, sub)
-        self._sync_combo_to_value(FILENAME_PRESETS, self._photo_name_combo, name)
+        self._sync_combo_to_value(self._sub_presets, self._photo_sub_combo, sub)
+        self._sync_combo_to_value(self._name_presets, self._photo_name_combo, name)
         self._update_photo_preview()
         self._notify_change()
 
@@ -622,24 +736,24 @@ class SettingsDialog(tk.Toplevel):
 
     def _on_clear_history_clicked(self) -> None:
         confirmed = messagebox.askyesno(
-            "Очистить историю импорта?",
-            "Ранее скачанные файлы перестанут автоматически отмечаться как дубликаты.",
+            tr("settings.history.confirm_title"),
+            tr("settings.history.confirm_body"),
             parent=self,
         )
         if confirmed:
             self._history.clear()
-            self._history_count_var.set("Записей в истории: 0 файлов")
+            self._history_count_var.set(tr("settings.history.count", count=0))
             self._on_changed()
 
     def _on_clear_labels_clicked(self) -> None:
         confirmed = messagebox.askyesno(
-            "Сбросить историю меток?",
-            "Все сохранённые пользовательские метки будут удалены из подсказок.",
+            tr("settings.labels.confirm_title"),
+            tr("settings.labels.confirm_body"),
             parent=self,
         )
         if confirmed:
             self._config.clear_custom_labels()
-            self._labels_count_var.set("Сохранённых меток: 0")
+            self._labels_count_var.set(tr("settings.labels.count", count=0))
             self._notify_change()
 
     def _on_theme_changed(self) -> None:
@@ -650,3 +764,23 @@ class SettingsDialog(tk.Toplevel):
         apply_theme(self, theme)
         self._paths_canvas.configure(background=PALETTE["bg"])
         self._notify_change()
+
+    def _on_language_changed(self, _event: tk.Event) -> None:
+        idx = self._language_combo.current()
+        if not (0 <= idx < len(self._language_codes)):
+            return
+        new_lang = self._language_codes[idx]
+        if new_lang == self._config.language:
+            return
+        self._config.language = new_lang
+        self._notify_change()
+        if new_lang != self._session_lang:
+            messagebox.showinfo(
+                tr_for(self._session_lang, "settings.language.restart_title"),
+                tr_for(
+                    self._session_lang,
+                    "settings.language.restart_body",
+                    language=LOCALE_DISPLAY_NAMES[new_lang],
+                ),
+                parent=self,
+            )

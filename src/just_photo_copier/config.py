@@ -8,6 +8,8 @@ import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from .i18n import DEFAULT_LOCALE, SUPPORTED_LOCALES, normalize_locale
+
 _USER_DIR_RE = re.compile(r'^(XDG_\w+_DIR)="(.*)"$')
 
 
@@ -72,6 +74,7 @@ class AppConfig:
     ignore_system_and_hidden_dirs: bool = True
     collision_policy: str = "rename"  # "rename" | "skip" | "overwrite"
     theme: str = "light"  # "light" | "dark"
+    language: str = DEFAULT_LOCALE  # "en" | "fr" | "de" | "it" | "es" | "ru"
     last_custom_label: str = ""
     custom_label_history: list[str] = field(default_factory=list)
     recent_folders: list[str] = field(default_factory=list)
@@ -94,6 +97,8 @@ class AppConfig:
             merged["collision_policy"] = "rename"
         if merged.get("theme") not in {"light", "dark"}:
             merged["theme"] = "light"
+        if str(merged.get("language", "")).strip().lower() not in SUPPORTED_LOCALES:
+            merged["language"] = normalize_locale(str(merged.get("language", "")))
         raw_labels = merged.get("custom_label_history")
         if isinstance(raw_labels, list):
             seen_labels: set[str] = set()

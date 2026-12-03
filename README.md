@@ -1,34 +1,58 @@
 # Just Photo Copier
 
-Лёгкий GUI-импортёр фото, RAW и видео (аналог **Rapid Photo Downloader**) на стандартном **Python + Tkinter + Pillow + ExifTool**.
+Lightweight GUI photo, RAW, and video importer inspired by **Rapid Photo Downloader**, built on **Python + Tkinter + Pillow + ExifTool**.
 
-## Возможности
+## Features
 
-- **Устройства и камеры**: автоматическое обнаружение SD-карт и флешек (`lsblk` / `/proc/mounts` + монтирование через `udisksctl`), камер MTP/PTP через GVFS (`/run/user/$UID/gvfs`) и `gphoto2` CLI при наличии в системе, а также выбор любой папки. На картах памяти и устройствах поиск по умолчанию выполняется только в папках камеры (`DCIM`, `PRIVATE/M4ROOT`, `PRIVATE/AVCHD`, `MP_ROOT`) с игнорированием системных и скрытых папок (настраивается).
-- **Форматы**: JPEG, PNG, HEIC, TIFF, WebP, RAW (`CR2`, `CR3`, `NEF`, `ARW`, `RAF`, `DNG`, `ORF`, `RW2` и др.), видео (`MP4`, `MOV`, `MTS`, `MKV`, `AVI` и др.).
-- **Пары RAW + JPEG**: объединение `IMG_1234.CR3` + `IMG_1234.JPG` в одну карточку `RAW+JPG` с синхронным переименованием при импорте.
-- **Сортировка по EXIF, метки и серийные номера**: чтение метаданных через постоянный процесс `exiftool -stay_open`, шаблоны с тегами даты/камеры/объектива/ISO/диафрагмы/выдержки, короткого имени камеры (`{cam}`), оригинального номера снимка (`{num}`, включая позицию в серии через дефис и составные номера), счётчика затвора (`{shutter_count}`), пользовательской метки (`{label}` с историей и автоподсказками), интерактивной кнопкой вставки тегов `{…}` и живым предпросмотром пути.
-- **Предпросмотр миниатюр**: ленивое асинхронное извлечение миниатюр с дисковым кэшем в `~/.cache/just-photo-copier/thumbs`, фильтры (`Все файлы`, `Только новые`, `Фото и RAW`, `Видео`), поиск, светлая/тёмная тема.
-- **Защита от дубликатов**: быстрое хеширование (`BLAKE2b`) + база истории в SQLite (`~/.local/share/just-photo-copier/history.db`), атомарное копирование через временный файл, пометка файлов как уже скачанных и возможность повторной загрузки.
+- **Devices & Cameras**: Automatic detection of SD cards and USB drives (`lsblk` / `/proc/mounts` + mounting via `udisksctl`), MTP/PTP cameras via GVFS (`/run/user/$UID/gvfs`) and `gphoto2` CLI (if installed), plus browsing any local folder. By default, memory cards and cameras scan camera directories (`DCIM`, `PRIVATE/M4ROOT`, `PRIVATE/AVCHD`, `MP_ROOT`) while ignoring system/hidden folders (configurable).
+- **Supported Formats**: JPEG, PNG, HEIC, TIFF, WebP, RAW (`CR2`, `CR3`, `NEF`, `ARW`, `RAF`, `DNG`, `ORF`, `RW2`, etc.), and videos (`MP4`, `MOV`, `MTS`, `MKV`, `AVI`, etc.).
+- **RAW + JPEG Pairing**: Groups `IMG_1234.CR3` + `IMG_1234.JPG` into a single `RAW+JPG` card and renames both files consistently on import.
+- **EXIF Sorting, Custom Labels & Burst Numbers**: Reads metadata via persistent `exiftool -stay_open`, supports flexible subfolder & filename templates (date, camera make/model, short camera name `{cam}`, lens, ISO, aperture, shutter speed, original shot & burst number `{num}`, EXIF shutter count `{shutter_count}`, custom promptable `{label}` with autocomplete history), an interactive `{…}` EXIF tag picker, and live path previews.
+- **Thumbnail Grid & Progress**: Asynchronous lazy thumbnail decoding with disk cache (`~/.cache/just-photo-copier/thumbs`), category filters, instant search, light/dark themes, and live status bar progress (progress bar, copied/total counter, transfer speed, and ETA).
+- **Duplicate Protection**: Fast hashing (`BLAKE2b`) + SQLite import history (`~/.local/share/just-photo-copier/history.db`), atomic copy via temporary files, manual *Mark downloaded* action, and optional *Re-import* override.
+- **Multilingual Interface**: Built-in translations for **English** (default for new installations), **French**, **German**, **Italian**, **Spanish**, and **Russian**.
 
-## Запуск
+## Supported Languages & Switching Locale
+
+Just Photo Copier starts in **English (`en`)** on fresh installations and includes full translations for:
+
+- **English** (`en`) — *default*
+- **Français** (`fr`)
+- **Deutsch** (`de`)
+- **Italiano** (`it`)
+- **Español** (`es`)
+- **Русский** (`ru`)
+
+To change the interface language:
+
+1. Open **Settings** → **About**.
+2. Under **Appearance & Language**, choose your preferred language in the **Language** dropdown.
+3. Restart Just Photo Copier when prompted so the new language takes effect across the entire UI.
+
+## Installation
+
+See [INSTALL.md](INSTALL.md) for step-by-step installation instructions, system dependencies, virtual environment setup, and Linux desktop integration.
+
+## Quick Start
 
 ```bash
 ./run.sh
-# или сразу открыть папку:
+# or open a specific folder immediately:
 ./run.sh /path/to/DCIM
 ```
 
-## Интеграция с файловым менеджером
+## Desktop Integration (File Manager / Auto-Mount)
+
+Update `Exec=` in `just-photo-copier.desktop` to point to your clone directory if needed, then install it locally:
 
 ```bash
 cp just-photo-copier.desktop ~/.local/share/applications/
 update-desktop-database ~/.local/share/applications
 ```
 
-После этого при открытии карты памяти (`DCIM`) в файловом менеджере появится действие открытия в **Just Photo Copier** (`MimeType=x-content/image-dcf`).
+Once installed, opening a camera memory card (`DCIM`) in your file manager will offer **Just Photo Copier** (`MimeType=x-content/image-dcf`).
 
-## Тесты
+## Running Tests
 
 ```bash
 pytest -v

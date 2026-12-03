@@ -15,6 +15,7 @@ from typing import Callable
 
 from .config import AppConfig
 from .history import HistoryDB, compute_quick_hash
+from .i18n import tr
 from .metadata import ExifToolSession
 from .models import MediaItem, MediaType
 from .templates import build_relative_subfolder, build_stem, resolve_collision_paths
@@ -94,7 +95,7 @@ def _download_gphoto2_file(
     """Download a single file via gphoto2 CLI into dst, returning (quick_hash, full_hash, size)."""
     gphoto_bin = shutil.which("gphoto2")
     if not gphoto_bin or not item.gphoto_folder or not item.gphoto_name:
-        raise RuntimeError("gphoto2 CLI недоступен или некорректный путь камеры")
+        raise RuntimeError(tr("err.gphoto2_unavailable"))
 
     dst.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=str(dst.parent)) as tmp_dir:
@@ -113,7 +114,7 @@ def _download_gphoto2_file(
             check=False,
         )
         if res.returncode != 0 or not tmp_out.exists():
-            err = res.stderr.strip() or res.stdout.strip() or "Ошибка gphoto2"
+            err = res.stderr.strip() or res.stdout.strip() or tr("err.gphoto2_failed")
             raise RuntimeError(err)
 
         # Refine EXIF taken_at after download if available
@@ -271,7 +272,7 @@ def run_import(
                     qhash, full_hash, actual_size = _download_gphoto2_file(f_item, gphoto_port, dst_path, exiftool)
                     bytes_done += actual_size
                 else:
-                    raise RuntimeError(f"Нет локального пути для файла {f_item.filename}")
+                    raise RuntimeError(tr("err.no_local_path", filename=f_item.filename))
 
                 reserved_paths.add(dst_path)
                 history.record_import(

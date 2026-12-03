@@ -114,6 +114,7 @@ def apply_theme(root: tk.Misc, theme_name: str = "light") -> None:
     style.configure("SurfaceMuted.TLabel", background=PALETTE["surface"], foreground=PALETTE["muted"], font=("Sans", 9))
     style.configure("Mono.TLabel", background=PALETTE["surface"], foreground=PALETTE["text"], font=("Monospace", 9))
     style.configure("Warning.TLabel", background=PALETTE["bg"], foreground=PALETTE["warning"], font=("Sans", 9))
+    style.configure("Link.TLabel", background=PALETTE["bg"], foreground=PALETTE["accent"], font=("Sans", 10, "underline"))
 
     style.configure("TLabelframe", background=PALETTE["bg"], bordercolor=PALETTE["border"])
     style.configure("TLabelframe.Label", background=PALETTE["bg"], foreground=PALETTE["text"], font=("Sans", 9, "bold"))

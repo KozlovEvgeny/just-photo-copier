@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ..config import AppConfig
 from ..history import HistoryDB
+from ..i18n import set_locale
 from ..metadata import ExifToolSession
 from ..thumbnails import ThumbnailService
 from .window import MainWindow
@@ -11,6 +12,7 @@ from .window import MainWindow
 
 def run_app(initial_folder: str | None = None) -> int:
     config = AppConfig.load()
+    set_locale(config.language)
     history = HistoryDB()
     exiftool = ExifToolSession()
     thumbs = ThumbnailService(exiftool)

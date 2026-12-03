@@ -304,10 +304,10 @@ def test_import_burst_series_renaming(tmp_path: Path) -> None:
         assert last.total_files == 3
         assert last.speed_bps > 0
         assert last.eta_seconds == 0.0
-        assert format_eta(None) == "расчёт…"
-        assert format_eta(12.2) == "12 сек"
-        assert format_eta(135.0) == "2 мин 15 сек"
-        assert format_eta(3665.0) == "1 ч 01 мин"
+        assert format_eta(None) == "calculating…"
+        assert format_eta(12.2) == "12 sec"
+        assert format_eta(135.0) == "2 min 15 sec"
+        assert format_eta(3665.0) == "1 hr 01 min"
     finally:
         exiftool.close()
         history.close()

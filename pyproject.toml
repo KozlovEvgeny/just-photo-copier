@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "just-photo-copier"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Lightweight Tkinter photo and video importer inspired by Rapid Photo Downloader"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -17,6 +17,9 @@ just-photo-copier = "just_photo_copier.main:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.dynamic]
+version = {attr = "just_photo_copier.__version__"}
 
 [tool.setuptools.package-data]
 "just_photo_copier.ui" = ["*.png"]

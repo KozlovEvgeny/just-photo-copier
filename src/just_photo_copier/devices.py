@@ -9,6 +9,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from .i18n import tr
 from .models import MediaSource, SourceType
 
 _SYSTEM_PREFIXES = (
@@ -71,7 +72,7 @@ def _discover_gvfs_sources() -> list[MediaSource]:
             MediaSource(
                 id=f"gvfs:{entry}",
                 name=display_name or name,
-                subtitle="Камера (MTP/PTP)" if is_cam else f"GVFS ({entry})",
+                subtitle=tr("device.mtp_ptp") if is_cam else tr("device.gvfs", entry=entry),
                 source_type=SourceType.GVFS,
                 path=entry,
                 is_mounted=True,
@@ -133,7 +134,7 @@ def _discover_block_sources() -> list[MediaSource]:
                         p = Path(mnt)
                         has_dcim = _detect_dcim(p)
                         label = dev.get("label") or p.name or dev.get("name") or mnt
-                        subtitle = f"Карта памяти • DCIM ({mnt})" if has_dcim else mnt
+                        subtitle = tr("device.memory_card_dcim", mount=mnt) if has_dcim else mnt
                         sources.append(
                             MediaSource(
                                 id=f"mount:{mnt}",
@@ -157,7 +158,7 @@ def _discover_block_sources() -> list[MediaSource]:
                             MediaSource(
                                 id=f"block:{dev_path}",
                                 name=str(label),
-                                subtitle=f"Не подключено ({dev_path}) — нажмите для подключения",
+                                subtitle=tr("device.unmounted", dev=dev_path),
                                 source_type=SourceType.MOUNT,
                                 uri=dev_path,
                                 is_mounted=False,
@@ -187,7 +188,7 @@ def _discover_block_sources() -> list[MediaSource]:
                     MediaSource(
                         id=f"mount:{mnt}",
                         name=p.name or mnt,
-                        subtitle=f"Карта памяти • DCIM ({mnt})" if has_dcim else mnt,
+                        subtitle=tr("device.memory_card_dcim", mount=mnt) if has_dcim else mnt,
                         source_type=SourceType.MOUNT,
                         path=p,
                         is_mounted=True,
@@ -204,7 +205,7 @@ def mount_block_device(device_path: str) -> Path:
     """Mount an unmounted removable block partition using udisksctl."""
     udisks = shutil.which("udisksctl")
     if not udisks:
-        raise RuntimeError("Утилита udisksctl не найдена; подключите диск через файловый менеджер")
+        raise RuntimeError(tr("err.udisksctl_missing"))
     res = subprocess.run(
         [udisks, "mount", "-b", device_path, "--no-user-interaction"],
         capture_output=True,
@@ -213,12 +214,12 @@ def mount_block_device(device_path: str) -> Path:
         check=False,
     )
     if res.returncode != 0:
-        raise RuntimeError(res.stderr.strip() or res.stdout.strip() or "Ошибка монтирования")
+        raise RuntimeError(res.stderr.strip() or res.stdout.strip() or tr("err.mount_failed"))
     # Typical output: "Mounted /dev/sdb1 at /media/user/EOS_DIGITAL"
     match = re.search(r"\sat\s+(/[^\r\n]+)", res.stdout)
     if match:
         return Path(match.group(1).rstrip(". "))
-    raise RuntimeError("Устройство смонтировано, но точка монтирования не определена")
+    raise RuntimeError(tr("err.mount_point_unknown"))
 
 
 def discover_gphoto2_sources(already_mounted_gvfs: bool = False) -> list[MediaSource]:
@@ -248,7 +249,9 @@ def discover_gphoto2_sources(already_mounted_gvfs: bool = False) -> list[MediaSo
         model, port = match.group(1).strip(), match.group(2).strip()
         if model.lower().startswith("model"):
             continue
-        subtitle = f"USB PTP ({port})" + (" • занято GVFS?" if already_mounted_gvfs else "")
+        subtitle = tr("device.usb_ptp", port=port) + (
+            tr("device.usb_ptp_gvfs_busy") if already_mounted_gvfs else ""
+        )
         sources.append(
             MediaSource(
                 id=f"gphoto2:{port}",
@@ -277,24 +280,26 @@ def discover_all_sources() -> list[MediaSource]:
 def format_bytes(num_bytes: int) -> str:
     """Human-readable file size."""
     value = float(num_bytes)
-    for unit in ("Б", "КБ", "МБ", "ГБ", "ТБ"):
-        if value < 1024.0 or unit == "ТБ":
-            if unit in ("Б", "КБ"):
+    unit_keys = ("unit.b", "unit.kb", "unit.mb", "unit.gb", "unit.tb")
+    for unit_key in unit_keys:
+        unit = tr(unit_key)
+        if value < 1024.0 or unit_key == "unit.tb":
+            if unit_key in ("unit.b", "unit.kb"):
                 return f"{int(value)} {unit}"
             return f"{value:.1f} {unit}"
         value /= 1024.0
-    return f"{num_bytes} Б"
+    return f"{num_bytes} {tr('unit.b')}"
 
 
 def format_eta(seconds: float | None) -> str:
-    """Format remaining seconds into a concise Russian ETA string."""
+    """Format remaining seconds into a concise localized ETA string."""
     if seconds is None:
-        return "расчёт…"
+        return tr("eta.calculating")
     sec = max(0, int(round(seconds)))
     if sec < 60:
-        return f"{sec} сек"
+        return tr("eta.sec", sec=sec)
     mins, secs = divmod(sec, 60)
     if mins < 60:
-        return f"{mins} мин {secs:02d} сек"
+        return tr("eta.min_sec", mins=mins, secs=secs)
     hrs, mins = divmod(mins, 60)
-    return f"{hrs} ч {mins:02d} мин"
+    return tr("eta.hr_min", hrs=hrs, mins=mins)

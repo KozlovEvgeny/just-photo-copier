@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .config import AppConfig
+from .i18n import get_locale, tr, tr_for
 from .metadata import extract_orig_number, shorten_camera_name
 from .models import MediaItem, MediaType
 
@@ -22,61 +23,95 @@ class TagSpec:
     category: str
 
 
-TAG_SPECS: tuple[TagSpec, ...] = (
-    # Дата и время
-    TagSpec("{YYYY}", "Год (4 цифры)", "2026", "Дата и время (EXIF)"),
-    TagSpec("{YY}", "Год (2 цифры)", "26", "Дата и время (EXIF)"),
-    TagSpec("{MM}", "Месяц", "07", "Дата и время (EXIF)"),
-    TagSpec("{DD}", "День", "15", "Дата и время (EXIF)"),
-    TagSpec("{HH}", "Час (00-23)", "18", "Дата и время (EXIF)"),
-    TagSpec("{mm}", "Минуты", "42", "Дата и время (EXIF)"),
-    TagSpec("{ss}", "Секунды", "09", "Дата и время (EXIF)"),
-    # Камера и объектив
-    TagSpec("{camera}", "Марка и модель камеры", "Sony A7 IV", "Камера и объектив (EXIF)"),
-    TagSpec("{cam}", "Короткое имя камеры", "A7IV", "Камера и объектив (EXIF)"),
-    TagSpec("{make}", "Производитель (Make)", "Sony", "Камера и объектив (EXIF)"),
-    TagSpec("{model}", "Модель камеры (Model)", "A7 IV", "Камера и объектив (EXIF)"),
-    TagSpec("{lens}", "Объектив (LensModel)", "FE 24-70mm F2.8 GM", "Камера и объектив (EXIF)"),
-    # Параметры съёмки
-    TagSpec("{iso}", "Чувствительность ISO", "ISO400", "Параметры съёмки (EXIF)"),
-    TagSpec("{aperture}", "Диафрагма (FNumber)", "f2.8", "Параметры съёмки (EXIF)"),
-    TagSpec("{shutter}", "Выдержка (ExposureTime)", "1-250", "Параметры съёмки (EXIF)"),
-    TagSpec("{focal}", "Фокусное расстояние", "50mm", "Параметры съёмки (EXIF)"),
-    # Файл и счётчик
-    TagSpec("{orig}", "Исходное имя файла", "IMG_4821", "Файл и счётчик"),
-    TagSpec("{num}", "Оригинальный номер снимка (вкл. позицию в серии)", "4821", "Файл и счётчик"),
-    TagSpec("{shutter_count}", "Счётчик затвора из EXIF", "15420", "Файл и счётчик"),
-    TagSpec("{seq}", "Порядковый номер в импорте", "0001", "Файл и счётчик"),
-    TagSpec("{type}", "Тип (Photo / RAW / Video)", "RAW", "Файл и счётчик"),
-    TagSpec("{ext}", "Расширение (строчные)", "cr3", "Файл и счётчик"),
-    TagSpec("{EXT}", "Расширение (ЗАГЛАВНЫЕ)", "CR3", "Файл и счётчик"),
-    # Пользовательская метка
-    TagSpec("{label}", "Пользовательская метка (запрос при импорте)", "Отпуск", "Пользовательская метка"),
+_TAG_SPEC_DEFS: tuple[tuple[str, str, str, str], ...] = (
+    # Date & time
+    ("{YYYY}", "tag.YYYY", "2026", "tag.cat.datetime"),
+    ("{YY}", "tag.YY", "26", "tag.cat.datetime"),
+    ("{MM}", "tag.MM", "07", "tag.cat.datetime"),
+    ("{DD}", "tag.DD", "15", "tag.cat.datetime"),
+    ("{HH}", "tag.HH", "18", "tag.cat.datetime"),
+    ("{mm}", "tag.mm", "42", "tag.cat.datetime"),
+    ("{ss}", "tag.ss", "09", "tag.cat.datetime"),
+    # Camera & lens
+    ("{camera}", "tag.camera", "Sony A7 IV", "tag.cat.camera"),
+    ("{cam}", "tag.cam", "A7IV", "tag.cat.camera"),
+    ("{make}", "tag.make", "Sony", "tag.cat.camera"),
+    ("{model}", "tag.model", "A7 IV", "tag.cat.camera"),
+    ("{lens}", "tag.lens", "FE 24-70mm F2.8 GM", "tag.cat.camera"),
+    # Shooting settings
+    ("{iso}", "tag.iso", "ISO400", "tag.cat.shooting"),
+    ("{aperture}", "tag.aperture", "f2.8", "tag.cat.shooting"),
+    ("{shutter}", "tag.shutter", "1-250", "tag.cat.shooting"),
+    ("{focal}", "tag.focal", "50mm", "tag.cat.shooting"),
+    # File & counter
+    ("{orig}", "tag.orig", "IMG_4821", "tag.cat.file"),
+    ("{num}", "tag.num", "4821", "tag.cat.file"),
+    ("{shutter_count}", "tag.shutter_count", "15420", "tag.cat.file"),
+    ("{seq}", "tag.seq", "0001", "tag.cat.file"),
+    ("{type}", "tag.type", "RAW", "tag.cat.file"),
+    ("{ext}", "tag.ext", "cr3", "tag.cat.file"),
+    ("{EXT}", "tag.EXT", "CR3", "tag.cat.file"),
+    # Custom label
+    ("{label}", "tag.label", "__SAMPLE_LABEL__", "tag.cat.label"),
 )
+
+_SUBFOLDER_PRESET_DEFS: tuple[tuple[str, str], ...] = (
+    ("preset.sub.year_ymd", "{YYYY}/{YYYY}-{MM}-{DD}"),
+    ("preset.sub.year_ymd_label_underscore", "{YYYY}/{YYYY}-{MM}-{DD}_{label}"),
+    ("preset.sub.year_ymd_label_dash", "{YYYY}/{YYYY}-{MM}-{DD} - {label}"),
+    ("preset.sub.year_ymd_label_slash", "{YYYY}/{YYYY}-{MM}-{DD}/{label}"),
+    ("preset.sub.year_m_d", "{YYYY}/{MM}/{DD}"),
+    ("preset.sub.year_ym", "{YYYY}/{YYYY}-{MM}"),
+    ("preset.sub.ymd", "{YYYY}-{MM}-{DD}"),
+    ("preset.sub.camera_ymd", "{cam}/{YYYY}-{MM}-{DD}"),
+    ("preset.sub.none", ""),
+)
+
+_FILENAME_PRESET_DEFS: tuple[tuple[str, str], ...] = (
+    ("preset.file.orig", "{orig}"),
+    ("preset.file.dt_orig", "{YYYY}{MM}{DD}_{HH}{mm}{ss}_{orig}"),
+    ("preset.file.dt_num", "{YYYY}{MM}{DD}_{HH}{mm}{ss}_{num}"),
+    ("preset.file.dt_dash_orig", "{YYYY}-{MM}-{DD}_{HH}-{mm}-{ss}_{orig}"),
+    ("preset.file.dt_seq", "{YYYY}{MM}{DD}_{HH}{mm}{ss}_{seq}"),
+    ("preset.file.cam_date_num", "{cam}_{YYYY}{MM}{DD}_{num}"),
+    ("preset.file.camera_date_num", "{camera}_{YYYY}{MM}{DD}_{num}"),
+)
+
+
+def get_tag_specs(lang: str | None = None) -> tuple[TagSpec, ...]:
+    """Return EXIF/template tag specifications localized for ``lang`` (or active locale)."""
+    target = lang or get_locale()
+    sample_label = tr_for(target, "sample.label")
+    return tuple(
+        TagSpec(
+            token=token,
+            label=tr_for(target, label_key),
+            example=sample_label if example == "__SAMPLE_LABEL__" else example,
+            category=tr_for(target, cat_key),
+        )
+        for token, label_key, example, cat_key in _TAG_SPEC_DEFS
+    )
+
+
+def get_subfolder_presets(lang: str | None = None) -> list[tuple[str, str]]:
+    """Return subfolder template presets with localized labels."""
+    target = lang or get_locale()
+    return [(tr_for(target, key), tpl) for key, tpl in _SUBFOLDER_PRESET_DEFS]
+
+
+def get_filename_presets(lang: str | None = None) -> list[tuple[str, str]]:
+    """Return filename template presets with localized labels."""
+    target = lang or get_locale()
+    return [(tr_for(target, key), tpl) for key, tpl in _FILENAME_PRESET_DEFS]
+
+
+TAG_SPECS: tuple[TagSpec, ...] = get_tag_specs("en")
 
 VALID_TOKENS: frozenset[str] = frozenset(spec.token.strip("{}") for spec in TAG_SPECS) | {"camera_short"}
 
-SUBFOLDER_PRESETS: list[tuple[str, str]] = [
-    ("Год / ГГГГ-ММ-ДД", "{YYYY}/{YYYY}-{MM}-{DD}"),
-    ("Год / ГГГГ-ММ-ДД_Метка", "{YYYY}/{YYYY}-{MM}-{DD}_{label}"),
-    ("Год / ГГГГ-ММ-ДД - Метка", "{YYYY}/{YYYY}-{MM}-{DD} - {label}"),
-    ("Год / ГГГГ-ММ-ДД / Метка", "{YYYY}/{YYYY}-{MM}-{DD}/{label}"),
-    ("Год / Месяц / День", "{YYYY}/{MM}/{DD}"),
-    ("Год / ГГГГ-ММ", "{YYYY}/{YYYY}-{MM}"),
-    ("Дата (ГГГГ-ММ-ДД)", "{YYYY}-{MM}-{DD}"),
-    ("Камера / ГГГГ-ММ-ДД", "{cam}/{YYYY}-{MM}-{DD}"),
-    ("Без подпапок", ""),
-]
+SUBFOLDER_PRESETS: list[tuple[str, str]] = get_subfolder_presets("en")
 
-FILENAME_PRESETS: list[tuple[str, str]] = [
-    ("Оригинальное имя", "{orig}"),
-    ("Дата_Время_Оригинал", "{YYYY}{MM}{DD}_{HH}{mm}{ss}_{orig}"),
-    ("Дата_Время_НомерСнимка", "{YYYY}{MM}{DD}_{HH}{mm}{ss}_{num}"),
-    ("ГГГГ-ММ-ДД_ЧЧ-ММ-СС_Оригинал", "{YYYY}-{MM}-{DD}_{HH}-{mm}-{ss}_{orig}"),
-    ("Дата_Время_СчётчикИмпорта", "{YYYY}{MM}{DD}_{HH}{mm}{ss}_{seq}"),
-    ("КороткаяКамера_Дата_НомерСнимка", "{cam}_{YYYY}{MM}{DD}_{num}"),
-    ("Камера_Дата_НомерСнимка", "{camera}_{YYYY}{MM}{DD}_{num}"),
-]
+FILENAME_PRESETS: list[tuple[str, str]] = get_filename_presets("en")
 
 TOKEN_HELP = " ".join(spec.token for spec in TAG_SPECS)
 
@@ -296,7 +331,8 @@ def format_example(subfolder_tpl: str, filename_tpl: str, media_type: MediaType 
         orig_number="4821",
         shutter_count="15420",
     )
-    sub = build_relative_subfolder(subfolder_tpl, sample, seq=1, custom_label="Отпуск")
-    stem = build_stem(filename_tpl, sample, seq=1, custom_label="Отпуск")
+    sample_label = tr("sample.label")
+    sub = build_relative_subfolder(subfolder_tpl, sample, seq=1, custom_label=sample_label)
+    stem = build_stem(filename_tpl, sample, seq=1, custom_label=sample_label)
     rel = sub / f"{stem}{sample.ext}"
     return str(rel)
