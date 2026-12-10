@@ -9,7 +9,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Callable
 
-from .. import APP_AUTHOR, APP_EMAIL, APP_NAME, APP_REPO_URL, __version__
+from .. import APP_AUTHOR, APP_EMAIL, APP_LICENSE, APP_NAME, APP_REPO_URL, __version__
 from ..config import AppConfig
 from ..history import HistoryDB
 from ..i18n import (
@@ -550,6 +550,12 @@ class SettingsDialog(tk.Toplevel):
             text=tr("common.open"),
             command=lambda: webbrowser.open(APP_REPO_URL),
         ).grid(row=2, column=2, padx=(8, 0), pady=4)
+
+        ttk.Label(info_lf, text=tr("settings.about.license"), font=("Sans", 10, "bold")).grid(
+            row=3, column=0, sticky="w", padx=(0, 12), pady=4
+        )
+        self._about_license_lbl = ttk.Label(info_lf, text=APP_LICENSE)
+        self._about_license_lbl.grid(row=3, column=1, sticky="w", pady=4)
 
         theme_lf = ttk.LabelFrame(parent, text=tr("settings.appearance.frame"), padding=12)
         theme_lf.pack(fill="x", pady=(0, 12))
