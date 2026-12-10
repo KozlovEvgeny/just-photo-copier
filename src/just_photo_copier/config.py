@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 from .i18n import DEFAULT_LOCALE, SUPPORTED_LOCALES, normalize_locale
@@ -82,23 +82,48 @@ class AppConfig:
     window_height: int = 760
 
     @classmethod
-    def load(cls, path: Path | None = None) -> AppConfig:
-        target = path or default_config_path()
-        if not target.exists():
-            return cls()
-        try:
-            raw = json.loads(target.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return cls()
+    def _from_raw_dict(cls, raw: object) -> AppConfig:
+        if not isinstance(raw, dict):
+            raise ValueError("Settings root JSON value must be an object")
         defaults = asdict(cls())
         filtered = {k: v for k, v in raw.items() if k in defaults}
         merged = {**defaults, **filtered}
+
+        for str_key in (
+            "photo_dest_dir",
+            "video_dest_dir",
+            "photo_subfolder_template",
+            "video_subfolder_template",
+            "photo_filename_template",
+            "video_filename_template",
+            "last_custom_label",
+        ):
+            val = merged.get(str_key)
+            merged[str_key] = defaults[str_key] if val is None else str(val)
+
+        for bool_key in (
+            "separate_video_dir",
+            "pair_raw_jpeg",
+            "skip_duplicates",
+            "scan_camera_folders_only",
+            "ignore_system_and_hidden_dirs",
+        ):
+            merged[bool_key] = bool(merged.get(bool_key, defaults[bool_key]))
+
+        for int_key, min_val in (("window_width", 320), ("window_height", 240)):
+            try:
+                parsed = int(merged.get(int_key, defaults[int_key]))
+            except (TypeError, ValueError):
+                parsed = int(defaults[int_key])
+            merged[int_key] = max(min_val, parsed)
+
         if merged.get("collision_policy") not in {"rename", "skip", "overwrite"}:
             merged["collision_policy"] = "rename"
         if merged.get("theme") not in {"light", "dark"}:
             merged["theme"] = "light"
         if str(merged.get("language", "")).strip().lower() not in SUPPORTED_LOCALES:
             merged["language"] = normalize_locale(str(merged.get("language", "")))
+
         raw_labels = merged.get("custom_label_history")
         if isinstance(raw_labels, list):
             seen_labels: set[str] = set()
@@ -112,14 +137,62 @@ class AppConfig:
             merged["custom_label_history"] = clean_labels
         else:
             merged["custom_label_history"] = []
+
+        raw_recent = merged.get("recent_folders")
+        if isinstance(raw_recent, list):
+            seen_recent: set[str] = set()
+            clean_recent: list[str] = []
+            for item in raw_recent:
+                text = str(item).strip()
+                if text and text not in seen_recent:
+                    seen_recent.add(text)
+                    clean_recent.append(text)
+            merged["recent_folders"] = clean_recent[:8]
+        else:
+            merged["recent_folders"] = []
+
         return cls(**merged)
 
-    def save(self, path: Path | None = None) -> None:
+    @classmethod
+    def load(cls, path: Path | None = None) -> AppConfig:
         target = path or default_config_path()
+        if not target.exists():
+            return cls()
+        try:
+            raw = json.loads(target.read_text(encoding="utf-8"))
+            return cls._from_raw_dict(raw)
+        except (OSError, json.JSONDecodeError, ValueError):
+            return cls()
+
+    def _write_json_atomic(self, target: Path) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_suffix(".tmp")
+        tmp = target.with_suffix(target.suffix + ".tmp")
         tmp.write_text(json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(target)
+
+    def save(self, path: Path | None = None) -> None:
+        self._write_json_atomic(path or default_config_path())
+
+    def _apply_from(self, other: AppConfig) -> None:
+        for f in fields(self):
+            val = getattr(other, f.name)
+            setattr(self, f.name, list(val) if isinstance(val, list) else val)
+
+    def export_settings(self, path: Path) -> None:
+        """Export current application settings (excluding import history DB) to a JSON file."""
+        self._write_json_atomic(path)
+
+    def import_settings(self, path: Path, *, save_path: Path | None = None) -> None:
+        """Load and apply settings from a JSON file, leaving import history DB untouched."""
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        loaded = self._from_raw_dict(raw)
+        self._apply_from(loaded)
+        self.save(save_path)
+
+    def reset_to_defaults(self, *, save_path: Path | None = None) -> None:
+        """Restore all settings to defaults, leaving import history DB untouched."""
+        self._apply_from(AppConfig())
+        self.save(save_path)
 
     def add_recent_folder(self, folder: str, limit: int = 8) -> None:
         norm = str(Path(folder))

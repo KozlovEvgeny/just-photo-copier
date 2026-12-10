@@ -110,6 +110,49 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
             assert dlg._about_author_lbl.cget("text") == "Evgeny Kozlov"
             assert dlg._about_email_lbl.cget("text") == "evgeny.kozlov.mailbox@gmail.com"
             assert dlg._about_repo_lbl.cget("text") == "https://github.com/KozlovEvgeny/just-photo-copier"
+
+            # Settings Export / Import / Reset on About tab (preserving HistoryDB)
+            history.record_import(
+                quick_hash="ui_hist_keep",
+                full_hash="ui_full_keep",
+                file_size=555,
+                orig_name="IMG_UI_HIST.JPG",
+                taken_at="2026-07-15T18:00:00",
+                dest_path="/tmp/ui_hist.jpg",
+            )
+            exported_path = tmp_path / "exported_settings.json"
+            dlg._photo_name_var.set("{YYYY}_{orig}")
+            assert cfg.photo_filename_template == "{YYYY}_{orig}"
+            monkeypatch.setattr(
+                settings_mod.filedialog,
+                "asksaveasfilename",
+                lambda **_kw: str(exported_path),
+            )
+            dlg._on_export_settings_clicked()
+            assert exported_path.is_file()
+
+            # Reset settings restores defaults & widgets without wiping HistoryDB
+            monkeypatch.setattr(settings_mod.messagebox, "askyesno", lambda *_a, **_kw: True)
+            dlg._on_reset_settings_clicked()
+            assert cfg.photo_filename_template == "{orig}"
+            assert dlg._photo_name_var.get() == "{orig}"
+            assert cfg.scan_camera_folders_only is True
+            assert dlg._camera_only_var.get() is True
+            assert history.count() == 1
+
+            # Import settings restores exported values & syncs dialog widgets
+            monkeypatch.setattr(
+                settings_mod.filedialog,
+                "askopenfilename",
+                lambda **_kw: str(exported_path),
+            )
+            dlg._on_import_settings_clicked()
+            assert cfg.photo_filename_template == "{YYYY}_{orig}"
+            assert dlg._photo_name_var.get() == "{YYYY}_{orig}"
+            assert history.count() == 1
+            history.clear()
+            # Restore defaults for the rest of the smoke assertions
+            dlg._on_reset_settings_clicked()
             dlg._close()
 
             # Toggle re-import duplicates checkbox in main toolbar

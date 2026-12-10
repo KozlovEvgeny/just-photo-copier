@@ -3,9 +3,11 @@
 from datetime import datetime
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
 from just_photo_copier.config import AppConfig
+from just_photo_copier.history import HistoryDB
 from just_photo_copier.metadata import ExifToolSession
 from just_photo_copier.models import MediaItem, MediaType
 from just_photo_copier.thumbnails import ThumbnailService, jpeg_bytes_to_tk_ppm
@@ -39,6 +41,83 @@ def test_config_roundtrip_and_recent(tmp_path: Path) -> None:
     reloaded.clear_custom_labels()
     assert reloaded.custom_label_history == []
     assert reloaded.last_custom_label == ""
+
+
+def test_export_import_and_reset_settings_preserves_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+
+    history = HistoryDB()
+    try:
+        history.record_import(
+            quick_hash="qh_keep_me",
+            full_hash="fh_keep_me",
+            file_size=1234,
+            orig_name="IMG_KEEP.JPG",
+            taken_at="2026-07-15T18:42:09",
+            dest_path="/tmp/out/IMG_KEEP.JPG",
+        )
+        assert history.count() == 1
+
+        cfg = AppConfig(
+            photo_dest_dir="/tmp/custom_photos",
+            video_dest_dir="/tmp/custom_videos",
+            separate_video_dir=True,
+            photo_subfolder_template="{YYYY}/{cam}",
+            photo_filename_template="{YYYY}_{num}",
+            pair_raw_jpeg=False,
+            skip_duplicates=False,
+            scan_camera_folders_only=False,
+            ignore_system_and_hidden_dirs=False,
+            collision_policy="overwrite",
+            theme="dark",
+            language="de",
+            last_custom_label="Trip",
+        )
+        cfg.add_custom_label("Trip")
+        cfg.add_recent_folder("/tmp/card_a")
+
+        export_file = tmp_path / "backup" / "my_settings.json"
+        cfg.export_settings(export_file)
+        assert export_file.is_file()
+
+        # Reset must restore defaults cleanly and persist without touching HistoryDB
+        cfg.reset_to_defaults()
+        defaults = AppConfig()
+        assert cfg.photo_dest_dir == defaults.photo_dest_dir
+        assert cfg.separate_video_dir is False
+        assert cfg.photo_subfolder_template == "{YYYY}/{YYYY}-{MM}-{DD}"
+        assert cfg.collision_policy == "rename"
+        assert cfg.theme == "light"
+        assert cfg.language == "en"
+        assert cfg.custom_label_history == []
+        assert cfg.recent_folders == []
+        assert history.count() == 1
+
+        # Invalid JSON / non-object JSON raises and preserves current settings
+        bad_file = tmp_path / "bad.json"
+        bad_file.write_text('["not", "an", "object"]', encoding="utf-8")
+        with pytest.raises(ValueError):
+            cfg.import_settings(bad_file)
+        assert cfg.language == "en"
+
+        # Import previously exported settings restores them without touching HistoryDB
+        cfg.import_settings(export_file)
+        assert cfg.photo_dest_dir == "/tmp/custom_photos"
+        assert cfg.separate_video_dir is True
+        assert cfg.photo_subfolder_template == "{YYYY}/{cam}"
+        assert cfg.photo_filename_template == "{YYYY}_{num}"
+        assert cfg.pair_raw_jpeg is False
+        assert cfg.skip_duplicates is False
+        assert cfg.collision_policy == "overwrite"
+        assert cfg.theme == "dark"
+        assert cfg.language == "de"
+        assert cfg.custom_label_history == ["Trip"]
+        assert cfg.recent_folders == ["/tmp/card_a"]
+        assert history.count() == 1
+        assert AppConfig.load().theme == "dark"
+    finally:
+        history.close()
 
 
 def test_thumbnail_generation_and_cache(tmp_path: Path) -> None:

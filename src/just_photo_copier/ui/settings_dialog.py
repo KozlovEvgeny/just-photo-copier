@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import tkinter as tk
 import webbrowser
+from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Callable
 
@@ -550,7 +552,7 @@ class SettingsDialog(tk.Toplevel):
         ).grid(row=2, column=2, padx=(8, 0), pady=4)
 
         theme_lf = ttk.LabelFrame(parent, text=tr("settings.appearance.frame"), padding=12)
-        theme_lf.pack(fill="x")
+        theme_lf.pack(fill="x", pady=(0, 12))
 
         theme_row = ttk.Frame(theme_lf)
         theme_row.pack(fill="x", pady=(0, 8))
@@ -587,6 +589,25 @@ class SettingsDialog(tk.Toplevel):
         )
         self._language_combo.pack(side="left")
         self._language_combo.bind("<<ComboboxSelected>>", self._on_language_changed)
+
+        backup_lf = ttk.LabelFrame(parent, text=tr("settings.backup.frame"), padding=12)
+        backup_lf.pack(fill="x")
+        ttk.Button(
+            backup_lf,
+            text=tr("settings.backup.export_btn"),
+            command=self._on_export_settings_clicked,
+        ).pack(side="left", padx=(0, 8))
+        ttk.Button(
+            backup_lf,
+            text=tr("settings.backup.import_btn"),
+            command=self._on_import_settings_clicked,
+        ).pack(side="left")
+        ttk.Button(
+            backup_lf,
+            text=tr("settings.backup.reset_btn"),
+            style="Danger.TButton",
+            command=self._on_reset_settings_clicked,
+        ).pack(side="right")
 
     def _copy_text(self, text: str) -> None:
         self.clipboard_clear()
@@ -707,6 +728,8 @@ class SettingsDialog(tk.Toplevel):
         self._notify_change()
 
     def _on_video_tpl_changed(self) -> None:
+        if self._syncing_presets:
+            return
         self._config.video_subfolder_template = self._video_sub_var.get()
         self._config.video_filename_template = self._video_name_var.get()
         self._update_video_preview()
@@ -784,3 +807,128 @@ class SettingsDialog(tk.Toplevel):
                 ),
                 parent=self,
             )
+
+    def _sync_widgets_from_config(self) -> None:
+        """Refresh all dialog controls from self._config after import or reset."""
+        self._photo_dir_var.set(self._config.photo_dest_dir)
+        self._sep_video_var.set(self._config.separate_video_dir)
+        self._video_dir_var.set(self._config.video_dest_dir)
+        self._sync_video_dir_state()
+
+        self._syncing_presets = True
+        try:
+            self._photo_sub_var.set(self._config.photo_subfolder_template)
+            self._photo_name_var.set(self._config.photo_filename_template)
+            self._video_sub_var.set(self._config.video_subfolder_template)
+            self._video_name_var.set(self._config.video_filename_template)
+        finally:
+            self._syncing_presets = False
+
+        self._sync_combo_to_value(
+            self._sub_presets, self._photo_sub_combo, self._config.photo_subfolder_template
+        )
+        self._sync_combo_to_value(
+            self._name_presets, self._photo_name_combo, self._config.photo_filename_template
+        )
+        self._update_photo_preview()
+        self._update_video_preview()
+
+        self._pair_var.set(self._config.pair_raw_jpeg)
+        self._dedup_var.set(self._config.skip_duplicates)
+        self._camera_only_var.set(self._config.scan_camera_folders_only)
+        self._ignore_sys_var.set(self._config.ignore_system_and_hidden_dirs)
+
+        col_idx = (
+            self._collision_policies.index(self._config.collision_policy)
+            if self._config.collision_policy in self._collision_policies
+            else 0
+        )
+        self._collision_combo.current(col_idx)
+        self._labels_count_var.set(
+            tr("settings.labels.count", count=len(self._config.custom_label_history))
+        )
+
+        self._theme_var.set(self._config.theme)
+        lang_idx = self._language_codes.index(normalize_locale(self._config.language))
+        self._language_combo.current(lang_idx)
+
+    def _finish_config_replace(self, title_key: str, body_key: str) -> None:
+        self._sync_widgets_from_config()
+        apply_theme(self, self._config.theme)
+        self._paths_canvas.configure(background=PALETTE["bg"])
+        self._on_changed()
+
+        body = tr_for(self._session_lang, body_key)
+        if self._config.language != self._session_lang:
+            body += "\n\n" + tr_for(
+                self._session_lang,
+                "settings.language.restart_body",
+                language=LOCALE_DISPLAY_NAMES[normalize_locale(self._config.language)],
+            )
+        messagebox.showinfo(tr_for(self._session_lang, title_key), body, parent=self)
+
+    def _settings_filetypes(self) -> list[tuple[str, str]]:
+        return [
+            (tr_for(self._session_lang, "settings.backup.json_filter"), "*.json"),
+            (tr_for(self._session_lang, "settings.backup.all_filter"), "*.*"),
+        ]
+
+    def _on_export_settings_clicked(self) -> None:
+        picked = filedialog.asksaveasfilename(
+            parent=self,
+            title=tr_for(self._session_lang, "settings.backup.export_title"),
+            defaultextension=".json",
+            initialfile="just-photo-copier-settings.json",
+            filetypes=self._settings_filetypes(),
+        )
+        if not picked:
+            return
+        try:
+            self._config.export_settings(Path(picked))
+        except OSError as exc:
+            messagebox.showerror(
+                tr_for(self._session_lang, "settings.backup.export_err_title"),
+                str(exc),
+                parent=self,
+            )
+            return
+        messagebox.showinfo(
+            tr_for(self._session_lang, "settings.backup.export_done_title"),
+            tr_for(self._session_lang, "settings.backup.export_done_body", path=picked),
+            parent=self,
+        )
+
+    def _on_import_settings_clicked(self) -> None:
+        picked = filedialog.askopenfilename(
+            parent=self,
+            title=tr_for(self._session_lang, "settings.backup.import_title"),
+            filetypes=self._settings_filetypes(),
+        )
+        if not picked:
+            return
+        try:
+            self._config.import_settings(Path(picked))
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            msg = (
+                tr_for(self._session_lang, "settings.backup.invalid_file")
+                if isinstance(exc, (json.JSONDecodeError, ValueError))
+                else str(exc)
+            )
+            messagebox.showerror(
+                tr_for(self._session_lang, "settings.backup.import_err_title"),
+                msg,
+                parent=self,
+            )
+            return
+        self._finish_config_replace("settings.backup.import_done_title", "settings.backup.import_done_body")
+
+    def _on_reset_settings_clicked(self) -> None:
+        confirmed = messagebox.askyesno(
+            tr_for(self._session_lang, "settings.backup.reset_confirm_title"),
+            tr_for(self._session_lang, "settings.backup.reset_confirm_body"),
+            parent=self,
+        )
+        if not confirmed:
+            return
+        self._config.reset_to_defaults()
+        self._finish_config_replace("settings.backup.reset_done_title", "settings.backup.reset_done_body")

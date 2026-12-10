@@ -1503,6 +1503,7 @@ class MainWindow(tk.Tk):
         def _changed() -> None:
             nonlocal prev_pair, prev_cam_only, prev_ignore_sys, prev_hist, prev_theme
             self._reimport_var.set(not self.config_obj.skip_duplicates)
+            self._rebuild_recent_list()
             self._update_dest_summary()
             self._refresh_focused_preview()
             self._refresh_card_new_names()
