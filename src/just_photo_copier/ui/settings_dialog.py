@@ -54,7 +54,7 @@ class SettingsDialog(tk.Toplevel):
         self._session_lang = get_locale()
         self.title(tr("settings.title"))
         self.configure(background=PALETTE["bg"])
-        self.geometry("760x680")
+        self.geometry("820x710")
         self.minsize(640, 520)
         self.transient(parent)
         self.after(20, self._safe_grab)
@@ -90,6 +90,12 @@ class SettingsDialog(tk.Toplevel):
         outer = ttk.Frame(self, padding=12)
         outer.pack(fill="both", expand=True)
 
+        # Pack bottom button bar before the notebook so Close is never clipped on resize.
+        btn_bar = ttk.Frame(outer)
+        btn_bar.pack(side="bottom", fill="x", pady=(10, 0))
+        self._close_btn = ttk.Button(btn_bar, text=tr("common.close"), command=self._close)
+        self._close_btn.pack(side="right")
+
         notebook = ttk.Notebook(outer)
         notebook.pack(fill="both", expand=True)
 
@@ -103,10 +109,6 @@ class SettingsDialog(tk.Toplevel):
         self._build_paths_tab(paths_tab)
         self._build_behavior_tab(behavior_tab)
         self._build_about_tab(about_tab)
-
-        btn_bar = ttk.Frame(outer)
-        btn_bar.pack(fill="x", pady=(10, 0))
-        ttk.Button(btn_bar, text=tr("common.close"), command=self._close).pack(side="right")
 
     # ------------------------------------------------------------------ Tab 1: Paths & Templates
 
@@ -489,15 +491,15 @@ class SettingsDialog(tk.Toplevel):
     # ------------------------------------------------------------------ Tab 3: About
 
     def _build_about_tab(self, parent: ttk.Frame) -> None:
-        header_lf = ttk.LabelFrame(parent, text=tr("settings.about.app_frame"), padding=14)
-        header_lf.pack(fill="x", pady=(0, 12))
+        header_lf = ttk.LabelFrame(parent, text=tr("settings.about.app_frame"), padding=10)
+        header_lf.pack(fill="x", pady=(0, 8))
 
         ttk.Label(header_lf, text=APP_NAME, font=("Sans", 14, "bold")).pack(anchor="w")
         ttk.Label(
             header_lf,
             text=tr("settings.about.version", version=__version__),
             style="Muted.TLabel",
-        ).pack(anchor="w", pady=(2, 8))
+        ).pack(anchor="w", pady=(2, 6))
         ttk.Label(
             header_lf,
             text=tr("settings.about.tagline"),
@@ -505,8 +507,8 @@ class SettingsDialog(tk.Toplevel):
             justify="left",
         ).pack(anchor="w")
 
-        info_lf = ttk.LabelFrame(parent, text=tr("settings.about.author_repo_frame"), padding=14)
-        info_lf.pack(fill="x", pady=(0, 12))
+        info_lf = ttk.LabelFrame(parent, text=tr("settings.about.author_repo_frame"), padding=10)
+        info_lf.pack(fill="x", pady=(0, 8))
         info_lf.columnconfigure(1, weight=1)
 
         ttk.Label(info_lf, text=tr("settings.about.author"), font=("Sans", 10, "bold")).grid(
@@ -557,8 +559,8 @@ class SettingsDialog(tk.Toplevel):
         self._about_license_lbl = ttk.Label(info_lf, text=APP_LICENSE)
         self._about_license_lbl.grid(row=3, column=1, sticky="w", pady=4)
 
-        theme_lf = ttk.LabelFrame(parent, text=tr("settings.appearance.frame"), padding=12)
-        theme_lf.pack(fill="x", pady=(0, 12))
+        theme_lf = ttk.LabelFrame(parent, text=tr("settings.appearance.frame"), padding=10)
+        theme_lf.pack(fill="x", pady=(0, 8))
 
         theme_row = ttk.Frame(theme_lf)
         theme_row.pack(fill="x", pady=(0, 8))
@@ -596,7 +598,7 @@ class SettingsDialog(tk.Toplevel):
         self._language_combo.pack(side="left")
         self._language_combo.bind("<<ComboboxSelected>>", self._on_language_changed)
 
-        backup_lf = ttk.LabelFrame(parent, text=tr("settings.backup.frame"), padding=12)
+        backup_lf = ttk.LabelFrame(parent, text=tr("settings.backup.frame"), padding=10)
         backup_lf.pack(fill="x")
         ttk.Button(
             backup_lf,

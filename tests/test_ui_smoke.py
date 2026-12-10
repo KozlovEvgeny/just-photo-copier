@@ -111,6 +111,8 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
             assert dlg._about_email_lbl.cget("text") == "evgeny.kozlov.mailbox@gmail.com"
             assert dlg._about_repo_lbl.cget("text") == "https://github.com/KozlovEvgeny/just-photo-copier"
             assert dlg._about_license_lbl.cget("text") == "GNU GPLv3"
+            dlg.update_idletasks()
+            assert dlg._close_btn.winfo_height() >= dlg._close_btn.winfo_reqheight()
 
             # Settings Export / Import / Reset on About tab (preserving HistoryDB)
             history.record_import(
