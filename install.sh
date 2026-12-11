@@ -1,0 +1,261 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DESKTOP_FILE="${ROOT_DIR}/just-photo-copier.desktop"
+RUN_SCRIPT="${ROOT_DIR}/run.sh"
+ICON_FILE="${ROOT_DIR}/src/just_photo_copier/ui/camera-photo.png"
+VENV_DIR="${ROOT_DIR}/.venv"
+APPS_DIR="${HOME}/.local/share/applications"
+TARGET_DESKTOP="${APPS_DIR}/just-photo-copier.desktop"
+
+AUTO_YES=false
+SKIP_DEPS=false
+
+for arg in "$@"; do
+    case "${arg}" in
+        -y|--yes)
+            AUTO_YES=true
+            ;;
+        --skip-deps)
+            SKIP_DEPS=true
+            ;;
+        -h|--help)
+            cat <<'EOF'
+Usage: ./install.sh [OPTIONS]
+
+Checks/installs minimum required components (Python 3, Tkinter, ExifTool, Pillow),
+updates Exec= and Icon= paths in just-photo-copier.desktop, marks it executable,
+and registers it in $HOME/.local/share/applications/.
+
+Options:
+  -y, --yes      Install missing system packages without interactive confirmation
+  --skip-deps    Skip checking/installing system and Python dependencies
+  -h, --help     Show this help message
+EOF
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: ${arg}" >&2
+            exit 1
+            ;;
+    esac
+done
+
+for required in "${DESKTOP_FILE}" "${RUN_SCRIPT}" "${ICON_FILE}"; do
+    if [[ ! -f "${required}" ]]; then
+        echo "Error: required file not found: ${required}" >&2
+        exit 1
+    fi
+done
+
+run_as_root() {
+    if [[ "${EUID}" -eq 0 ]]; then
+        "$@"
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo "$@"
+    else
+        echo "Error: root privileges (or sudo) are required to run: $*" >&2
+        return 1
+    fi
+}
+
+check_pillow() {
+    local py_cmd="$1"
+    "${py_cmd}" - <<'PY' >/dev/null 2>&1
+import PIL
+from PIL import Image
+major = int(str(getattr(PIL, "__version__", "0")).split(".", 1)[0])
+if major < 10:
+    raise SystemExit(1)
+PY
+}
+
+ensure_dependencies() {
+    local missing_sys=()
+    local need_venv=false
+
+    if ! command -v python3 >/dev/null 2>&1; then
+        missing_sys+=("python3")
+    elif ! python3 -c "import tkinter" >/dev/null 2>&1; then
+        missing_sys+=("tkinter")
+    fi
+
+    if ! command -v exiftool >/dev/null 2>&1; then
+        missing_sys+=("exiftool")
+    fi
+
+    # Determine if Pillow >= 10 is already available (in .venv or system python3)
+    if [[ -x "${VENV_DIR}/bin/python3" ]] && check_pillow "${VENV_DIR}/bin/python3"; then
+        need_venv=false
+    elif command -v python3 >/dev/null 2>&1 && check_pillow "python3"; then
+        need_venv=false
+    else
+        need_venv=true
+        if command -v python3 >/dev/null 2>&1; then
+            if ! python3 -m venv --help >/dev/null 2>&1 || ! python3 -c "import ensurepip" >/dev/null 2>&1; then
+                missing_sys+=("python3-venv")
+            fi
+        fi
+    fi
+
+    if [[ "${#missing_sys[@]}" -gt 0 ]]; then
+        echo "Missing required system component(s): ${missing_sys[*]}"
+        local pkg_mgr=""
+        local install_cmd=()
+
+        if command -v apt-get >/dev/null 2>&1; then
+            pkg_mgr="apt-get"
+            local apt_pkgs=()
+            for item in "${missing_sys[@]}"; do
+                case "${item}" in
+                    python3) apt_pkgs+=("python3") ;;
+                    python3-venv) apt_pkgs+=("python3-venv") ;;
+                    tkinter) apt_pkgs+=("python3-tk") ;;
+                    exiftool) apt_pkgs+=("libimage-exiftool-perl") ;;
+                esac
+            done
+            install_cmd=(apt-get install -y "${apt_pkgs[@]}")
+        elif command -v dnf >/dev/null 2>&1; then
+            pkg_mgr="dnf"
+            local dnf_pkgs=()
+            for item in "${missing_sys[@]}"; do
+                case "${item}" in
+                    python3|python3-venv) dnf_pkgs+=("python3") ;;
+                    tkinter) dnf_pkgs+=("python3-tkinter") ;;
+                    exiftool) dnf_pkgs+=("perl-Image-ExifTool") ;;
+                esac
+            done
+            install_cmd=(dnf install -y "${dnf_pkgs[@]}")
+        elif command -v pacman >/dev/null 2>&1; then
+            pkg_mgr="pacman"
+            local pac_pkgs=()
+            for item in "${missing_sys[@]}"; do
+                case "${item}" in
+                    python3|python3-venv) pac_pkgs+=("python") ;;
+                    tkinter) pac_pkgs+=("tk") ;;
+                    exiftool) pac_pkgs+=("perl-image-exiftool") ;;
+                esac
+            done
+            install_cmd=(pacman -S --needed --noconfirm "${pac_pkgs[@]}")
+        elif command -v zypper >/dev/null 2>&1; then
+            pkg_mgr="zypper"
+            local zyp_pkgs=()
+            for item in "${missing_sys[@]}"; do
+                case "${item}" in
+                    python3|python3-venv) zyp_pkgs+=("python3") ;;
+                    tkinter) zyp_pkgs+=("python3-tk") ;;
+                    exiftool) zyp_pkgs+=("exiftool") ;;
+                esac
+            done
+            install_cmd=(zypper install -y "${zyp_pkgs[@]}")
+        fi
+
+        if [[ -z "${pkg_mgr}" ]]; then
+            echo "Error: unsupported package manager. Please install: ${missing_sys[*]}" >&2
+            exit 1
+        fi
+
+        local proceed=false
+        if [[ "${AUTO_YES}" == true ]]; then
+            proceed=true
+        elif [[ -t 0 ]]; then
+            read -r -p "Install missing system packages using ${pkg_mgr}? [Y/n] " reply
+            if [[ -z "${reply}" || "${reply}" =~ ^[Yy]$ ]]; then
+                proceed=true
+            fi
+        else
+            echo "Run with --yes to install automatically, or execute:" >&2
+            if [[ "${pkg_mgr}" == "apt-get" ]]; then
+                echo "  sudo apt-get update && sudo ${install_cmd[*]}" >&2
+            else
+                echo "  sudo ${install_cmd[*]}" >&2
+            fi
+            exit 1
+        fi
+
+        if [[ "${proceed}" != true ]]; then
+            echo "Installation cancelled: required dependencies are missing." >&2
+            exit 1
+        fi
+
+        if [[ "${pkg_mgr}" == "apt-get" ]]; then
+            run_as_root apt-get update
+        fi
+        run_as_root "${install_cmd[@]}"
+    fi
+
+    if [[ "${need_venv}" == true ]]; then
+        echo "Setting up Python virtual environment (.venv) and installing Pillow>=10.0..."
+        python3 -m venv "${VENV_DIR}"
+        "${VENV_DIR}/bin/pip" install --upgrade pip >/dev/null 2>&1 || true
+        "${VENV_DIR}/bin/pip" install "Pillow>=10.0"
+    fi
+
+    # Informational note about recommended optional tools
+    local missing_opt=()
+    for opt in udisksctl gphoto2 ffmpegthumbnailer; do
+        if ! command -v "${opt}" >/dev/null 2>&1; then
+            missing_opt+=("${opt}")
+        fi
+    done
+    if [[ "${#missing_opt[@]}" -gt 0 ]]; then
+        echo "Optional recommended tools not found: ${missing_opt[*]} (see INSTALL.md)"
+    fi
+}
+
+if [[ "${SKIP_DEPS}" != true ]]; then
+    ensure_dependencies
+fi
+
+chmod +x "${RUN_SCRIPT}"
+
+python3 - "${DESKTOP_FILE}" "${RUN_SCRIPT}" "${ICON_FILE}" <<'PY'
+import sys
+from pathlib import Path
+
+desktop_path = Path(sys.argv[1])
+run_script = sys.argv[2]
+icon_file = sys.argv[3]
+
+exec_cmd = f'"{run_script}" %f' if any(ch.isspace() for ch in run_script) else f"{run_script} %f"
+new_exec = f"Exec={exec_cmd}"
+new_icon = f"Icon={icon_file}"
+
+lines = desktop_path.read_text(encoding="utf-8").splitlines()
+out_lines: list[str] = []
+replaced_exec = False
+replaced_icon = False
+
+for line in lines:
+    if line.startswith("Exec="):
+        if not replaced_exec:
+            out_lines.append(new_exec)
+            replaced_exec = True
+    elif line.startswith("Icon="):
+        if not replaced_icon:
+            out_lines.append(new_icon)
+            replaced_icon = True
+    else:
+        out_lines.append(line)
+
+if not replaced_exec:
+    out_lines.append(new_exec)
+if not replaced_icon:
+    out_lines.append(new_icon)
+
+desktop_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+PY
+
+chmod +x "${DESKTOP_FILE}"
+mkdir -p "${APPS_DIR}"
+cp -f "${DESKTOP_FILE}" "${TARGET_DESKTOP}"
+chmod +x "${TARGET_DESKTOP}"
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "${APPS_DIR}" >/dev/null 2>&1 || true
+fi
+
+echo "Installed desktop entry: ${TARGET_DESKTOP}"
+echo "  Exec=${RUN_SCRIPT} %f"
+echo "  Icon=${ICON_FILE}"

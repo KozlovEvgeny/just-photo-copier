@@ -41,16 +41,23 @@ See [INSTALL.md](INSTALL.md) for step-by-step installation instructions, system 
 ./run.sh /path/to/DCIM
 ```
 
-## Desktop Integration (File Manager / Auto-Mount)
+## Desktop Integration & Quick Setup
 
-Update `Exec=` in `just-photo-copier.desktop` to point to your clone directory if needed, then install it locally:
+Run the installer script to verify/install the minimum required dependencies (`python3`, `tkinter`, `exiftool`, and `Pillow>=10.0` in `.venv` if needed), automatically write the current launcher (`run.sh`) and icon paths into `just-photo-copier.desktop`, mark it executable, and register it in `$HOME/.local/share/applications/` (replacing any existing entry):
 
 ```bash
-cp just-photo-copier.desktop ~/.local/share/applications/
-update-desktop-database ~/.local/share/applications
+./install.sh
+# or non-interactive (for apt/dnf/pacman/zypper):
+./install.sh --yes
 ```
 
 Once installed, opening a camera memory card (`DCIM`) in your file manager will offer **Just Photo Copier** (`MimeType=x-content/image-dcf`).
+
+To unregister the application from your desktop menu and file manager:
+
+```bash
+./uninstall.sh
+```
 
 ## Running Tests
 

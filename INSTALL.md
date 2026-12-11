@@ -45,20 +45,28 @@ sudo pacman -S --needed udisks2 gphoto2 ffmpegthumbnailer
 
 ---
 
-## 3. Download the Repository
+## 3. Download & Run Automated Installer (Recommended)
 
 ```bash
 git clone https://github.com/KozlovEvgeny/just-photo-copier.git
 cd just-photo-copier
+chmod +x install.sh uninstall.sh
+./install.sh
 ```
+
+`install.sh` automatically:
+1. Checks that minimum required components are available (`python3`, `tkinter`, `exiftool`), offering to install missing system packages via `apt-get`, `dnf`, `pacman`, or `zypper` (pass `./install.sh --yes` for unattended install).
+2. Creates `.venv` and installs `Pillow>=10.0` automatically if `Pillow>=10.0` is not already available in the system Python environment. (`./run.sh` automatically uses `.venv` when present.)
+3. Writes or updates the `Exec=` (`run.sh`) and `Icon=` (`src/just_photo_copier/ui/camera-photo.png`) paths in `just-photo-copier.desktop` to match the current repository location.
+4. Marks `run.sh` and `just-photo-copier.desktop` as executable, copies `just-photo-copier.desktop` into `$HOME/.local/share/applications/` (replacing any existing file with the same name), and refreshes the desktop database.
 
 ---
 
-## 4. Install Python Dependencies
+## 4. Manual Python Setup (Alternative)
 
-You can either use a Python virtual environment (recommended) or install system/user packages directly.
+If you prefer setting up Python manually instead of letting `install.sh` create `.venv`:
 
-### Option A: Virtual Environment (Recommended)
+### Option A: Virtual Environment
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
@@ -66,37 +74,37 @@ pip install --upgrade pip
 pip install -e .
 ```
 
-After this, you can run the application via:
+After this, you can run the application via `./run.sh` (which detects `.venv` automatically) or:
 ```bash
 just-photo-copier
 # or:
 just-photo-copier /path/to/DCIM
 ```
 
-### Option B: Run Without Installing (`./run.sh`)
-If `Pillow` is already available in your Python environment (for example via `python3-pil` / `python3-pillow` from your Linux distro packages):
+### Option B: System Python (`./run.sh`)
+If `Pillow>=10.0` is already available in your system Python environment (for example via `python3-pil` / `python3-pillow` from your Linux distro packages):
 ```bash
 chmod +x run.sh
 ./run.sh
 ```
 
-> If you install Pillow into `.venv` instead of the system Python, launch via `.venv/bin/just-photo-copier` (or activate `.venv` first) so Tkinter and Pillow come from the same Python environment.
-
 ---
 
 ## 5. Desktop Menu & Memory Card Integration
 
-To add **Just Photo Copier** to your application launcher and enable automatic detection for `DCIM` memory cards (`x-content/image-dcf`):
+If you ran `./install.sh`, the `.desktop` entry is already configured and registered in `$HOME/.local/share/applications/`. Opening a `DCIM` memory card in your file manager will offer **Just Photo Copier** (`x-content/image-dcf`).
 
-1. If you cloned the repository somewhere other than `/home/<you>/...` shown in the template or want to use `.venv`, edit `just-photo-copier.desktop` and set `Exec=` to the full path of your launcher:
-   - Using `./run.sh`: `Exec=/full/path/to/just-photo-copier/run.sh %f`
-   - Using `.venv`: `Exec=/full/path/to/just-photo-copier/.venv/bin/just-photo-copier %f`
-2. Copy the `.desktop` file to your user applications folder and refresh the database:
+You can re-run `./install.sh` at any time if you move the project directory — it will update the paths in `just-photo-copier.desktop` and replace the registered launcher.
+
+### Unregister / Uninstall
+
+To remove the `.desktop` launcher registration from `$HOME/.local/share/applications/`:
+
 ```bash
-mkdir -p ~/.local/share/applications
-cp just-photo-copier.desktop ~/.local/share/applications/
-update-desktop-database ~/.local/share/applications
+./uninstall.sh
 ```
+
+*(Your configuration, SQLite import history, and cached thumbnails in XDG directories remain untouched unless you delete them manually.)*
 
 ---
 
