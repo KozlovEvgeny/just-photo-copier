@@ -320,6 +320,7 @@ class MainWindow(tk.Tk):
         self._all_items: list[MediaItem] = []
         self._visible_items: list[MediaItem] = []
         self._focused_item: MediaItem | None = None
+        self._selection_anchor: MediaItem | None = None
 
         self._cards: dict[str, _CardRef] = {}
         self._photo_images: dict[str, tk.PhotoImage] = {}
@@ -336,6 +337,8 @@ class MainWindow(tk.Tk):
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.bind("<space>", self._on_space_pressed)
+        self.bind("<Control-a>", self._on_select_all_pressed)
+        self.bind("<Control-A>", self._on_select_all_pressed)
 
         self.after(40, self._drain_ui_queue)
         self.after(4000, self._poll_devices_timer)
@@ -847,6 +850,8 @@ class MainWindow(tk.Tk):
                 if err_msg:
                     messagebox.showerror(tr("main.err.scan_title"), err_msg, parent=self)
                 self._all_items = items
+                self._focused_item = None
+                self._selection_anchor = None
                 self._photo_images.clear()
                 self._thumb_requested.clear()
                 self._apply_filters()
@@ -912,7 +917,10 @@ class MainWindow(tk.Tk):
             return
 
         self._show_grid_state()
-        self._focused_item = self._visible_items[0]
+        if self._focused_item not in self._visible_items:
+            self._focused_item = self._visible_items[0]
+        if self._selection_anchor not in self._visible_items:
+            self._selection_anchor = None
         self._canvas.yview_moveto(0.0)
         self._refresh_focused_preview()
 
@@ -1135,19 +1143,11 @@ class MainWindow(tk.Tk):
             new_name_lbl=new_name_lbl,
         )
 
-        def _focus(_e: tk.Event) -> None:
-            self._focused_item = item
-            self._refresh_focused_preview()
-
-        def _toggle_dbl(_e: tk.Event) -> None:
-            item.selected = not item.selected
-            var.set(item.selected)
-            self._sync_card_visual(card_ref)
-            self._update_counters()
+        def _on_click(event: tk.Event) -> None:
+            self._on_card_click(item, event)
 
         for widget in (frame, thumb_box, img_lbl, name_lbl, meta_lbl, subfolder_lbl, new_name_lbl, type_badge, dup_badge):
-            widget.bind("<Button-1>", _focus, add="+")
-            widget.bind("<Double-Button-1>", _toggle_dbl, add="+")
+            widget.bind("<Button-1>", _on_click, add="+")
             self._bind_mousewheel(widget)
 
         return card_ref
@@ -1192,9 +1192,56 @@ class MainWindow(tk.Tk):
 
         self._post_ui(_apply)
 
+    def _sync_visible_card_visuals(self) -> None:
+        for card in self._cards.values():
+            if card.var.get() != card.item.selected:
+                self._sync_card_visual(card)
+
+    def _on_card_click(self, item: MediaItem, event: tk.Event | None = None) -> None:
+        state = int(getattr(event, "state", 0)) if event is not None else 0
+        ctrl = bool(state & 0x0004)
+        shift = bool(state & 0x0001)
+
+        if shift:
+            try:
+                end_idx = self._visible_items.index(item)
+            except ValueError:
+                return
+            anchor = (
+                self._selection_anchor
+                if self._selection_anchor in self._visible_items
+                else self._focused_item
+            )
+            try:
+                start_idx = self._visible_items.index(anchor) if anchor is not None else end_idx
+            except ValueError:
+                start_idx = end_idx
+
+            lo, hi = min(start_idx, end_idx), max(start_idx, end_idx)
+            if ctrl:
+                for idx in range(lo, hi + 1):
+                    self._visible_items[idx].selected = True
+            else:
+                for idx, vis in enumerate(self._visible_items):
+                    vis.selected = lo <= idx <= hi
+            if self._selection_anchor not in self._visible_items:
+                self._selection_anchor = self._visible_items[start_idx]
+        elif ctrl:
+            item.selected = not item.selected
+            self._selection_anchor = item
+        else:
+            for vis in self._visible_items:
+                vis.selected = vis is item
+            self._selection_anchor = item
+
+        self._focused_item = item
+        self._sync_visible_card_visuals()
+        self._update_counters()
+
     def _on_card_check(self, item: MediaItem, var: tk.BooleanVar) -> None:
         item.selected = var.get()
         self._focused_item = item
+        self._selection_anchor = item
         card = self._cards.get(item.uid)
         if card:
             self._sync_card_visual(card)
@@ -1207,10 +1254,19 @@ class MainWindow(tk.Tk):
         if self._focused_item is None:
             return
         self._focused_item.selected = not self._focused_item.selected
+        self._selection_anchor = self._focused_item
         card = self._cards.get(self._focused_item.uid)
         if card:
             self._sync_card_visual(card)
         self._update_counters()
+
+    def _on_select_all_pressed(self, event: tk.Event) -> str | None:
+        if isinstance(event.widget, (tk.Entry, ttk.Entry, ttk.Combobox, tk.Text)):
+            return None
+        if not self._visible_items:
+            return None
+        self._set_selection_mode("all")
+        return "break"
 
     def _set_selection_mode(self, mode: str) -> None:
         for item in self._visible_items:
@@ -1220,9 +1276,7 @@ class MainWindow(tk.Tk):
                 item.selected = False
             elif mode == "new":
                 item.selected = not item.is_duplicate
-            card = self._cards.get(item.uid)
-            if card:
-                self._sync_card_visual(card)
+        self._sync_visible_card_visuals()
         self._update_counters()
 
     def _update_counters(self) -> None:

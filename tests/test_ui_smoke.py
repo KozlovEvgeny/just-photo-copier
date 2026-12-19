@@ -244,3 +244,99 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
         history.close()
 
     assert not errors
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")),
+    reason="No display server available",
+)
+def test_classic_ctrl_and_shift_selection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    src_dir = tmp_path / "MULTI_SEL"
+    src_dir.mkdir()
+    for idx in range(5):
+        Image.new("RGB", (80, 60), color=(20 * idx, 100, 180)).save(src_dir / f"IMG_200{idx}.JPG")
+
+    cfg = AppConfig.load()
+    set_locale(cfg.language)
+    history = HistoryDB()
+    exiftool = ExifToolSession()
+    thumbs = ThumbnailService(exiftool)
+
+    win = MainWindow(
+        config=cfg,
+        history=history,
+        exiftool=exiftool,
+        thumbs=thumbs,
+        initial_folder=str(src_dir),
+    )
+
+    errors: list[str] = []
+
+    def _selected_names() -> list[str]:
+        return [it.filename for it in win._visible_items if it.selected]
+
+    def _assert_visual_sync() -> None:
+        for it in win._visible_items:
+            card = win._cards[it.uid]
+            assert card.var.get() is it.selected
+
+    def _verify() -> None:
+        try:
+            items = win._visible_items
+            assert [it.filename for it in items] == [f"IMG_200{i}.JPG" for i in range(5)]
+
+            # Plain click selects only the clicked item and clears others
+            win._on_card_click(items[1], SimpleNamespace(state=0))
+            assert _selected_names() == ["IMG_2001.JPG"]
+            _assert_visual_sync()
+
+            # Ctrl+click toggles additional items without clearing prior selection
+            win._on_card_click(items[3], SimpleNamespace(state=0x0004))
+            assert _selected_names() == ["IMG_2001.JPG", "IMG_2003.JPG"]
+            win._on_card_click(items[1], SimpleNamespace(state=0x0004))
+            assert _selected_names() == ["IMG_2003.JPG"]
+            _assert_visual_sync()
+
+            # Plain click sets range anchor, Shift+click selects contiguous range [1..4]
+            win._on_card_click(items[1], SimpleNamespace(state=0))
+            win._on_card_click(items[4], SimpleNamespace(state=0x0001))
+            assert _selected_names() == ["IMG_2001.JPG", "IMG_2002.JPG", "IMG_2003.JPG", "IMG_2004.JPG"]
+            _assert_visual_sync()
+
+            # Subsequent Shift+click keeps anchor=1 and adjusts range forward or backward
+            win._on_card_click(items[2], SimpleNamespace(state=0x0001))
+            assert _selected_names() == ["IMG_2001.JPG", "IMG_2002.JPG"]
+            win._on_card_click(items[0], SimpleNamespace(state=0x0001))
+            assert _selected_names() == ["IMG_2000.JPG", "IMG_2001.JPG"]
+            _assert_visual_sync()
+
+            # Ctrl+Shift+click adds new range while preserving existing selection (plus NumLock Mod2 bit)
+            win._on_card_click(items[4], SimpleNamespace(state=0))
+            win._on_card_click(items[0], SimpleNamespace(state=0x0004 | 0x0010))
+            win._on_card_click(items[2], SimpleNamespace(state=0x0004 | 0x0001 | 0x0010))
+            assert _selected_names() == ["IMG_2000.JPG", "IMG_2001.JPG", "IMG_2002.JPG", "IMG_2004.JPG"]
+            _assert_visual_sync()
+
+            # Ctrl+A selects all visible items
+            win._on_select_all_pressed(SimpleNamespace(widget=win))
+            assert len(_selected_names()) == 5
+            _assert_visual_sync()
+        except Exception as exc:
+            errors.append(str(exc))
+        finally:
+            win._on_close()
+
+    win.after(600, _verify)
+    try:
+        win.mainloop()
+    finally:
+        exiftool.close()
+        history.close()
+
+    assert not errors
