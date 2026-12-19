@@ -6,11 +6,13 @@ from ..config import AppConfig
 from ..history import HistoryDB
 from ..i18n import set_locale
 from ..metadata import ExifToolSession
+from ..platform_utils import set_windows_app_user_model_id
 from ..thumbnails import ThumbnailService
 from .window import MainWindow
 
 
 def run_app(initial_folder: str | None = None) -> int:
+    set_windows_app_user_model_id()
     config = AppConfig.load()
     set_locale(config.language)
     history = HistoryDB()
@@ -27,6 +29,7 @@ def run_app(initial_folder: str | None = None) -> int:
         )
         window.mainloop()
     finally:
+        thumbs.close()
         exiftool.close()
         history.close()
     return 0

@@ -340,3 +340,58 @@ def test_classic_ctrl_and_shift_selection(tmp_path: Path, monkeypatch: pytest.Mo
         history.close()
 
     assert not errors
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")),
+    reason="No display server available",
+)
+def test_themed_message_dialogs_follow_dark_and_light_palette(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tkinter as tk
+    from just_photo_copier.ui.dialogs import ThemedMessageDialog, messagebox
+    from just_photo_copier.ui.theme import DARK_PALETTE, LIGHT_PALETTE, PALETTE, apply_theme, get_active_theme
+
+    set_locale("ru")
+    root = tk.Tk()
+    try:
+        apply_theme(root, "dark")
+        assert get_active_theme() == "dark"
+
+        dlg_yes = ThemedMessageDialog(
+            parent=root,
+            title="Подтверждение",
+            message="Сбросить настройки?",
+            kind="question",
+            buttons=(("Да", True, "Accent.TButton"), ("Нет", False, "TButton")),
+            default_result=False,
+        )
+        assert dlg_yes.cget("background") == DARK_PALETTE["bg"]
+        assert dlg_yes._icon_canvas.cget("background") == DARK_PALETTE["bg"]
+        assert [b.cget("text") for b in dlg_yes._buttons] == ["Да", "Нет"]
+        dlg_yes._buttons[0].invoke()
+        assert dlg_yes.result is True
+
+        apply_theme(root, "light")
+        assert get_active_theme() == "light"
+        assert PALETTE["bg"] == LIGHT_PALETTE["bg"]
+
+        res_box: list[bool] = []
+        def _trigger_ask() -> None:
+            # Schedule invocation of the "No" button once askyesno opens
+            def _click_no() -> None:
+                for child in root.winfo_children():
+                    if isinstance(child, ThemedMessageDialog):
+                        child._buttons[1].invoke()
+                        return
+            root.after(40, _click_no)
+            res_box.append(messagebox.askyesno("Confirm", "Proceed?", parent=root))
+            root.quit()
+
+        root.after(40, _trigger_ask)
+        root.mainloop()
+        assert res_box == [False]
+    finally:
+        set_locale("en")
+        root.destroy()

@@ -6,11 +6,14 @@ DESKTOP_FILE="${ROOT_DIR}/just-photo-copier.desktop"
 RUN_SCRIPT="${ROOT_DIR}/run.sh"
 ICON_FILE="${ROOT_DIR}/src/just_photo_copier/ui/camera-photo.png"
 VENV_DIR="${ROOT_DIR}/.venv"
+
 APPS_DIR="${HOME}/.local/share/applications"
 TARGET_DESKTOP="${APPS_DIR}/just-photo-copier.desktop"
+MAC_APP_DIR="${HOME}/Applications/Just Photo Copier.app"
 
 AUTO_YES=false
 SKIP_DEPS=false
+OS_NAME="$(uname -s)"
 
 for arg in "$@"; do
     case "${arg}" in
@@ -24,12 +27,16 @@ for arg in "$@"; do
             cat <<'EOF'
 Usage: ./install.sh [OPTIONS]
 
-Checks/installs minimum required components (Python 3, Tkinter, ExifTool, Pillow),
-updates Exec= and Icon= paths in just-photo-copier.desktop, marks it executable,
-and registers it in $HOME/.local/share/applications/.
+Cross-platform installer for Linux, macOS, and Windows (Git Bash):
+  - Checks/installs minimum required components (Python 3, Tkinter, ExifTool, Pillow>=10)
+  - Configures .venv automatically when needed
+  - Registers desktop integration:
+      * Linux: updates Exec=/Icon= in just-photo-copier.desktop and installs to ~/.local/share/applications/
+      * macOS: creates ~/Applications/Just Photo Copier.app bundle with icon
+      * Windows (Git Bash): delegates to install.ps1 to create Start Menu integration
 
 Options:
-  -y, --yes      Install missing system packages without interactive confirmation
+  -y, --yes      Install missing packages without interactive confirmation
   --skip-deps    Skip checking/installing system and Python dependencies
   -h, --help     Show this help message
 EOF
@@ -42,12 +49,34 @@ EOF
     esac
 done
 
-for required in "${DESKTOP_FILE}" "${RUN_SCRIPT}" "${ICON_FILE}"; do
+case "${OS_NAME}" in
+    MINGW*|MSYS*|CYGWIN*)
+        if command -v powershell.exe >/dev/null 2>&1; then
+            ps_script="${ROOT_DIR}/install.ps1"
+            if command -v cygpath >/dev/null 2>&1; then
+                ps_script="$(cygpath -w "${ps_script}")"
+            fi
+            ps_args=(-ExecutionPolicy Bypass -File "${ps_script}")
+            [[ "${AUTO_YES}" == true ]] && ps_args+=(-Yes)
+            [[ "${SKIP_DEPS}" == true ]] && ps_args+=(-SkipDeps)
+            exec powershell.exe "${ps_args[@]}"
+        fi
+        echo "Error: PowerShell is required on Windows. Please run install.bat or install.ps1." >&2
+        exit 1
+        ;;
+esac
+
+for required in "${RUN_SCRIPT}" "${ICON_FILE}"; do
     if [[ ! -f "${required}" ]]; then
         echo "Error: required file not found: ${required}" >&2
         exit 1
     fi
 done
+
+if [[ "${OS_NAME}" == Linux* && ! -f "${DESKTOP_FILE}" ]]; then
+    echo "Error: required file not found: ${DESKTOP_FILE}" >&2
+    exit 1
+fi
 
 run_as_root() {
     if [[ "${EUID}" -eq 0 ]]; then
@@ -71,7 +100,26 @@ if major < 10:
 PY
 }
 
-ensure_dependencies() {
+confirm_or_abort() {
+    local prompt_text="$1"
+    local manual_hint="$2"
+    if [[ "${AUTO_YES}" == true ]]; then
+        return 0
+    fi
+    if [[ -t 0 ]]; then
+        read -r -p "${prompt_text} [Y/n] " reply
+        if [[ -z "${reply}" || "${reply}" =~ ^[Yy]$ ]]; then
+            return 0
+        fi
+        echo "Installation cancelled: required dependencies are missing." >&2
+        return 1
+    fi
+    echo "Run with --yes to install automatically, or execute:" >&2
+    echo "  ${manual_hint}" >&2
+    return 1
+}
+
+ensure_dependencies_linux() {
     local missing_sys=()
     local need_venv=false
 
@@ -85,7 +133,6 @@ ensure_dependencies() {
         missing_sys+=("exiftool")
     fi
 
-    # Determine if Pillow >= 10 is already available (in .venv or system python3)
     if [[ -x "${VENV_DIR}/bin/python3" ]] && check_pillow "${VENV_DIR}/bin/python3"; then
         need_venv=false
     elif command -v python3 >/dev/null 2>&1 && check_pillow "python3"; then
@@ -156,28 +203,11 @@ ensure_dependencies() {
             exit 1
         fi
 
-        local proceed=false
-        if [[ "${AUTO_YES}" == true ]]; then
-            proceed=true
-        elif [[ -t 0 ]]; then
-            read -r -p "Install missing system packages using ${pkg_mgr}? [Y/n] " reply
-            if [[ -z "${reply}" || "${reply}" =~ ^[Yy]$ ]]; then
-                proceed=true
-            fi
-        else
-            echo "Run with --yes to install automatically, or execute:" >&2
-            if [[ "${pkg_mgr}" == "apt-get" ]]; then
-                echo "  sudo apt-get update && sudo ${install_cmd[*]}" >&2
-            else
-                echo "  sudo ${install_cmd[*]}" >&2
-            fi
-            exit 1
+        local hint="sudo ${install_cmd[*]}"
+        if [[ "${pkg_mgr}" == "apt-get" ]]; then
+            hint="sudo apt-get update && sudo ${install_cmd[*]}"
         fi
-
-        if [[ "${proceed}" != true ]]; then
-            echo "Installation cancelled: required dependencies are missing." >&2
-            exit 1
-        fi
+        confirm_or_abort "Install missing system packages using ${pkg_mgr}?" "${hint}" || exit 1
 
         if [[ "${pkg_mgr}" == "apt-get" ]]; then
             run_as_root apt-get update
@@ -192,7 +222,6 @@ ensure_dependencies() {
         "${VENV_DIR}/bin/pip" install "Pillow>=10.0"
     fi
 
-    # Informational note about recommended optional tools
     local missing_opt=()
     for opt in udisksctl gphoto2 ffmpegthumbnailer; do
         if ! command -v "${opt}" >/dev/null 2>&1; then
@@ -204,13 +233,61 @@ ensure_dependencies() {
     fi
 }
 
-if [[ "${SKIP_DEPS}" != true ]]; then
-    ensure_dependencies
-fi
+ensure_dependencies_macos() {
+    local missing_sys=()
+    local need_venv=false
 
-chmod +x "${RUN_SCRIPT}"
+    if ! command -v python3 >/dev/null 2>&1; then
+        missing_sys+=("python")
+    elif ! python3 -c "import tkinter" >/dev/null 2>&1; then
+        local py_ver
+        py_ver="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+        missing_sys+=("python-tk@${py_ver}")
+    fi
 
-python3 - "${DESKTOP_FILE}" "${RUN_SCRIPT}" "${ICON_FILE}" <<'PY'
+    if ! command -v exiftool >/dev/null 2>&1; then
+        missing_sys+=("exiftool")
+    fi
+
+    if [[ "${#missing_sys[@]}" -gt 0 ]]; then
+        echo "Missing required system component(s): ${missing_sys[*]}"
+        if ! command -v brew >/dev/null 2>&1; then
+            echo "Homebrew not found. Install Homebrew from https://brew.sh and run:" >&2
+            echo "  brew install ${missing_sys[*]}" >&2
+            exit 1
+        fi
+        confirm_or_abort "Install missing packages using Homebrew (${missing_sys[*]})?" "brew install ${missing_sys[*]}" || exit 1
+        brew install "${missing_sys[@]}"
+    fi
+
+    if [[ -x "${VENV_DIR}/bin/python3" ]] && check_pillow "${VENV_DIR}/bin/python3"; then
+        need_venv=false
+    elif check_pillow "python3"; then
+        need_venv=false
+    else
+        need_venv=true
+    fi
+
+    if [[ "${need_venv}" == true ]]; then
+        echo "Setting up Python virtual environment (.venv) and installing Pillow>=10.0..."
+        python3 -m venv "${VENV_DIR}"
+        "${VENV_DIR}/bin/pip" install --upgrade pip >/dev/null 2>&1 || true
+        "${VENV_DIR}/bin/pip" install "Pillow>=10.0"
+    fi
+
+    local missing_opt=()
+    for opt in gphoto2 ffmpegthumbnailer ffmpeg; do
+        if ! command -v "${opt}" >/dev/null 2>&1; then
+            missing_opt+=("${opt}")
+        fi
+    done
+    if [[ "${#missing_opt[@]}" -gt 0 ]]; then
+        echo "Optional recommended tools not found: ${missing_opt[*]} (install via Homebrew if needed)"
+    fi
+}
+
+register_linux_desktop() {
+    python3 - "${DESKTOP_FILE}" "${RUN_SCRIPT}" "${ICON_FILE}" <<'PY'
 import sys
 from pathlib import Path
 
@@ -247,15 +324,111 @@ if not replaced_icon:
 desktop_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
 PY
 
-chmod +x "${DESKTOP_FILE}"
-mkdir -p "${APPS_DIR}"
-cp -f "${DESKTOP_FILE}" "${TARGET_DESKTOP}"
-chmod +x "${TARGET_DESKTOP}"
+    chmod +x "${DESKTOP_FILE}"
+    mkdir -p "${APPS_DIR}"
+    cp -f "${DESKTOP_FILE}" "${TARGET_DESKTOP}"
+    chmod +x "${TARGET_DESKTOP}"
 
-if command -v update-desktop-database >/dev/null 2>&1; then
-    update-desktop-database "${APPS_DIR}" >/dev/null 2>&1 || true
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "${APPS_DIR}" >/dev/null 2>&1 || true
+    fi
+
+    echo "Installed desktop entry: ${TARGET_DESKTOP}"
+    echo "  Exec=${RUN_SCRIPT} %f"
+    echo "  Icon=${ICON_FILE}"
+}
+
+register_macos_app() {
+    local contents="${MAC_APP_DIR}/Contents"
+    local macos_bin="${contents}/MacOS"
+    local res_dir="${contents}/Resources"
+
+    rm -rf "${MAC_APP_DIR}"
+    mkdir -p "${macos_bin}" "${res_dir}"
+
+    local version="0.6.0"
+    if [[ -f "${ROOT_DIR}/src/just_photo_copier/__init__.py" ]]; then
+        version="$(python3 - "${ROOT_DIR}/src/just_photo_copier/__init__.py" <<'PY'
+import re, sys
+from pathlib import Path
+text = Path(sys.argv[1]).read_text(encoding="utf-8")
+m = re.search(r'^__version__\s*=\s*"([^"]+)"', text, re.MULTILINE)
+print(m.group(1) if m else "0.6.0")
+PY
+)"
+    fi
+
+    local icon_name="camera-photo.png"
+    cp -f "${ICON_FILE}" "${res_dir}/camera-photo.png"
+    if command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
+        local iconset_dir
+        iconset_dir="$(mktemp -d)/app.iconset"
+        mkdir -p "${iconset_dir}"
+        for sz in 16 32 64 128 256 512; do
+            sips -z "${sz}" "${sz}" "${ICON_FILE}" --out "${iconset_dir}/icon_${sz}x${sz}.png" >/dev/null 2>&1 || true
+        done
+        if iconutil -c icns "${iconset_dir}" -o "${res_dir}/app.icns" >/dev/null 2>&1; then
+            icon_name="app.icns"
+        fi
+        rm -rf "$(dirname "${iconset_dir}")"
+    fi
+
+    cat > "${macos_bin}/just-photo-copier" <<EOF
+#!/usr/bin/env bash
+exec "${RUN_SCRIPT}" "\$@"
+EOF
+    chmod +x "${macos_bin}/just-photo-copier"
+
+    cat > "${contents}/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleExecutable</key>
+  <string>just-photo-copier</string>
+  <key>CFBundleIconFile</key>
+  <string>${icon_name}</string>
+  <key>CFBundleIdentifier</key>
+  <string>io.github.justphotocopier.App</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>Just Photo Copier</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>${version}</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>11.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+</dict>
+</plist>
+EOF
+
+    echo "Installed macOS app bundle: ${MAC_APP_DIR}"
+}
+
+if [[ "${SKIP_DEPS}" != true ]]; then
+    case "${OS_NAME}" in
+        Darwin*)
+            ensure_dependencies_macos
+            ;;
+        *)
+            ensure_dependencies_linux
+            ;;
+    esac
 fi
 
-echo "Installed desktop entry: ${TARGET_DESKTOP}"
-echo "  Exec=${RUN_SCRIPT} %f"
-echo "  Icon=${ICON_FILE}"
+chmod +x "${RUN_SCRIPT}"
+
+case "${OS_NAME}" in
+    Darwin*)
+        register_macos_app
+        ;;
+    *)
+        register_linux_desktop
+        ;;
+esac

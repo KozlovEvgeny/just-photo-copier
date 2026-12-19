@@ -13,8 +13,10 @@ from typing import Callable
 
 from .history import HistoryDB, compute_quick_hash
 from .i18n import tr
-from .metadata import ExifToolSession, extract_orig_number
+from .metadata import ExifToolSession, extract_orig_number, shorten_camera_name
 from .models import MediaItem, MediaSource, MediaType, SourceType, classify_extension
+from .platform_utils import is_windows_hidden_or_system
+from .wpd import scan_wpd_device
 
 _SYSTEM_DIRS_LOWER = frozenset({
     "$recycle.bin",
@@ -24,6 +26,7 @@ _SYSTEM_DIRS_LOWER = frozenset({
     "android",
     "@eadir",
     "#recycle",
+    "__macosx",
     "thmbnl",
     "canonmsc",
     "misc",
@@ -35,6 +38,12 @@ _GPHOTO_FILE_RE = re.compile(r"^#\d+\s+(\S+)\s+(?:rd\s+)?(\d+)\s+KB", re.IGNOREC
 
 def _is_hidden_or_system_dir(name: str) -> bool:
     return name.startswith(".") or name.lower() in _SYSTEM_DIRS_LOWER
+
+
+def _should_skip_entry(entry: os.DirEntry[str], *, ignore_system_hidden: bool) -> bool:
+    if not ignore_system_hidden:
+        return False
+    return _is_hidden_or_system_dir(entry.name) or is_windows_hidden_or_system(entry)
 
 
 def _is_camera_gphoto_folder(folder_path: str) -> bool:
@@ -78,7 +87,7 @@ def _find_camera_roots(
             if cancel.is_set():
                 break
             name = entry.name
-            if ignore_system_hidden and _is_hidden_or_system_dir(name):
+            if _should_skip_entry(entry, ignore_system_hidden=ignore_system_hidden):
                 continue
             try:
                 if not entry.is_dir(follow_symlinks=False):
@@ -94,7 +103,7 @@ def _find_camera_roots(
                 try:
                     with os.scandir(epath) as pit:
                         for sub in sorted(pit, key=lambda e: e.name):
-                            if ignore_system_hidden and _is_hidden_or_system_dir(sub.name):
+                            if _should_skip_entry(sub, ignore_system_hidden=ignore_system_hidden):
                                 continue
                             if sub.name.lower() in {"m4root", "avchd"} and sub.is_dir(follow_symlinks=False):
                                 _add_root(Path(sub.path))
@@ -132,14 +141,12 @@ def _walk_local_media(
             if cancel.is_set():
                 break
             name = entry.name
-            if ignore_system_hidden and _is_hidden_or_system_dir(name):
+            if _should_skip_entry(entry, ignore_system_hidden=ignore_system_hidden):
                 continue
             try:
                 if entry.is_dir(follow_symlinks=False):
                     subdirs.append(Path(entry.path))
                 elif entry.is_file(follow_symlinks=False):
-                    if ignore_system_hidden and name.startswith("."):
-                        continue
                     ext = Path(name).suffix
                     if classify_extension(ext) is not None:
                         found.append(Path(entry.path))
@@ -153,7 +160,14 @@ def pair_raw_and_jpeg(items: list[MediaItem]) -> list[MediaItem]:
     """Group RAW + JPEG files sharing the same parent folder and stem into single logical items."""
     by_key: dict[tuple[str, str], list[MediaItem]] = {}
     for item in items:
-        parent = str(item.path.parent) if item.path else (item.gphoto_folder or "")
+        if item.path:
+            parent = str(item.path.parent)
+        elif item.gphoto_folder:
+            parent = item.gphoto_folder
+        elif item.wpd_folder_parts:
+            parent = "/".join(item.wpd_folder_parts)
+        else:
+            parent = ""
         by_key.setdefault((parent, item.stem.lower()), []).append(item)
 
     paired: list[MediaItem] = []
@@ -287,6 +301,153 @@ def _scan_gphoto2(
     return items
 
 
+def _parse_wpd_timestamp(raw: object) -> tuple[datetime, bool]:
+    if raw:
+        try:
+            dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+            if dt.tzinfo is not None:
+                dt = dt.astimezone().replace(tzinfo=None)
+            return dt, True
+        except ValueError:
+            pass
+    return datetime.now(), False
+
+
+_MIME_EXT_MAP: dict[str, str] = {
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/png": ".png",
+    "image/heic": ".heic",
+    "image/heif": ".heif",
+    "image/tiff": ".tiff",
+    "image/webp": ".webp",
+    "image/avif": ".avif",
+    "image/x-adobe-dng": ".dng",
+    "image/x-canon-cr2": ".cr2",
+    "image/x-canon-cr3": ".cr3",
+    "image/x-nikon-nef": ".nef",
+    "image/x-sony-arw": ".arw",
+    "video/mp4": ".mp4",
+    "video/quicktime": ".mov",
+    "video/x-msvideo": ".avi",
+    "video/x-matroska": ".mkv",
+    "video/webm": ".webm",
+    "video/3gpp": ".3gp",
+}
+
+
+def _infer_ext_from_wpd_record(filename: str, rec: dict) -> str:
+    ext = Path(filename).suffix
+    if ext:
+        return ext
+    mime = str(rec.get("mime_type") or "").strip().lower()
+    if mime in _MIME_EXT_MAP:
+        return _MIME_EXT_MAP[mime]
+    itype = str(rec.get("item_type") or "").strip().lower()
+    if "jpeg" in itype or "jpg" in itype:
+        return ".jpg"
+    if "heic" in itype:
+        return ".heic"
+    if "png" in itype:
+        return ".png"
+    if "dng" in itype:
+        return ".dng"
+    if "mp4" in itype:
+        return ".mp4"
+    if "mov" in itype:
+        return ".mov"
+    if mime.startswith("image/"):
+        return f".{mime.split('/', 1)[1]}"
+    if mime.startswith("video/"):
+        return f".{mime.split('/', 1)[1]}"
+    return ""
+
+
+def _scan_wpd(
+    source: MediaSource,
+    history: HistoryDB,
+    cancel: threading.Event,
+    on_progress: Callable[[str, int, int], None] | None = None,
+    *,
+    camera_folders_only: bool = True,
+    ignore_system_hidden: bool = True,
+) -> list[MediaItem]:
+    if not source.wpd_device_path:
+        return []
+    if on_progress:
+        on_progress(tr("scan.reading_camera_list"), 0, 0)
+
+    def _on_count(cnt: int) -> None:
+        if on_progress:
+            on_progress(tr("scan.reading_exif", total=cnt), 0, 0)
+
+    raw_items = scan_wpd_device(
+        source.wpd_device_path,
+        device_name=source.name,
+        camera_folders_only=camera_folders_only,
+        ignore_system_hidden=ignore_system_hidden,
+        cancel=cancel,
+        on_item_count=_on_count,
+    )
+    items: list[MediaItem] = []
+    for rec in raw_items:
+        if cancel.is_set():
+            break
+        filename = str(rec.get("filename") or "").strip()
+        if not filename:
+            continue
+        ext = _infer_ext_from_wpd_record(filename, rec)
+        mtype = classify_extension(ext)
+        if mtype is None:
+            continue
+        if not Path(filename).suffix and ext:
+            filename = f"{filename}{ext}"
+        try:
+            size_bytes = max(0, int(rec.get("size") or 0))
+        except (TypeError, ValueError):
+            size_bytes = 0
+        taken_at, has_date = _parse_wpd_timestamp(rec.get("taken_at"))
+        make_s = str(rec.get("make") or "").strip()
+        model_s = str(rec.get("model") or "").strip()
+        cam_model = f"{make_s} {model_s}".strip() if (make_s or model_s) else source.name
+        folder_parts = tuple(str(p) for p in (rec.get("folder_parts") or []) if str(p))
+        item_path = str(rec.get("item_path") or "")
+        shell_name = str(rec.get("shell_name") or filename)
+        uid_part = item_path or ("/".join(folder_parts) + "/" + filename)
+
+        dup_dest = history.find_duplicate(
+            file_size=size_bytes,
+            orig_name=filename,
+            taken_at=taken_at.isoformat() if has_date else "",
+        )
+        items.append(
+            MediaItem(
+                uid=f"wpd:{source.wpd_device_path}:{uid_part}",
+                filename=filename,
+                stem=Path(filename).stem,
+                ext=ext,
+                media_type=mtype,
+                size=size_bytes,
+                mtime=taken_at.timestamp(),
+                taken_at=taken_at,
+                wpd_device_path=source.wpd_device_path,
+                wpd_folder_parts=folder_parts,
+                wpd_item_path=item_path or None,
+                wpd_shell_name=shell_name,
+                date_from_exif=has_date,
+                camera_model=cam_model,
+                camera_make=make_s,
+                camera_model_short=model_s or source.name,
+                camera_short=shorten_camera_name(make_s, model_s or source.name),
+                orig_number=extract_orig_number(Path(filename).stem),
+                is_duplicate=dup_dest is not None,
+                duplicate_dest=dup_dest or "",
+                selected=dup_dest is None,
+            )
+        )
+    return items
+
+
 def scan_source(
     source: MediaSource,
     *,
@@ -298,8 +459,19 @@ def scan_source(
     cancel: threading.Event | None = None,
     on_progress: Callable[[str, int, int], None] | None = None,
 ) -> list[MediaItem]:
-    """Scan a folder, mounted drive, GVFS camera, or gphoto2 camera for media items."""
+    """Scan a folder, mounted drive, GVFS/WPD/MTP device, or gphoto2 camera for media items."""
     stop = cancel or threading.Event()
+
+    if source.source_type == SourceType.WPD:
+        items = _scan_wpd(
+            source,
+            history,
+            stop,
+            on_progress,
+            camera_folders_only=camera_folders_only,
+            ignore_system_hidden=ignore_system_hidden,
+        )
+        return pair_raw_and_jpeg(items) if pair_raw_jpeg else items
 
     if source.source_type == SourceType.GPHOTO2:
         items = _scan_gphoto2(

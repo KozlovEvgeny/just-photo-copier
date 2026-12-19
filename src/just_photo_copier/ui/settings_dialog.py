@@ -6,7 +6,7 @@ import json
 import tkinter as tk
 import webbrowser
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, ttk
 from typing import Callable
 
 from .. import APP_AUTHOR, APP_EMAIL, APP_LICENSE, APP_NAME, APP_REPO_URL, __version__
@@ -29,7 +29,8 @@ from ..templates import (
     get_subfolder_presets,
     get_tag_specs,
 )
-from .theme import PALETTE, ToolTip, apply_theme
+from .dialogs import messagebox
+from .theme import PALETTE, ToolTip, apply_theme, apply_windows_titlebar_theme
 
 
 def _group_tag_specs() -> list[tuple[str, list[TagSpec]]]:
@@ -56,6 +57,7 @@ class SettingsDialog(tk.Toplevel):
         self.configure(background=PALETTE["bg"])
         self.geometry("820x710")
         self.minsize(640, 520)
+        apply_windows_titlebar_theme(self)
         self.transient(parent)
         self.after(20, self._safe_grab)
 
@@ -314,6 +316,7 @@ class SettingsDialog(tk.Toplevel):
         popup.title(tr("settings.exif.popup_title"))
         popup.transient(self)
         popup.configure(background=PALETTE["surface"])
+        apply_windows_titlebar_theme(popup)
         self._tag_popup = popup
 
         x = anchor_widget.winfo_rootx() - 320

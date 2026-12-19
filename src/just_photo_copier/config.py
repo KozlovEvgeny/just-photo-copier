@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
@@ -13,10 +14,43 @@ from .i18n import DEFAULT_LOCALE, SUPPORTED_LOCALES, normalize_locale
 _USER_DIR_RE = re.compile(r'^(XDG_\w+_DIR)="(.*)"$')
 
 
+def _read_windows_shell_folder(value_name: str) -> str | None:
+    if sys.platform != "win32":
+        return None
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+        ) as key:
+            raw, _ = winreg.QueryValueEx(key, value_name)
+            if raw:
+                return os.path.expandvars(str(raw))
+    except OSError:
+        pass
+    return None
+
+
 def _read_xdg_user_dir(key: str, fallback: Path) -> str:
     env_val = os.environ.get(key)
     if env_val:
         return os.path.expandvars(env_val)
+
+    if sys.platform == "win32":
+        win_key = {"XDG_PICTURES_DIR": "My Pictures", "XDG_VIDEOS_DIR": "My Video"}.get(key)
+        if win_key:
+            win_path = _read_windows_shell_folder(win_key)
+            if win_path:
+                return win_path
+        return str(fallback)
+
+    if sys.platform == "darwin":
+        if key == "XDG_VIDEOS_DIR":
+            movies = Path.home() / "Movies"
+            if movies.is_dir() or not fallback.exists():
+                return str(movies)
+        return str(fallback)
 
     xdg_cfg = os.environ.get("XDG_CONFIG_HOME")
     cfg_dir = Path(xdg_cfg) if xdg_cfg else Path.home() / ".config"
@@ -43,20 +77,38 @@ def _default_videos_dir() -> str:
 
 def default_config_path() -> Path:
     xdg = os.environ.get("XDG_CONFIG_HOME")
-    base = Path(xdg) if xdg else Path.home() / ".config"
-    return base / "just-photo-copier" / "config.json"
+    if xdg:
+        return Path(xdg) / "just-photo-copier" / "config.json"
+    if sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
+        return base / "just-photo-copier" / "config.json"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "just-photo-copier" / "config.json"
+    return (Path.home() / ".config") / "just-photo-copier" / "config.json"
 
 
 def default_data_dir() -> Path:
     xdg = os.environ.get("XDG_DATA_HOME")
-    base = Path(xdg) if xdg else Path.home() / ".local" / "share"
-    return base / "just-photo-copier"
+    if xdg:
+        return Path(xdg) / "just-photo-copier"
+    if sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
+        return base / "just-photo-copier"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "just-photo-copier"
+    return (Path.home() / ".local" / "share") / "just-photo-copier"
 
 
 def default_cache_dir() -> Path:
     xdg = os.environ.get("XDG_CACHE_HOME")
-    base = Path(xdg) if xdg else Path.home() / ".cache"
-    return base / "just-photo-copier"
+    if xdg:
+        return Path(xdg) / "just-photo-copier"
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+        return base / "just-photo-copier" / "Cache"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Caches" / "just-photo-copier"
+    return (Path.home() / ".cache") / "just-photo-copier"
 
 
 @dataclass

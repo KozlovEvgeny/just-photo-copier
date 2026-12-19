@@ -114,7 +114,7 @@ def test_install_reports_missing_system_dependency(tmp_path: Path) -> None:
     fake_bin.mkdir()
 
     # Expose basic utilities + python3 + apt-get, omit exiftool intentionally
-    for tool in ("bash", "chmod", "cp", "mkdir", "rm", "dirname", "python3"):
+    for tool in ("bash", "chmod", "cp", "mkdir", "rm", "dirname", "uname", "python3"):
         found = shutil.which(tool)
         if found:
             (fake_bin / tool).symlink_to(found)
@@ -134,3 +134,38 @@ def test_install_reports_missing_system_dependency(tmp_path: Path) -> None:
     assert res.returncode != 0
     assert "exiftool" in res.stdout
     assert "libimage-exiftool-perl" in res.stderr
+
+
+def test_install_ps1_native_helpers_do_not_leak_stdout() -> None:
+    """Invoke-Native / Invoke-Py must pipe stdout to Out-Host so return values are pure int exit codes."""
+    import re
+
+    ps1 = (REPO_ROOT / "install.ps1").read_text(encoding="utf-8")
+
+    # Verify Invoke-Native and Invoke-Py send native stdout to Out-Host and cast $LASTEXITCODE
+    native_match = re.search(
+        r"function Invoke-Native\([^\)]*\)\s*\{(?P<body>.*?)\n\}",
+        ps1,
+        re.DOTALL,
+    )
+    py_match = re.search(
+        r"function Invoke-Py\([^\)]*\)\s*\{(?P<body>.*?)\n\}",
+        ps1,
+        re.DOTALL,
+    )
+    quiet_match = re.search(
+        r"function Invoke-NativeQuiet\([^\)]*\)\s*\{(?P<body>.*?)\n\}",
+        ps1,
+        re.DOTALL,
+    )
+    assert native_match and py_match and quiet_match
+
+    assert "& $Block | Out-Host" in native_match.group("body")
+    assert "return [int]$LASTEXITCODE" in native_match.group("body")
+
+    assert "& py -3 @PyArgs | Out-Host" in py_match.group("body")
+    assert "& $PyCmd @PyArgs | Out-Host" in py_match.group("body")
+    assert "return [int]$LASTEXITCODE" in py_match.group("body")
+
+    assert "$null = & $Block 2>&1" in quiet_match.group("body")
+    assert "return [int]$LASTEXITCODE" in quiet_match.group("body")

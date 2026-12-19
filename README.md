@@ -4,7 +4,12 @@ Lightweight GUI photo, RAW, and video importer inspired by **Rapid Photo Downloa
 
 ## Features
 
-- **Devices & Cameras**: Automatic detection of SD cards and USB drives (`lsblk` / `/proc/mounts` + mounting via `udisksctl`), MTP/PTP cameras via GVFS (`/run/user/$UID/gvfs`) and `gphoto2` CLI (if installed), plus browsing any local folder. By default, memory cards and cameras scan camera directories (`DCIM`, `PRIVATE/M4ROOT`, `PRIVATE/AVCHD`, `MP_ROOT`) while ignoring system/hidden folders (configurable).
+- **Cross-Platform (Linux, Windows & macOS)**: Automatically adapts device discovery, filesystem path sanitization (including Windows reserved device names and read-only card attributes), native file manager opening (`xdg-open` / Explorer / Finder), and platform config/data/cache locations.
+- **Devices & Cameras**:
+  - **Linux**: SD cards and USB drives (`lsblk` / `/proc/mounts` + one-click mounting via `udisksctl`), MTP/PTP cameras via GVFS (`/run/user/$UID/gvfs`) and `gphoto2` CLI.
+  - **Windows**: Removable SD cards / USB readers, non-system DCIM drives, and MTP/PTP phones & cameras via Windows Portable Devices (`WPD` / `Shell.Application`).
+  - **macOS**: Mounted memory cards and camera volumes under `/Volumes` (plus optional `gphoto2` CLI).
+  - Plus browsing any local folder on all platforms. By default, memory cards and cameras scan camera directories (`DCIM`, `PRIVATE/M4ROOT`, `PRIVATE/AVCHD`, `MP_ROOT`) while ignoring OS/hidden folders (`.Trash`, `$RECYCLE.BIN`, `System Volume Information`, `__MACOSX`, `.Spotlight-V100`, etc.).
 - **Supported Formats**: JPEG, PNG, HEIC, TIFF, WebP, RAW (`CR2`, `CR3`, `NEF`, `ARW`, `RAF`, `DNG`, `ORF`, `RW2`, etc.), and videos (`MP4`, `MOV`, `MTS`, `MKV`, `AVI`, etc.).
 - **RAW + JPEG Pairing**: Groups `IMG_1234.CR3` + `IMG_1234.JPG` into a single `RAW+JPG` card and renames both files consistently on import.
 - **EXIF Sorting, Custom Labels & Burst Numbers**: Reads metadata via persistent `exiftool -stay_open`, supports flexible subfolder & filename templates (date, camera make/model, short camera name `{cam}`, lens, ISO, aperture, shutter speed, original shot & burst number `{num}`, EXIF shutter count `{shutter_count}`, custom promptable `{label}` with autocomplete history), an interactive `{…}` EXIF tag picker, and live path previews.
@@ -29,11 +34,19 @@ To change the interface language:
 2. Under **Appearance & Language**, choose your preferred language in the **Language** dropdown.
 3. Restart Just Photo Copier when prompted so the new language takes effect across the entire UI.
 
-## Installation
+## Requirements & Installation
 
-See [INSTALL.md](INSTALL.md) for step-by-step installation instructions, system dependencies, virtual environment setup, and Linux desktop integration.
+Just Photo Copier requires an **up-to-date installation** of:
+
+- **Python 3.11+** with **Tkinter** (`python3-tk` on Linux, `python-tk` on macOS Homebrew; on Windows, check **Add Python to PATH** and **tcl/tk and IDLE** in the Python installer)
+- **ExifTool** (keep it updated for accurate EXIF, RAW, and HEIC metadata from modern cameras; on Windows, install via `winget` or download from <https://exiftool.org/> and place it in `C:\Program Files\exiftool` or on `PATH` — both `exiftool.exe` and `exiftool(-k).exe` are detected automatically)
+- **Pillow >= 10.0** (installed automatically into `.venv` by the installer script)
+
+See [INSTALL.md](INSTALL.md) for step-by-step installation instructions, optional packages (`udisks2`, `gphoto2`, `ffmpegthumbnailer` / `ffmpeg`), virtual environment setup, and desktop integration.
 
 ## Quick Start
+
+Linux / macOS:
 
 ```bash
 ./run.sh
@@ -41,22 +54,30 @@ See [INSTALL.md](INSTALL.md) for step-by-step installation instructions, system 
 ./run.sh /path/to/DCIM
 ```
 
-## Desktop Integration & Quick Setup
+Windows:
 
-Run the installer script to verify/install the minimum required dependencies (`python3`, `tkinter`, `exiftool`, and `Pillow>=10.0` in `.venv` if needed), automatically write the current launcher (`run.sh`) and icon paths into `just-photo-copier.desktop`, mark it executable, and register it in `$HOME/.local/share/applications/` (replacing any existing entry):
-
-```bash
-./install.sh
-# or non-interactive (for apt/dnf/pacman/zypper):
-./install.sh --yes
+```bat
+run.bat
 ```
 
-Once installed, opening a camera memory card (`DCIM`) in your file manager will offer **Just Photo Copier** (`MimeType=x-content/image-dcf`).
+## Automated Setup & Desktop Integration
 
-To unregister the application from your desktop menu and file manager:
+Run the installer script for your OS to verify/install the minimum required dependencies (`Python 3.11+`, `Tkinter`, `ExifTool`, and `Pillow>=10.0` via `.venv` if needed) and register desktop integration:
+
+- **Linux**: `./install.sh` (updates `Exec=`/`Icon=` in `just-photo-copier.desktop` and registers it in `$HOME/.local/share/applications/` with `MimeType=x-content/image-dcf`).
+- **macOS**: `./install.sh` (installs missing dependencies via Homebrew if available and creates `~/Applications/Just Photo Copier.app`).
+- **Windows**: `install.bat` or `powershell -ExecutionPolicy Bypass -File install.ps1` (installs missing tools via `winget` if available, configures `.venv`, generates `.ico`, and creates Start Menu & Desktop shortcuts; also works from Git Bash via `./install.sh`).
+
+Pass `--yes` (`-Yes` on PowerShell) for unattended installation.
+
+To unregister the desktop launcher/shortcuts cleanly:
 
 ```bash
+# Linux / macOS:
 ./uninstall.sh
+
+# Windows:
+uninstall.bat
 ```
 
 ## Running Tests

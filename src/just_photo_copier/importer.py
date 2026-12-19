@@ -6,6 +6,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -18,7 +19,9 @@ from .history import HistoryDB, compute_quick_hash
 from .i18n import tr
 from .metadata import ExifToolSession
 from .models import MediaItem, MediaType
+from .platform_utils import subprocess_no_window_kwargs
 from .templates import build_relative_subfolder, build_stem, resolve_collision_paths
+from .wpd import WpdTransferSession
 
 _COPY_BUF_SIZE = 1024 * 1024  # 1 MiB
 
@@ -76,6 +79,11 @@ def _copy_with_hash(
             shutil.copystat(src, tmp_path)
         except OSError:
             pass
+        if sys.platform == "win32" and dst.exists():
+            try:
+                os.chmod(dst, 0o666)
+            except OSError:
+                pass
         tmp_path.replace(dst)
         return hasher.hexdigest()
     except Exception:
@@ -84,6 +92,33 @@ def _copy_with_hash(
         except OSError:
             pass
         raise
+
+
+def _finalize_downloaded_temp_file(
+    tmp_out: Path,
+    dst: Path,
+    item: MediaItem,
+    exiftool: ExifToolSession,
+) -> tuple[str, str, int]:
+    """Extract EXIF, compute quick+full hashes, and atomically move tmp_out -> dst."""
+    meta = exiftool.extract_batch([tmp_out]).get(tmp_out)
+    if meta and meta.taken_at:
+        item.taken_at = meta.taken_at
+        item.date_from_exif = True
+
+    size = tmp_out.stat().st_size
+    qhash = compute_quick_hash(tmp_out, size=size)
+    hasher = hashlib.blake2b(digest_size=32)
+    with tmp_out.open("rb") as fh:
+        while chunk := fh.read(_COPY_BUF_SIZE):
+            hasher.update(chunk)
+    if sys.platform == "win32" and dst.exists():
+        try:
+            os.chmod(dst, 0o666)
+        except OSError:
+            pass
+    tmp_out.replace(dst)
+    return qhash, hasher.hexdigest(), size
 
 
 def _download_gphoto2_file(
@@ -112,25 +147,36 @@ def _download_gphoto2_file(
             text=True,
             timeout=120,
             check=False,
+            **subprocess_no_window_kwargs(),
         )
         if res.returncode != 0 or not tmp_out.exists():
             err = res.stderr.strip() or res.stdout.strip() or tr("err.gphoto2_failed")
             raise RuntimeError(err)
 
-        # Refine EXIF taken_at after download if available
-        meta = exiftool.extract_batch([tmp_out]).get(tmp_out)
-        if meta and meta.taken_at:
-            item.taken_at = meta.taken_at
-            item.date_from_exif = True
+        return _finalize_downloaded_temp_file(tmp_out, dst, item, exiftool)
 
-        size = tmp_out.stat().st_size
-        qhash = compute_quick_hash(tmp_out, size=size)
-        hasher = hashlib.blake2b(digest_size=32)
-        with tmp_out.open("rb") as fh:
-            while chunk := fh.read(_COPY_BUF_SIZE):
-                hasher.update(chunk)
-        tmp_out.replace(dst)
-        return qhash, hasher.hexdigest(), size
+
+def _download_wpd_file(
+    item: MediaItem,
+    dst: Path,
+    exiftool: ExifToolSession,
+    wpd_session: WpdTransferSession,
+) -> tuple[str, str, int]:
+    """Download a single file from a Windows WPD/MTP device into dst."""
+    if not item.wpd_device_path:
+        raise RuntimeError(tr("err.no_local_path", filename=item.filename))
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=str(dst.parent)) as tmp_dir:
+        tmp_out = wpd_session.copy_file(
+            device_path=item.wpd_device_path,
+            folder_parts=item.wpd_folder_parts,
+            item_path=item.wpd_item_path,
+            shell_name=item.wpd_shell_name,
+            filename=item.filename,
+            dest_dir=Path(tmp_dir),
+        )
+        return _finalize_downloaded_temp_file(tmp_out, dst, item, exiftool)
 
 
 def run_import(
@@ -140,6 +186,7 @@ def run_import(
     history: HistoryDB,
     exiftool: ExifToolSession,
     gphoto_port: str | None = None,
+    wpd_session: WpdTransferSession | None = None,
     force_reimport: bool = False,
     custom_label: str = "",
     cancel: threading.Event | None = None,
@@ -169,6 +216,7 @@ def run_import(
     start_time = time.monotonic()
     bytes_done = 0
     file_idx = 0
+    owns_wpd_session = wpd_session is None
 
     def _emit_progress(current_filename: str) -> None:
         if not on_progress:
@@ -195,105 +243,117 @@ def run_import(
             )
         )
 
-    for seq_num, item in enumerate(selected, start=1):
-        if stop.is_set():
-            summary.cancelled = True
-            break
-
-        if skip_dups and item.is_duplicate:
-            summary.skipped_duplicates += len(item.all_files)
-            continue
-
-        unit_files = item.all_files
-        is_video = item.media_type == MediaType.VIDEO
-        base_dir = Path(config.effective_video_dest_dir() if is_video else config.photo_dest_dir).expanduser()
-        sub_tpl = config.video_subfolder_template if is_video else config.photo_subfolder_template
-        name_tpl = config.video_filename_template if is_video else config.photo_filename_template
-
-        subfolder = build_relative_subfolder(sub_tpl, item, seq=seq_num, custom_label=custom_label)
-        stem = build_stem(name_tpl, item, seq=seq_num, custom_label=custom_label)
-        target_dir = base_dir / subfolder
-        extensions = [f.ext for f in unit_files]
-
-        dest_paths = resolve_collision_paths(
-            target_dir,
-            stem,
-            extensions,
-            policy=config.collision_policy,
-            reserved=reserved_paths,
-        )
-        if dest_paths is None:
-            summary.skipped_collisions += len(unit_files)
-            for f_item in unit_files:
-                if not (skip_dups and f_item.is_duplicate):
-                    total_files = max(summary.imported_count, total_files - 1)
-                    total_bytes = max(bytes_done, total_bytes - f_item.size)
-            continue
-
-        for f_item, dst_path in zip(unit_files, dest_paths):
+    try:
+        for seq_num, item in enumerate(selected, start=1):
             if stop.is_set():
                 summary.cancelled = True
                 break
 
-            if skip_dups and f_item.is_duplicate:
-                summary.skipped_duplicates += 1
+            if skip_dups and item.is_duplicate:
+                summary.skipped_duplicates += len(item.all_files)
                 continue
 
-            # Double-check history right before copying (catches intra-batch duplicates too)
-            if skip_dups and f_item.quick_hash:
-                prev = history.find_duplicate(
-                    file_size=f_item.size,
-                    quick_hash=f_item.quick_hash,
-                    orig_name=f_item.filename,
-                    taken_at=f_item.taken_at.isoformat(),
-                )
-                if prev:
-                    f_item.is_duplicate = True
-                    f_item.duplicate_dest = prev
+            unit_files = item.all_files
+            is_video = item.media_type == MediaType.VIDEO
+            base_dir = Path(config.effective_video_dest_dir() if is_video else config.photo_dest_dir).expanduser()
+            sub_tpl = config.video_subfolder_template if is_video else config.photo_subfolder_template
+            name_tpl = config.video_filename_template if is_video else config.photo_filename_template
+
+            subfolder = build_relative_subfolder(sub_tpl, item, seq=seq_num, custom_label=custom_label)
+            stem = build_stem(name_tpl, item, seq=seq_num, custom_label=custom_label)
+            target_dir = base_dir / subfolder
+            extensions = [f.ext for f in unit_files]
+
+            dest_paths = resolve_collision_paths(
+                target_dir,
+                stem,
+                extensions,
+                policy=config.collision_policy,
+                reserved=reserved_paths,
+            )
+            if dest_paths is None:
+                summary.skipped_collisions += len(unit_files)
+                for f_item in unit_files:
+                    if not (skip_dups and f_item.is_duplicate):
+                        total_files = max(summary.imported_count, total_files - 1)
+                        total_bytes = max(bytes_done, total_bytes - f_item.size)
+                continue
+
+            for f_item, dst_path in zip(unit_files, dest_paths):
+                if stop.is_set():
+                    summary.cancelled = True
+                    break
+
+                if skip_dups and f_item.is_duplicate:
                     summary.skipped_duplicates += 1
-                    total_files = max(summary.imported_count, total_files - 1)
-                    total_bytes = max(bytes_done, total_bytes - f_item.size)
                     continue
 
-            file_idx += 1
-            _emit_progress(f_item.filename)
+                # Double-check history right before copying (catches intra-batch duplicates too)
+                if skip_dups and f_item.quick_hash:
+                    prev = history.find_duplicate(
+                        file_size=f_item.size,
+                        quick_hash=f_item.quick_hash,
+                        orig_name=f_item.filename,
+                        taken_at=f_item.taken_at.isoformat(),
+                    )
+                    if prev:
+                        f_item.is_duplicate = True
+                        f_item.duplicate_dest = prev
+                        summary.skipped_duplicates += 1
+                        total_files = max(summary.imported_count, total_files - 1)
+                        total_bytes = max(bytes_done, total_bytes - f_item.size)
+                        continue
 
-            try:
-                if f_item.path is not None:
-                    def _chunk_cb(n: int) -> None:
-                        nonlocal bytes_done
-                        bytes_done += n
-                        _emit_progress(f_item.filename)
-
-                    full_hash = _copy_with_hash(f_item.path, dst_path, cancel=stop, on_chunk=_chunk_cb)
-                    qhash = f_item.quick_hash or compute_quick_hash(dst_path, size=f_item.size)
-                    actual_size = f_item.size
-                elif gphoto_port:
-                    qhash, full_hash, actual_size = _download_gphoto2_file(f_item, gphoto_port, dst_path, exiftool)
-                    bytes_done += actual_size
-                else:
-                    raise RuntimeError(tr("err.no_local_path", filename=f_item.filename))
-
-                reserved_paths.add(dst_path)
-                history.record_import(
-                    quick_hash=qhash,
-                    full_hash=full_hash,
-                    file_size=actual_size,
-                    orig_name=f_item.filename,
-                    taken_at=f_item.taken_at.isoformat(),
-                    dest_path=str(dst_path),
-                )
-                f_item.is_duplicate = True
-                f_item.duplicate_dest = str(dst_path)
-                f_item.selected = False
-                summary.imported_count += 1
+                file_idx += 1
                 _emit_progress(f_item.filename)
-            except InterruptedError:
-                summary.cancelled = True
-                break
-            except Exception as exc:
-                summary.failed_count += 1
-                summary.errors.append(f"{f_item.filename}: {exc}")
+
+                try:
+                    if f_item.path is not None:
+                        def _chunk_cb(n: int) -> None:
+                            nonlocal bytes_done
+                            bytes_done += n
+                            _emit_progress(f_item.filename)
+
+                        full_hash = _copy_with_hash(f_item.path, dst_path, cancel=stop, on_chunk=_chunk_cb)
+                        qhash = f_item.quick_hash or compute_quick_hash(dst_path, size=f_item.size)
+                        actual_size = f_item.size
+                    elif f_item.wpd_device_path:
+                        if wpd_session is None:
+                            wpd_session = WpdTransferSession()
+                            owns_wpd_session = True
+                        qhash, full_hash, actual_size = _download_wpd_file(
+                            f_item, dst_path, exiftool, wpd_session
+                        )
+                        bytes_done += actual_size
+                    elif gphoto_port:
+                        qhash, full_hash, actual_size = _download_gphoto2_file(f_item, gphoto_port, dst_path, exiftool)
+                        bytes_done += actual_size
+                    else:
+                        raise RuntimeError(tr("err.no_local_path", filename=f_item.filename))
+
+                    reserved_paths.add(dst_path)
+                    history.record_import(
+                        quick_hash=qhash,
+                        full_hash=full_hash,
+                        file_size=actual_size,
+                        orig_name=f_item.filename,
+                        taken_at=f_item.taken_at.isoformat(),
+                        dest_path=str(dst_path),
+                    )
+                    f_item.is_duplicate = True
+                    f_item.duplicate_dest = str(dst_path)
+                    f_item.selected = False
+                    summary.imported_count += 1
+                    _emit_progress(f_item.filename)
+                except InterruptedError:
+                    summary.cancelled = True
+                    break
+                except Exception as exc:
+                    summary.failed_count += 1
+                    summary.errors.append(f"{f_item.filename}: {exc}")
+    finally:
+        if owns_wpd_session and wpd_session is not None:
+            wpd_session.close()
 
     summary.bytes_copied = bytes_done
     summary.elapsed_seconds = time.monotonic() - start_time

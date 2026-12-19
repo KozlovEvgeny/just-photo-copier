@@ -16,3 +16,4 @@ htmlcov/
 *.tmp
 *.part
 .DS_Store
+src/just_photo_copier/ui/camera-photo.ico

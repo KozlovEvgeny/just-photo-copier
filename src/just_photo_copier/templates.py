@@ -117,6 +117,11 @@ TOKEN_HELP = " ".join(spec.token for spec in TAG_SPECS)
 
 _TOKEN_RE = re.compile(r"\{([A-Za-z0-9_]+)\}")
 _INVALID_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_WIN_RESERVED_NAMES = frozenset({
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+})
 _LABEL_TOKEN_RE = re.compile(r"\{label\}")
 _EMPTY_LABEL_WITH_PREV_SEP_RE = re.compile(r"(?:\s*[-–—_,;:]\s*|[/\\\s.]+)\{label\}")
 _EMPTY_LABEL_LEADING_RE = re.compile(r"^\{label\}(?:\s*[-–—_,;:]\s*|[/\\\s.]+)?")
@@ -135,10 +140,13 @@ def strip_empty_label(template: str) -> str:
 
 
 def sanitize_component(value: str, fallback: str = "file") -> str:
-    """Sanitize a single path component (folder segment or filename stem)."""
-    cleaned = _INVALID_CHARS_RE.sub("_", value).strip().strip(".")
+    """Sanitize a single path component (folder segment or filename stem) across POSIX & Windows."""
+    cleaned = _INVALID_CHARS_RE.sub("_", value).strip(" .")
     if not cleaned or cleaned in {".", ".."}:
         return fallback
+    head, sep, tail = cleaned.partition(".")
+    if head.upper() in _WIN_RESERVED_NAMES:
+        cleaned = f"{head}_{sep}{tail}"
     return cleaned
 
 

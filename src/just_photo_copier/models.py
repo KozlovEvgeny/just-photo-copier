@@ -20,6 +20,7 @@ class SourceType(str, Enum):
     MOUNT = "mount"
     GVFS = "gvfs"
     GPHOTO2 = "gphoto2"
+    WPD = "wpd"
 
 
 PHOTO_EXTENSIONS: frozenset[str] = frozenset({
@@ -69,6 +70,7 @@ class MediaSource:
     path: Path | None = None
     uri: str | None = None
     gphoto_port: str | None = None
+    wpd_device_path: str | None = None
     is_mounted: bool = True
     has_dcim: bool = False
     gio_ref: Any = field(default=None, repr=False, compare=False)
@@ -90,6 +92,10 @@ class MediaItem:
     gio_uri: str | None = None
     gphoto_folder: str | None = None
     gphoto_name: str | None = None
+    wpd_device_path: str | None = None
+    wpd_folder_parts: tuple[str, ...] = ()
+    wpd_item_path: str | None = None
+    wpd_shell_name: str | None = None
     date_from_exif: bool = False
     camera_model: str = ""
     camera_make: str = ""

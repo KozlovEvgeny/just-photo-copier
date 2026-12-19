@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 from dataclasses import dataclass
 from datetime import datetime
@@ -14,6 +15,8 @@ from pathlib import Path
 from typing import Iterable
 
 from PIL import Image
+
+from .platform_utils import subprocess_no_window_kwargs
 
 _EXIF_DT_RE = re.compile(
     r"^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})"
@@ -303,11 +306,34 @@ def _extract_pillow_fallback(path: Path) -> ExtractedMetadata:
         return ExtractedMetadata()
 
 
+def _find_exiftool_binary() -> str | None:
+    for name in ("exiftool", "exiftool(-k)"):
+        found = shutil.which(name)
+        if found:
+            return found
+    if sys.platform == "win32":
+        candidates: list[Path] = []
+        for env_key in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"):
+            base = os.environ.get(env_key)
+            if base:
+                candidates.append(Path(base) / "exiftool")
+        local_app = os.environ.get("LOCALAPPDATA")
+        if local_app:
+            candidates.append(Path(local_app) / "Programs" / "ExifTool")
+        candidates.append(Path(r"C:\exiftool"))
+        for directory in candidates:
+            for exe in ("exiftool.exe", "exiftool(-k).exe"):
+                cand = directory / exe
+                if cand.is_file():
+                    return str(cand)
+    return None
+
+
 class ExifToolSession:
     """Thread-safe persistent exiftool process (`-stay_open True -@ -`)."""
 
     def __init__(self, exiftool_bin: str | None = None) -> None:
-        self._bin = exiftool_bin or shutil.which("exiftool")
+        self._bin = exiftool_bin if exiftool_bin is not None else _find_exiftool_binary()
         self._proc: subprocess.Popen[bytes] | None = None
         self._lock = threading.Lock()
         self._seq = 0
@@ -336,6 +362,7 @@ class ExifToolSession:
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
+                **subprocess_no_window_kwargs(),
             )
             return True
         except OSError:
@@ -440,10 +467,10 @@ class ExifToolSession:
                     continue
                 src = entry.get("SourceFile")
                 if src:
-                    by_source[os.path.abspath(src)] = entry
+                    by_source[os.path.normcase(os.path.abspath(src))] = entry
 
             for p in batch:
-                entry = by_source.get(os.path.abspath(str(p)))
+                entry = by_source.get(os.path.normcase(os.path.abspath(str(p))))
                 if not entry:
                     results[p] = _extract_pillow_fallback(p)
                     continue

@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import queue
-import shutil
-import subprocess
+import sys
 import threading
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, ttk
 from typing import Callable
-from urllib.parse import unquote, urlparse
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 from .. import APP_NAME
 from ..config import AppConfig
@@ -21,11 +21,13 @@ from ..i18n import tr
 from ..importer import ImportProgress, ImportSummary, mark_items_as_imported, run_import
 from ..metadata import ExifToolSession
 from ..models import MediaItem, MediaSource, MediaType, SourceType
+from ..platform_utils import open_in_file_manager, set_windows_app_user_model_id
 from ..scanner import scan_source
 from ..templates import build_relative_subfolder, preview_destination, template_uses_label
 from ..thumbnails import ThumbnailService, jpeg_bytes_to_tk_ppm
+from .dialogs import messagebox
 from .settings_dialog import SettingsDialog
-from .theme import PALETTE, ToolTip, apply_theme, load_app_icons
+from .theme import PALETTE, ToolTip, apply_theme, apply_windows_titlebar_theme, load_app_icons, load_windows_icon_path
 
 _CARD_WIDTH = 182
 _THUMB_W = 168
@@ -75,6 +77,7 @@ class LabelPromptDialog(tk.Toplevel):
         self.title(tr("label_dlg.title"))
         self.configure(background=PALETTE["bg"])
         self.resizable(False, False)
+        apply_windows_titlebar_theme(self)
         self.transient(parent)
         self.after(20, self._safe_grab)
 
@@ -273,7 +276,10 @@ def _resolve_initial_folder_arg(raw_arg: str) -> Path | None:
         return None
     if text.startswith("file://"):
         parsed = urlparse(text)
-        path = Path(unquote(parsed.path)).expanduser()
+        raw_path = url2pathname(parsed.path)
+        if parsed.netloc and not raw_path.startswith("//") and sys.platform == "win32":
+            raw_path = f"//{parsed.netloc}{raw_path}"
+        path = Path(raw_path).expanduser()
         return path.resolve() if path.is_dir() else None
     path = Path(text).expanduser()
     return path.resolve() if path.is_dir() else None
@@ -291,13 +297,24 @@ class MainWindow(tk.Tk):
         thumbs: ThumbnailService,
         initial_folder: str | None = None,
     ) -> None:
+        if sys.platform == "win32":
+            set_windows_app_user_model_id()
         super().__init__(className="just-photo-copier")
         self.title(APP_NAME)
         self.geometry(f"{config.window_width}x{config.window_height}")
         self.minsize(920, 600)
         apply_theme(self, config.theme)
         self._app_icons = load_app_icons()
-        if self._app_icons:
+        win_ico_applied = False
+        if sys.platform == "win32":
+            ico_path = load_windows_icon_path()
+            if ico_path is not None:
+                try:
+                    self.iconbitmap(default=str(ico_path))
+                    win_ico_applied = True
+                except tk.TclError:
+                    win_ico_applied = False
+        if not win_ico_applied and self._app_icons:
             self.iconphoto(True, *self._app_icons)
 
         self.config_obj = config
@@ -339,6 +356,9 @@ class MainWindow(tk.Tk):
         self.bind("<space>", self._on_space_pressed)
         self.bind("<Control-a>", self._on_select_all_pressed)
         self.bind("<Control-A>", self._on_select_all_pressed)
+        if sys.platform == "darwin":
+            self.bind("<Command-a>", self._on_select_all_pressed)
+            self.bind("<Command-A>", self._on_select_all_pressed)
 
         self.after(40, self._drain_ui_queue)
         self.after(4000, self._poll_devices_timer)
@@ -566,16 +586,23 @@ class MainWindow(tk.Tk):
         )
         self._dest_preview_var = tk.StringVar(value="")
 
+        # Pack right button first so long paths never clip or push it off-screen.
+        ttk.Button(self._status_idle_frame, text=tr("main.status.open_folder"), command=self._on_open_dest_clicked).pack(side="right", padx=(8, 0))
         ttk.Label(self._status_idle_frame, textvariable=self._item_info_var, style="SurfaceMuted.TLabel").pack(
             side="left", fill="x", expand=True
         )
         ttk.Label(self._status_idle_frame, textvariable=self._dest_preview_var, style="Mono.TLabel").pack(
-            side="left", padx=(8, 8)
+            side="left", padx=(8, 0)
         )
-        ttk.Button(self._status_idle_frame, text=tr("main.status.open_folder"), command=self._on_open_dest_clicked).pack(side="right")
 
         self._status_busy_frame = ttk.Frame(self._status_bar, style="Toolbar.TFrame")
         self._progress_text_var = tk.StringVar(value="")
+        ttk.Button(
+            self._status_busy_frame,
+            text=tr("common.cancel"),
+            style="Danger.TButton",
+            command=self._on_cancel_op_clicked,
+        ).pack(side="right", padx=(8, 0))
         self._progress_bar = ttk.Progressbar(self._status_busy_frame, mode="determinate", maximum=100, length=210)
         self._progress_bar.pack(side="left", padx=(0, 10))
         self._progress_lbl = ttk.Label(
@@ -584,12 +611,6 @@ class MainWindow(tk.Tk):
             style="Surface.TLabel",
         )
         self._progress_lbl.pack(side="left", fill="x", expand=True)
-        ttk.Button(
-            self._status_busy_frame,
-            text=tr("common.cancel"),
-            style="Danger.TButton",
-            command=self._on_cancel_op_clicked,
-        ).pack(side="right", padx=(8, 0))
 
         return main
 
@@ -631,9 +652,14 @@ class MainWindow(tk.Tk):
         self._schedule_visible_thumbs()
 
     def _on_mousewheel(self, event: tk.Event) -> None:
-        if event.delta:
-            self._canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
-            self._schedule_visible_thumbs()
+        if not event.delta:
+            return
+        if sys.platform == "darwin":
+            steps = -int(event.delta) or (-1 if event.delta > 0 else 1)
+        else:
+            steps = int(-event.delta / 120) or (-1 if event.delta > 0 else 1)
+        self._canvas.yview_scroll(steps, "units")
+        self._schedule_visible_thumbs()
 
     def _on_canvas_resize(self, event: tk.Event) -> None:
         self._canvas.itemconfigure(self._canvas_win, width=event.width)
@@ -679,7 +705,7 @@ class MainWindow(tk.Tk):
             return
 
         for src in found:
-            prefix = tr("main.devices.badge.camera") if src.source_type in (SourceType.GVFS, SourceType.GPHOTO2) else (
+            prefix = tr("main.devices.badge.camera") if src.source_type in (SourceType.GVFS, SourceType.GPHOTO2, SourceType.WPD) else (
                 tr("main.devices.badge.dcim") if src.has_dcim else (
                     tr("main.devices.badge.drive") if src.is_mounted else tr("main.devices.badge.unmounted")
                 )
@@ -805,6 +831,7 @@ class MainWindow(tk.Tk):
         gen = self._scan_generation
 
         self._is_busy = True
+        self.thumbs.pause()
         self._import_btn.configure(state="disabled")
         self._scan_cancel = threading.Event()
         self._import_cancel = None
@@ -828,16 +855,19 @@ class MainWindow(tk.Tk):
             items: list[MediaItem] = []
             err_msg: str | None = None
             try:
-                items = scan_source(
-                    source,
-                    exiftool=self.exiftool,
-                    history=self.history,
-                    pair_raw_jpeg=self.config_obj.pair_raw_jpeg,
-                    camera_folders_only=self.config_obj.scan_camera_folders_only,
-                    ignore_system_hidden=self.config_obj.ignore_system_and_hidden_dirs,
-                    cancel=cancel,
-                    on_progress=_progress,
-                )
+                if source.source_type == SourceType.WPD:
+                    self.thumbs.wait_until_wpd_idle(timeout=15.0, cancel=cancel)
+                if not cancel.is_set():
+                    items = scan_source(
+                        source,
+                        exiftool=self.exiftool,
+                        history=self.history,
+                        pair_raw_jpeg=self.config_obj.pair_raw_jpeg,
+                        camera_folders_only=self.config_obj.scan_camera_folders_only,
+                        ignore_system_hidden=self.config_obj.ignore_system_and_hidden_dirs,
+                        cancel=cancel,
+                        on_progress=_progress,
+                    )
             except Exception as exc:
                 err_msg = str(exc) or exc.__class__.__name__
 
@@ -847,6 +877,8 @@ class MainWindow(tk.Tk):
                 self._is_busy = False
                 self._scan_cancel = None
                 self._hide_progress()
+                if not self._closing:
+                    self.thumbs.resume()
                 if err_msg:
                     messagebox.showerror(tr("main.err.scan_title"), err_msg, parent=self)
                 self._all_items = items
@@ -948,7 +980,7 @@ class MainWindow(tk.Tk):
         self._request_visible_thumbs()
 
     def _request_visible_thumbs(self) -> None:
-        if not self._cards or self._closing:
+        if not self._cards or self._closing or self._is_busy or self.thumbs.is_paused:
             return
         try:
             top_y = self._canvas.canvasy(0)
@@ -1167,11 +1199,22 @@ class MainWindow(tk.Tk):
         else:
             card.dup_badge.place_forget()
 
+    def _unmark_thumb_if_same_gen(self, uid: str, gen: int) -> None:
+        if gen == self._scan_generation and uid not in self._photo_images:
+            self._thumb_requested.discard(uid)
+
     def _load_thumb_worker(self, item: MediaItem, gen: int) -> None:
         if gen != self._scan_generation or self._closing:
             return
+        if self.thumbs.is_paused or self._is_busy:
+            self._post_ui(lambda uid=item.uid, g=gen: self._unmark_thumb_if_same_gen(uid, g))
+            return
         jpeg_bytes = self.thumbs.get_thumbnail_bytes(item)
-        if not jpeg_bytes or gen != self._scan_generation:
+        if not jpeg_bytes:
+            if self.thumbs.is_paused and gen == self._scan_generation and not self._closing:
+                self._post_ui(lambda uid=item.uid, g=gen: self._unmark_thumb_if_same_gen(uid, g))
+            return
+        if gen != self._scan_generation:
             return
         try:
             ppm_bytes = jpeg_bytes_to_tk_ppm(jpeg_bytes, (_THUMB_W, _THUMB_H))
@@ -1199,7 +1242,8 @@ class MainWindow(tk.Tk):
 
     def _on_card_click(self, item: MediaItem, event: tk.Event | None = None) -> None:
         state = int(getattr(event, "state", 0)) if event is not None else 0
-        ctrl = bool(state & 0x0004)
+        ctrl_mask = (0x0004 | 0x0008) if sys.platform == "darwin" else 0x0004
+        ctrl = bool(state & ctrl_mask)
         shift = bool(state & 0x0001)
 
         if shift:
@@ -1403,6 +1447,7 @@ class MainWindow(tk.Tk):
             self.config_obj.save()
 
         self._is_busy = True
+        self.thumbs.pause()
         self._import_btn.configure(state="disabled")
         self._import_cancel = threading.Event()
         cancel = self._import_cancel
@@ -1421,17 +1466,22 @@ class MainWindow(tk.Tk):
             summary: ImportSummary | None = None
             err_msg: str | None = None
             try:
-                summary = run_import(
-                    self._all_items,
-                    config=self.config_obj,
-                    history=self.history,
-                    exiftool=self.exiftool,
-                    gphoto_port=gphoto_port,
-                    force_reimport=force_reimport,
-                    custom_label=custom_label,
-                    cancel=cancel,
-                    on_progress=_on_prog,
-                )
+                self.thumbs.wait_until_wpd_idle(timeout=15.0, cancel=cancel)
+                if cancel.is_set():
+                    summary = ImportSummary(cancelled=True)
+                else:
+                    summary = run_import(
+                        self._all_items,
+                        config=self.config_obj,
+                        history=self.history,
+                        exiftool=self.exiftool,
+                        gphoto_port=gphoto_port,
+                        wpd_session=self.thumbs.get_wpd_session(),
+                        force_reimport=force_reimport,
+                        custom_label=custom_label,
+                        cancel=cancel,
+                        on_progress=_on_prog,
+                    )
             except Exception as exc:
                 err_msg = str(exc) or exc.__class__.__name__
 
@@ -1447,11 +1497,17 @@ class MainWindow(tk.Tk):
                         parent=self,
                     )
                     self._update_counters()
+                    if not self._closing:
+                        self.thumbs.resume()
+                        self._schedule_visible_thumbs()
                     return
 
                 for card in self._cards.values():
                     self._sync_card_visual(card)
                 self._update_counters()
+                if not self._closing:
+                    self.thumbs.resume()
+                    self._schedule_visible_thumbs()
 
                 parts = [tr("main.import.summary.imported", count=summary.imported_count)]
                 if summary.skipped_duplicates:
@@ -1594,14 +1650,12 @@ class MainWindow(tk.Tk):
     def _on_open_dest_clicked(self) -> None:
         dest = Path(self.config_obj.photo_dest_dir).expanduser()
         dest.mkdir(parents=True, exist_ok=True)
-        opener = shutil.which("xdg-open")
-        if opener:
-            subprocess.Popen([opener, str(dest)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        else:
+        if not open_in_file_manager(dest):
             messagebox.showinfo(tr("main.dest.info_title"), str(dest), parent=self)
 
     def _on_close(self) -> None:
         self._closing = True
+        self.thumbs.pause()
         w = self.winfo_width()
         h = self.winfo_height()
         if w > 300 and h > 300:

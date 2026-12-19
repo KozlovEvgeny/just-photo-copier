@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import shutil
 import subprocess
+import sys
 import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
@@ -70,13 +71,50 @@ THEMES: dict[str, dict[str, str]] = {
 
 # Mutated in-place by apply_theme so all modules see updated colors immediately.
 PALETTE: dict[str, str] = dict(LIGHT_PALETTE)
+_ACTIVE_THEME: str = "light"
+
+
+def get_active_theme() -> str:
+    """Return the currently applied UI theme name ('light' or 'dark')."""
+    return _ACTIVE_THEME
+
+
+def apply_windows_titlebar_theme(win: tk.Misc, theme_name: str | None = None) -> None:
+    """Hint Windows 10/11 DWM to use a dark or light title bar matching the active theme."""
+    if sys.platform != "win32":
+        return
+    resolved = theme_name or _ACTIVE_THEME
+    use_dark = 1 if resolved == "dark" else 0
+    try:
+        import ctypes
+
+        win.update_idletasks()
+        hwnd = int(win.winfo_id())
+        if not hwnd:
+            return
+        parent_hwnd = ctypes.windll.user32.GetParent(hwnd)
+        target_hwnd = parent_hwnd or hwnd
+        value = ctypes.c_int(use_dark)
+        for attr in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE (Win11/Win10 20H1+, 1903/1909)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                ctypes.c_void_p(target_hwnd),
+                ctypes.c_uint(attr),
+                ctypes.byref(value),
+                ctypes.sizeof(value),
+            )
+    except Exception:
+        pass
 
 
 def apply_theme(root: tk.Misc, theme_name: str = "light") -> None:
     """Configure light or dark ttk styling on top of 'clam'."""
-    chosen = THEMES.get(theme_name, LIGHT_PALETTE)
+    global _ACTIVE_THEME
+    resolved_name = theme_name if theme_name in THEMES else "light"
+    _ACTIVE_THEME = resolved_name
+    chosen = THEMES[resolved_name]
     PALETTE.clear()
     PALETTE.update(chosen)
+    apply_windows_titlebar_theme(root, resolved_name)
 
     style = ttk.Style(root)
     if "clam" in style.theme_names():
@@ -387,3 +425,36 @@ def load_app_icons(cache_dir: Path | None = None) -> list[tk.PhotoImage]:
         except tk.TclError:
             continue
     return icons
+
+
+def load_windows_icon_path(cache_dir: Path | None = None) -> Path | None:
+    """Return path to a multi-resolution .ico for Windows taskbar/window iconbitmap."""
+    ui_dir = Path(__file__).parent
+    bundled_ico = ui_dir / "camera-photo.ico"
+    if bundled_ico.is_file():
+        return bundled_ico
+
+    bundled_png = ui_dir / "camera-photo.png"
+    if not bundled_png.is_file():
+        return None
+
+    cdir = cache_dir or default_cache_dir()
+    cached_ico = cdir / "camera-photo.ico"
+    if cached_ico.is_file():
+        return cached_ico
+
+    try:
+        from PIL import Image
+
+        cdir.mkdir(parents=True, exist_ok=True)
+        with Image.open(bundled_png) as img:
+            img.save(
+                cached_ico,
+                format="ICO",
+                sizes=[(256, 256), (64, 64), (48, 48), (32, 32), (16, 16)],
+            )
+        if cached_ico.is_file():
+            return cached_ico
+    except Exception:
+        pass
+    return None

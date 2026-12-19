@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import re
 import shutil
+import string
 import subprocess
+import sys
 from pathlib import Path
 
 from .i18n import tr
 from .models import MediaSource, SourceType
+from .platform_utils import subprocess_no_window_kwargs
+from .wpd import discover_wpd_devices
 
 _SYSTEM_PREFIXES = (
     "/boot",
@@ -47,8 +52,25 @@ def _detect_dcim(path: Path | None) -> bool:
         return False
 
 
+def _build_mounted_source(label: str, mount_path: Path) -> MediaSource:
+    mnt_str = str(mount_path)
+    has_dcim = _detect_dcim(mount_path)
+    subtitle = tr("device.memory_card_dcim", mount=mnt_str) if has_dcim else mnt_str
+    return MediaSource(
+        id=f"mount:{mnt_str}",
+        name=label or mount_path.name or mnt_str,
+        subtitle=subtitle,
+        source_type=SourceType.MOUNT,
+        path=mount_path,
+        is_mounted=True,
+        has_dcim=has_dcim,
+    )
+
+
 def _discover_gvfs_sources() -> list[MediaSource]:
-    """Detect mounted MTP/PTP/AFC cameras exposed via GVFS FUSE."""
+    """Detect mounted MTP/PTP/AFC cameras exposed via GVFS FUSE (Linux)."""
+    if not hasattr(os, "getuid"):
+        return []
     gvfs_dir = Path(f"/run/user/{os.getuid()}/gvfs")
     if not gvfs_dir.is_dir():
         return []
@@ -201,8 +223,90 @@ def _discover_block_sources() -> list[MediaSource]:
     return sources
 
 
+def _discover_macos_sources(volumes_dir: Path | None = None) -> list[MediaSource]:
+    """Detect mounted SD cards, USB drives, and camera volumes under /Volumes on macOS."""
+    root = volumes_dir or Path("/Volumes")
+    if not root.is_dir():
+        return []
+    sources: list[MediaSource] = []
+    try:
+        entries = sorted(root.iterdir(), key=lambda p: p.name.lower())
+    except OSError:
+        return []
+
+    for entry in entries:
+        if entry.name.startswith("."):
+            continue
+        try:
+            if not entry.is_dir():
+                continue
+            # Skip root volume symlink (e.g. Macintosh HD -> /)
+            if entry.resolve() == Path("/"):
+                continue
+        except OSError:
+            continue
+        sources.append(_build_mounted_source(entry.name, entry))
+    return sources
+
+
+def _win_volume_label(kernel32: object, root: str) -> str:
+    buf = ctypes.create_unicode_buffer(261)
+    try:
+        ok = kernel32.GetVolumeInformationW(root, buf, len(buf), None, None, None, None, 0)  # type: ignore[attr-defined]
+        if ok and buf.value.strip():
+            return buf.value.strip()
+    except OSError:
+        pass
+    return root.rstrip("\\")
+
+
+def _discover_windows_sources() -> list[MediaSource]:
+    """Detect removable drives and non-system DCIM volumes on Windows."""
+    if sys.platform != "win32":
+        return []
+    windll = getattr(ctypes, "windll", None)
+    if windll is None:
+        return []
+    kernel32 = windll.kernel32
+    drive_mask = int(kernel32.GetLogicalDrives())
+    system_drive = os.environ.get("SystemDrive", "C:").rstrip("\\").upper()
+
+    sources: list[MediaSource] = []
+    for idx, letter in enumerate(string.ascii_uppercase):
+        if not (drive_mask & (1 << idx)):
+            continue
+        root_str = f"{letter}:\\"
+        drive_type = int(kernel32.GetDriveTypeW(root_str))
+        root_path = Path(root_str)
+        # 2 = DRIVE_REMOVABLE (SD cards, USB sticks, card readers), 3 = DRIVE_FIXED
+        if drive_type == 2:
+            if not root_path.exists():
+                continue
+            label = _win_volume_label(kernel32, root_str)
+            sources.append(_build_mounted_source(f"{label} ({letter}:)", root_path))
+        elif drive_type == 3 and f"{letter}:".upper() != system_drive:
+            if _detect_dcim(root_path):
+                label = _win_volume_label(kernel32, root_str)
+                sources.append(_build_mounted_source(f"{label} ({letter}:)", root_path))
+
+    for dev in discover_wpd_devices():
+        dev_type = dev.get("type") or tr("device.mtp_ptp")
+        sources.append(
+            MediaSource(
+                id=f"wpd:{dev['id']}",
+                name=dev["name"],
+                subtitle=dev_type,
+                source_type=SourceType.WPD,
+                wpd_device_path=dev["id"],
+                is_mounted=True,
+                has_dcim=True,
+            )
+        )
+    return sources
+
+
 def mount_block_device(device_path: str) -> Path:
-    """Mount an unmounted removable block partition using udisksctl."""
+    """Mount an unmounted removable block partition using udisksctl (Linux)."""
     udisks = shutil.which("udisksctl")
     if not udisks:
         raise RuntimeError(tr("err.udisksctl_missing"))
@@ -212,6 +316,7 @@ def mount_block_device(device_path: str) -> Path:
         text=True,
         timeout=15,
         check=False,
+        **subprocess_no_window_kwargs(),
     )
     if res.returncode != 0:
         raise RuntimeError(res.stderr.strip() or res.stdout.strip() or tr("err.mount_failed"))
@@ -234,6 +339,7 @@ def discover_gphoto2_sources(already_mounted_gvfs: bool = False) -> list[MediaSo
             text=True,
             timeout=4,
             check=False,
+            **subprocess_no_window_kwargs(),
         )
     except (OSError, subprocess.TimeoutExpired):
         return []
@@ -267,12 +373,17 @@ def discover_gphoto2_sources(already_mounted_gvfs: bool = False) -> list[MediaSo
 
 
 def discover_all_sources() -> list[MediaSource]:
-    """Return all currently detected removable drives, GVFS mounts, and gphoto2 cameras."""
-    gvfs_sources = _discover_gvfs_sources()
-    block_sources = _discover_block_sources()
-    has_gvfs_cam = bool(gvfs_sources)
-    gphoto_sources = discover_gphoto2_sources(already_mounted_gvfs=has_gvfs_cam)
-    combined = gvfs_sources + block_sources + gphoto_sources
+    """Return all currently detected removable drives, volumes, mounts, and gphoto2 cameras."""
+    if sys.platform == "win32":
+        combined = _discover_windows_sources()
+    elif sys.platform == "darwin":
+        combined = _discover_macos_sources() + discover_gphoto2_sources(already_mounted_gvfs=False)
+    else:
+        gvfs_sources = _discover_gvfs_sources()
+        block_sources = _discover_block_sources()
+        has_gvfs_cam = bool(gvfs_sources)
+        gphoto_sources = discover_gphoto2_sources(already_mounted_gvfs=has_gvfs_cam)
+        combined = gvfs_sources + block_sources + gphoto_sources
     combined.sort(key=lambda s: (not s.has_dcim, not s.is_mounted, s.name.lower()))
     return combined
 

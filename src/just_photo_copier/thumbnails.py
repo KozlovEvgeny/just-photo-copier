@@ -7,7 +7,9 @@ import io
 import os
 import shutil
 import subprocess
+import tempfile
 import threading
+import time
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -15,8 +17,11 @@ from PIL import Image, ImageOps
 from .config import default_cache_dir
 from .metadata import ExifToolSession
 from .models import MediaItem, MediaType
+from .platform_utils import subprocess_no_window_kwargs
+from .wpd import WpdTransferSession
 
 THUMB_SIZE = (320, 320)
+_MAX_WPD_THUMB_FALLBACK_BYTES = 40 * 1024 * 1024
 
 
 def _apply_orientation(img: Image.Image, orientation: int) -> Image.Image:
@@ -69,6 +74,62 @@ class ThumbnailService:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._ffmpegthumbnailer = shutil.which("ffmpegthumbnailer")
         self._ffmpeg = shutil.which("ffmpeg")
+        self._wpd_session: WpdTransferSession | None = None
+        self._wpd_lock = threading.Lock()
+        self._paused = threading.Event()
+        self._wpd_cond = threading.Condition()
+        self._wpd_inflight = 0
+
+    @property
+    def is_paused(self) -> bool:
+        """Whether background thumbnail extraction is paused (e.g. during import/scan)."""
+        return self._paused.is_set()
+
+    def pause(self) -> None:
+        """Pause uncached thumbnail extraction so transfers get exclusive device access."""
+        with self._wpd_cond:
+            self._paused.set()
+
+    def resume(self) -> None:
+        """Resume background thumbnail extraction."""
+        with self._wpd_cond:
+            self._paused.clear()
+            self._wpd_cond.notify_all()
+
+    def wait_until_wpd_idle(
+        self,
+        *,
+        timeout: float = 15.0,
+        cancel: threading.Event | None = None,
+    ) -> bool:
+        """Wait until any in-flight WPD thumbnail request releases the device."""
+        deadline = time.monotonic() + timeout
+        with self._wpd_cond:
+            while self._wpd_inflight > 0:
+                if cancel is not None and cancel.is_set():
+                    return False
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._wpd_cond.wait(timeout=min(0.2, remaining))
+            return True
+
+    def close(self) -> None:
+        self.pause()
+        with self._wpd_lock:
+            if self._wpd_session is not None:
+                self._wpd_session.close()
+                self._wpd_session = None
+
+    def get_wpd_session(self) -> WpdTransferSession:
+        """Return the shared persistent WPD session so callers serialize MTP operations."""
+        with self._wpd_lock:
+            if self._wpd_session is None:
+                self._wpd_session = WpdTransferSession()
+            return self._wpd_session
+
+    def _get_wpd_session(self) -> WpdTransferSession:
+        return self.get_wpd_session()
 
     def _cache_key(self, item: MediaItem) -> str:
         raw_key = item.quick_hash or f"{item.path or item.uid}:{item.size}:{item.mtime}"
@@ -76,14 +137,6 @@ class ThumbnailService:
 
     def get_thumbnail_bytes(self, item: MediaItem) -> bytes | None:
         """Return cached or freshly generated JPEG thumbnail bytes, or None."""
-        target = item.path
-        if target is None or not target.exists():
-            # For paired RAW+JPG, check companion path if primary missing
-            if item.companion and item.companion.path and item.companion.path.exists():
-                target = item.companion.path
-            else:
-                return None
-
         cache_file = self.cache_dir / f"{self._cache_key(item)}.jpg"
         if cache_file.exists():
             try:
@@ -93,24 +146,89 @@ class ThumbnailService:
             except OSError:
                 pass
 
+        if self.is_paused:
+            return None
+
         # If RAW+JPG paired, prefer decoding the companion JPEG for blazing speed!
+        wpd_target: MediaItem | None = None
         if item.companion and item.companion.path and item.companion.path.exists():
-            data = self._extract_photo(item.companion.path)
+            target: Path | None = item.companion.path
+            data = self._extract_photo(target)
+            if data:
+                self._write_cache(cache_file, data)
+                return data
+        elif item.path is not None and item.path.exists():
+            target = item.path
+            data = self._extract_from_path(target, item.media_type, orientation=item.orientation)
             if data:
                 self._write_cache(cache_file, data)
                 return data
 
-        data: bytes | None = None
-        if item.media_type == MediaType.PHOTO:
-            data = self._extract_photo(target)
-        elif item.media_type == MediaType.RAW:
-            data = self._extract_raw(target, orientation=item.orientation)
-        elif item.media_type == MediaType.VIDEO:
-            data = self._extract_video(target)
+        if item.companion and item.companion.wpd_device_path:
+            wpd_target = item.companion
+        elif item.wpd_device_path:
+            wpd_target = item
 
-        if data:
-            self._write_cache(cache_file, data)
-        return data
+        if wpd_target is not None:
+            data = self._extract_wpd(wpd_target)
+            if data:
+                self._write_cache(cache_file, data)
+            return data
+        return None
+
+    def _extract_from_path(self, path: Path, media_type: MediaType, *, orientation: int = 1) -> bytes | None:
+        if media_type == MediaType.PHOTO:
+            return self._extract_photo(path)
+        if media_type == MediaType.RAW:
+            return self._extract_raw(path, orientation=orientation)
+        if media_type == MediaType.VIDEO:
+            return self._extract_video(path)
+        return None
+
+    def _extract_wpd(self, item: MediaItem) -> bytes | None:
+        if not item.wpd_device_path:
+            return None
+        with self._wpd_cond:
+            if self.is_paused:
+                return None
+            self._wpd_inflight += 1
+        try:
+            session = self.get_wpd_session()
+            raw_thumb = session.extract_thumbnail_bytes(
+                device_path=item.wpd_device_path,
+                folder_parts=item.wpd_folder_parts,
+                item_path=item.wpd_item_path,
+                shell_name=item.wpd_shell_name,
+                filename=item.filename,
+            )
+            if raw_thumb:
+                try:
+                    with Image.open(io.BytesIO(raw_thumb)) as img:
+                        return _resize_to_jpeg(img)
+                except Exception:
+                    pass
+
+            # Fallback: stage smaller media temporarily, unless paused for an import/scan
+            if self.is_paused or item.size > _MAX_WPD_THUMB_FALLBACK_BYTES:
+                return None
+            try:
+                with tempfile.TemporaryDirectory() as tmp_dir:
+                    tmp_file = session.copy_file(
+                        device_path=item.wpd_device_path,
+                        folder_parts=item.wpd_folder_parts,
+                        item_path=item.wpd_item_path,
+                        shell_name=item.wpd_shell_name,
+                        filename=item.filename,
+                        dest_dir=Path(tmp_dir),
+                    )
+                    return self._extract_from_path(tmp_file, item.media_type, orientation=item.orientation)
+            except Exception:
+                return None
+        finally:
+            with self._wpd_cond:
+                self._wpd_inflight -= 1
+                if self._wpd_inflight <= 0:
+                    self._wpd_cond.notify_all()
 
     def _write_cache(self, cache_file: Path, data: bytes) -> None:
         tmp = cache_file.parent / f".{cache_file.name}.{os.getpid()}.{threading.get_ident()}.tmp"
@@ -174,6 +292,7 @@ class ThumbnailService:
                     capture_output=True,
                     timeout=5,
                     check=False,
+                    **subprocess_no_window_kwargs(),
                 )
                 if res.returncode == 0 and res.stdout:
                     return res.stdout
@@ -197,6 +316,7 @@ class ThumbnailService:
                     capture_output=True,
                     timeout=5,
                     check=False,
+                    **subprocess_no_window_kwargs(),
                 )
                 if res.returncode == 0 and res.stdout:
                     return res.stdout
