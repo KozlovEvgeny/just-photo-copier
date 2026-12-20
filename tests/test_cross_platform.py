@@ -285,13 +285,17 @@ def test_wpd_parse_scan_pair_and_import(tmp_path: Path, monkeypatch: pytest.Monk
     assert scan_mod._infer_ext_from_wpd_record("VID_0001", {"mime_type": "", "item_type": "Видео MP4"}) == ".mp4"
     assert scan_mod._infer_ext_from_wpd_record("IMG_9999.HEIC", {}) == ".HEIC"
 
+    buf_jpg = __import__("io").BytesIO()
+    Image.new("RGB", (32, 24), color=(100, 150, 200)).save(buf_jpg, format="JPEG")
+    dummy_bytes = buf_jpg.getvalue()
+
     fake_records = [
         {
             "filename": "IMG_9001.DNG",
             "shell_name": "IMG_9001",
             "item_path": "wpd://9001.dng",
             "folder_parts": ["Внутренний накопитель", "DCIM", "Camera"],
-            "size": 2048,
+            "size": len(dummy_bytes),
             "taken_at": "2026-12-19T14:30:00",
             "make": "Samsung",
             "model": "Galaxy A25",
@@ -301,7 +305,7 @@ def test_wpd_parse_scan_pair_and_import(tmp_path: Path, monkeypatch: pytest.Monk
             "shell_name": "IMG_9001",
             "item_path": "wpd://9001.jpg",
             "folder_parts": ["Внутренний накопитель", "DCIM", "Camera"],
-            "size": 1024,
+            "size": len(dummy_bytes),
             "taken_at": "2026-12-19T14:30:00",
             "make": "Samsung",
             "model": "Galaxy A25",
@@ -312,7 +316,7 @@ def test_wpd_parse_scan_pair_and_import(tmp_path: Path, monkeypatch: pytest.Monk
     class DummyWpdTransferSession:
         def copy_file(self, *, filename: str, dest_dir: Path, **_kw) -> Path:
             out = dest_dir / filename
-            Image.new("RGB", (32, 24), color=(100, 150, 200)).save(out, format="JPEG")
+            out.write_bytes(dummy_bytes)
             return out
 
         def close(self) -> None:
@@ -496,7 +500,7 @@ def test_wpd_thumbnail_pause_waits_for_inflight_and_shares_import_session(tmp_pa
         stem="IMG_11",
         ext=".JPG",
         media_type=MediaType.PHOTO,
-        size=1024,
+        size=len(sample_jpeg),
         mtime=101.0,
         taken_at=datetime.datetime(2026, 12, 19, 14, 1, 0),
         wpd_device_path="wpd:dev",

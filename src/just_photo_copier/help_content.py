@@ -1,0 +1,640 @@
+"""Built-in localized user guide sections for Just Photo Copier."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .i18n import DEFAULT_LOCALE, get_locale, normalize_locale
+
+
+@dataclass(frozen=True)
+class HelpSection:
+    """One section of the built-in user manual."""
+
+    section_id: str
+    title: str
+    body: str
+
+
+_HELP_CONTENT: dict[str, list[HelpSection]] = {
+    "en": [
+        HelpSection(
+            "quick_start",
+            "1. Quick Start",
+            (
+                "Just Photo Copier imports photos, RAW files, and videos from memory cards, "
+                "cameras, smartphones, or local folders while automatically organizing them by date "
+                "and EXIF metadata.\n\n"
+                "Basic workflow:\n"
+                "• Connect a memory card, camera, or phone (or click Browse / Choose folder… on the left).\n"
+                "• Review scanned thumbnails and use New / All / Clear or click cards to choose files.\n"
+                "• Adjust destination folders and filename templates in Settings if needed.\n"
+                "• Click Import — files are copied atomically, checked for integrity, and recorded in history."
+            ),
+        ),
+        HelpSection(
+            "sources",
+            "2. Sources & Connected Devices",
+            (
+                "Devices & Cameras (top-left list) automatically refreshes every few seconds or via the ↻ button:\n"
+                "• Linux: detects mounted/unmounted SD cards & USB drives (click an unmounted drive to mount via udisksctl), "
+                "GVFS camera mounts, and gphoto2 PTP/MTP cameras.\n"
+                "• Windows: detects removable SD cards/readers, non-system DCIM drives, and MTP/PTP phones & cameras ([Camera]).\n"
+                "• macOS: detects mounted cards and camera volumes in /Volumes (plus optional gphoto2).\n"
+                "• Folders: open any directory directly; the last 8 folders are saved under Recent.\n\n"
+                "By default, cards & devices scan camera directories (DCIM, PRIVATE/AVCHD, M4ROOT, MP_ROOT) "
+                "and skip OS/hidden directories (.Trash, $RECYCLE.BIN, System Volume Information, Android, etc.). "
+                "You can change both options under Settings → Import & Duplicates."
+            ),
+        ),
+        HelpSection(
+            "browsing_selection",
+            "3. Browsing, Filters & Multi-Selection",
+            (
+                "• Pairing (RAW+JPG): matching RAW and JPEG files with the same stem appear as a single RAW+JPG card "
+                "and are copied and renamed together.\n"
+                "• Filters & Search: narrow cards by All files, New only, Copy errors, Photos & RAW, Videos, "
+                "or filter live by filename, camera model, or date.\n\n"
+                "Selection shortcuts:\n"
+                "• Single click: selects only the clicked card and sets the range anchor.\n"
+                "• Checkbox or Spacebar: toggles the focused card without clearing selection.\n"
+                "• Ctrl + Click (Cmd + Click on macOS): adds or removes an individual card.\n"
+                "• Shift + Click: selects a contiguous range from the anchor to the clicked card.\n"
+                "• Ctrl + Shift + Click: adds a range to the current selection.\n"
+                "• Ctrl + A (Cmd + A on macOS): selects all currently visible cards.\n"
+                "• Toolbar buttons: New selects non-duplicate items, All selects visible items, Clear deselects visible items, "
+                "and Failed (N) selects items whose previous copy failed."
+            ),
+        ),
+        HelpSection(
+            "templates",
+            "4. Destination Folders & Naming Templates",
+            (
+                "Configure where and how files are organized under Settings → Folders & Templates:\n"
+                "• Destination folders: choose your main Photo/RAW folder and optionally enable a separate Video folder.\n"
+                "• Presets & custom templates: choose built-in presets or edit Subfolder and Filename templates directly.\n"
+                "• EXIF Tag Picker ({…}): click {…} next to any template field (or open All EXIF tags) to insert tokens "
+                "such as {YYYY}, {MM}, {DD}, {HH}, {mm}, {ss}, {orig}, {num}, {cam}, {camera}, {lens}, {iso}, "
+                "{aperture}, {shutter}, {shutter_count}, and {label}.\n"
+                "• Custom {label}: if an active template uses {label}, clicking Import asks for a label with autocomplete "
+                "history; leaving it blank cleanly strips adjacent separator characters (_ or -).\n"
+                "• Clipboard in text fields: Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+A (Cmd on macOS) and right-click Cut/Copy/Paste "
+                "work across any keyboard layout.\n"
+                "• Note on WPD/MTP thumbnails: starting Import automatically pauses background thumbnail loading on phones "
+                "so copying starts immediately without device busy conflicts, and resumes afterward."
+            ),
+        ),
+        HelpSection(
+            "import_duplicates",
+            "5. Importing & Duplicate Protection",
+            (
+                "• Atomic copy & status bar: files write to a temporary .part file first, flush with fsync, and display "
+                "a progress bar, copied/total count, transfer speed, and estimated time remaining (ETA).\n"
+                "• Duplicate database (SQLite): every imported file's size, quick hash, and full BLAKE2b hash are stored. "
+                "On future scans, already-imported items show a green Downloaded badge and are unchecked automatically.\n"
+                "• Mark downloaded: records selected items in history without copying them.\n"
+                "• Re-import checkbox: temporarily allows copying items already marked as Downloaded.\n"
+                "• Filename collisions: if a different file with the same name already exists in the destination, "
+                "choose Rename (_1, _2), Skip, or Overwrite in Settings → Import & Duplicates.\n"
+                "• Thumbnail cache: Settings → Import & Duplicates shows how many thumbnails and bytes are cached on disk "
+                "and lets you clear them anytime; clearing the import history also offers to clear the thumbnail cache."
+            ),
+        ),
+        HelpSection(
+            "integrity_errors",
+            "6. Integrity Check & Copy Error Recovery",
+            (
+                "• Post-copy verification: enabled by default under Settings → Import & Duplicates "
+                "(Verify file integrity after copying). Local/card copies re-read the temporary .part file from the "
+                "destination drive to confirm byte count and full BLAKE2b hash match before replacing the target file; "
+                "MTP/gphoto2 transfers verify expected byte count when reported by the device.\n"
+                "• You can uncheck this option in Settings if you prioritize raw transfer speed on slow drives or use "
+                "an Android MTP setting that transcodes media on the fly.\n"
+                "• Failed copy handling: if any copy or verification fails, corrupted .part files are deleted, the card "
+                "keeps a red Error badge with tooltip and status bar details, and stays unmarked as Downloaded.\n"
+                "• Retry workflow: click Failed (N) in the toolbar (or the Copy errors sidebar filter) to select all "
+                "failed items and click Import again. When retry succeeds, the Error mark is removed automatically."
+            ),
+        ),
+        HelpSection(
+            "settings_shortcuts",
+            "7. Appearance, Languages & Settings Backup",
+            (
+                "Under Settings → About you can customize and back up the app:\n"
+                "• Light / Dark theme: switch anytime using the toolbar button or in Settings → About.\n"
+                "• Interface language: supports English (default), Français, Deutsch, Italiano, Español, and Русский. "
+                "Built-in Help always opens in the active interface language.\n"
+                "• Export / Import / Reset settings: save settings to JSON, transfer them to another computer, or restore "
+                "defaults without wiping your imported files history database.\n"
+                "• Open folder: click Open folder at the bottom-right to open the destination directory in your file manager."
+            ),
+        ),
+    ],
+    "fr": [
+        HelpSection(
+            "quick_start",
+            "1. Démarrage rapide",
+            (
+                "Just Photo Copier importe photos, fichiers RAW et vidéos depuis des cartes mémoire, appareils photo, "
+                "smartphones ou dossiers locaux en les classant automatiquement par date et métadonnées EXIF.\n\n"
+                "Étapes de base :\n"
+                "• Connectez une carte mémoire, un appareil photo ou un téléphone (ou cliquez sur Choisir un dossier…).\n"
+                "• Parcourez les vignettes et utilisez Nouveaux / Tous / Aucun ou cliquez sur les cartes.\n"
+                "• Ajustez les dossiers cibles et modèles de nommage dans Paramètres si nécessaire.\n"
+                "• Cliquez sur Importer : les fichiers sont copiés atomiquement, vérifiés et enregistrés dans l’historique."
+            ),
+        ),
+        HelpSection(
+            "sources",
+            "2. Sources et appareils connectés",
+            (
+                "La section Périphériques et appareils photo se met à jour automatiquement ou via le bouton ↻ :\n"
+                "• Linux : détecte cartes SD et disques USB (montage en un clic via udisksctl si non monté), "
+                "montages GVFS et appareils PTP/MTP via gphoto2.\n"
+                "• Windows : détecte cartes/lecteurs amovibles, lecteurs DCIM non système et téléphones/appareils MTP/WPD.\n"
+                "• macOS : détecte les cartes et volumes sous /Volumes (ainsi que gphoto2 en option).\n"
+                "• Dossiers : ouvrez n’importe quel dossier ; les 8 derniers restent accessibles sous Dossiers.\n\n"
+                "Par défaut, l’analyse cible les dossiers caméra (DCIM, PRIVATE/AVCHD, M4ROOT, MP_ROOT) et ignore les "
+                "dossiers système/cachés (.Trash, $RECYCLE.BIN, System Volume Information, Android, etc.)."
+            ),
+        ),
+        HelpSection(
+            "browsing_selection",
+            "3. Aperçu, filtres et sélection multiple",
+            (
+                "• Paires RAW+JPG : les fichiers RAW et JPEG portant le même nom sont regroupés sur une carte unique.\n"
+                "• Filtres et recherche : filtrez par Tous les fichiers, Nouveaux uniquement, Erreurs de copie, "
+                "Photos et RAW, Vidéos ou par recherche instantanée.\n\n"
+                "Raccourcis de sélection :\n"
+                "• Clic simple : sélectionne uniquement la carte cliquée et définit l’ancre de plage.\n"
+                "• Case à cocher ou Espace : bascule l’élément actif sans effacer les autres.\n"
+                "• Ctrl + Clic (Cmd + Clic sur macOS) : ajoute ou retire une carte.\n"
+                "• Maj + Clic : sélectionne une plage continue depuis l’ancre.\n"
+                "• Ctrl + Maj + Clic : ajoute une plage à la sélection existante.\n"
+                "• Ctrl + A (Cmd + A sur macOS) : sélectionne tous les éléments visibles.\n"
+                "• Barre d’actions : Nouveaux, Tous, Aucun et Échecs (N) pour re-sélectionner les copies échouées."
+            ),
+        ),
+        HelpSection(
+            "templates",
+            "4. Dossiers de destination et modèles",
+            (
+                "Dans Paramètres → Dossiers et modèles :\n"
+                "• Dossiers cibles : définissez le dossier Photos/RAW et éventuellement un dossier séparé pour les vidéos.\n"
+                "• Préréglages et modèles : choisissez un préréglage ou éditez les modèles de sous-dossier et de fichier.\n"
+                "• Sélecteur EXIF ({…}) : cliquez sur {…} pour insérer des balises ({YYYY}, {MM}, {DD}, {orig}, {num}, "
+                "{cam}, {camera}, {lens}, {iso}, {aperture}, {shutter}, {shutter_count}, {label}, etc.).\n"
+                "• Libellé personnalisé {label} : demandé avant l’import si utilisé ; s’il est vide, le séparateur adjacent "
+                "est supprimé proprement.\n"
+                "• Presse-papiers : Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+A et menu contextuel clic droit fonctionnent quelle que "
+                "soit la disposition clavier.\n"
+                "• Téléphones MTP/WPD : lancer l’import met en pause le chargement des vignettes pour éviter tout conflit."
+            ),
+        ),
+        HelpSection(
+            "import_duplicates",
+            "5. Importation et protection contre les doublons",
+            (
+                "• Copie atomique : écriture via un fichier temporaire .part avec fsync, barre de progression, compteur, "
+                "vitesse de transfert et temps restant estimé.\n"
+                "• Historique SQLite : la taille, l’empreinte rapide et le hachage BLAKE2b sont enregistrés pour éviter les "
+                "doublons (badge vert « Importé »).\n"
+                "• Marquer importés : enregistre les fichiers sélectionnés dans l’historique sans les copier.\n"
+                "• Réimporter : autorise temporairement la copie de fichiers déjà marqués « Importé ».\n"
+                "• Collisions de noms : Renommer (_1, _2), Ignorer ou Écraser dans Paramètres → Importation et doublons.\n"
+                "• Cache des vignettes : Paramètres → Importation et doublons affiche le nombre et la taille des vignettes "
+                "en cache sur le disque avec un bouton pour le vider ; effacer l’historique propose aussi de vider ce cache."
+            ),
+        ),
+        HelpSection(
+            "integrity_errors",
+            "6. Vérification d’intégrité et gestion des erreurs",
+            (
+                "• Vérification post-copie : activée par défaut dans Paramètres → Importation et doublons. Pour les "
+                "fichiers locaux/cartes, le fichier temporaire .part est relu et comparé via BLAKE2b avant validation ; "
+                "pour MTP/gphoto2, la taille reçue est vérifiée par rapport à la taille annoncée par l’appareil.\n"
+                "• Vous pouvez décocher cette option si vous privilégiez la vitesse ou utilisez le transcodage MTP Android.\n"
+                "• En cas d’erreur : le fichier temporaire .part est supprimé et la carte affiche un badge rouge « Erreur ».\n"
+                "• Reprise : cliquez sur Échecs (N) (ou le filtre Erreurs de copie) puis relancez Importer ; le badge "
+                "disparaît automatiquement dès que la copie réussit."
+            ),
+        ),
+        HelpSection(
+            "settings_shortcuts",
+            "7. Thème, langues et sauvegarde des paramètres",
+            (
+                "Dans Paramètres → À propos :\n"
+                "• Thème clair / sombre : sélectionnable à tout moment depuis la barre supérieure ou les paramètres.\n"
+                "• Langue de l’interface : English (par défaut), Français, Deutsch, Italiano, Español, Русский. "
+                "Cette aide s’affiche toujours dans la langue active de la session.\n"
+                "• Exporter / Importer / Réinitialiser les paramètres : sauvegarde et restauration JSON sans effacer "
+                "la base SQLite de l’historique des fichiers importés."
+            ),
+        ),
+    ],
+    "de": [
+        HelpSection(
+            "quick_start",
+            "1. Schnellstart",
+            (
+                "Just Photo Copier importiert Fotos, RAW-Dateien und Videos von Speicherkarten, Kameras, Smartphones "
+                "oder lokalen Ordnern und sortiert sie automatisch nach Datum und EXIF-Daten.\n\n"
+                "Grundablauf:\n"
+                "• Speicherkarte, Kamera oder Smartphone anschließen (oder links Ordner wählen… klicken).\n"
+                "• Vorschaukarten prüfen und über Neu / Alle / Keine oder per Klick auswählen.\n"
+                "• Bei Bedarf Zielordner und Namensvorlagen unter Einstellungen anpassen.\n"
+                "• Auf Importieren klicken: Dateien werden atomar kopiert, geprüft und im Verlauf gespeichert."
+            ),
+        ),
+        HelpSection(
+            "sources",
+            "2. Quellen & verbundene Geräte",
+            (
+                "Die Geräteliste aktualisiert sich automatisch alle paar Sekunden oder über ↻:\n"
+                "• Linux: erkennt SD-Karten/USB-Laufwerke (Einhängen per Klick über udisksctl), GVFS und gphoto2.\n"
+                "• Windows: erkennt Wechseldatenträger, Nicht-System-DCIM-Laufwerke sowie MTP/PTP-Telefone & -Kameras.\n"
+                "• macOS: erkennt Speicherkarten und Kamera-Volumes unter /Volumes (plus optional gphoto2).\n"
+                "• Ordner: beliebige lokale Ordner öffnen (die letzten 8 bleiben gespeichert).\n\n"
+                "Standardmäßig werden auf Karten/Geräten nur Kameraordner (DCIM, PRIVATE/AVCHD, M4ROOT, MP_ROOT) "
+                "gescannt und System-/versteckte Ordner ignoriert."
+            ),
+        ),
+        HelpSection(
+            "browsing_selection",
+            "3. Ansicht, Filter & Mehrfachauswahl",
+            (
+                "• RAW+JPG-Paare: zusammengehörige RAW- und JPEG-Dateien werden gemeinsam als eine Karte verwaltet.\n"
+                "• Filter & Suche: Alle Dateien, Nur neue, Kopierfehler, Fotos & RAW, Videos sowie Live-Suche.\n\n"
+                "Auswahl-Tastenkürzel:\n"
+                "• Einzelklick: wählt nur diese Datei und setzt den Bereichsanker.\n"
+                "• Kontrollkästchen oder Leertaste: schaltet das fokussierte Element um.\n"
+                "• Strg + Klick (Cmd + Klick auf macOS): einzelne Dateien hinzufügen/entfernen.\n"
+                "• Umschalt + Klick: wählt einen zusammenhängenden Bereich vom Anker bis zum Ziel.\n"
+                "• Strg + Umschalt + Klick: fügt einen Bereich zur aktuellen Auswahl hinzu.\n"
+                "• Strg + A (Cmd + A auf macOS): wählt alle sichtbaren Karten.\n"
+                "• Aktionsleiste: Neu, Alle, Keine sowie Fehlerhaft (N) zum gezielten Auswählen fehlgeschlagener Dateien."
+            ),
+        ),
+        HelpSection(
+            "templates",
+            "4. Zielordner & Dateinamensvorlagen",
+            (
+                "Unter Einstellungen → Ordner & Vorlagen:\n"
+                "• Zielordner: Hauptordner für Fotos/RAW und optional separater Ordner für Videos.\n"
+                "• Vorlagen & {…}-Auswahl: Voreinstellungen oder freie Vorlagen mit EXIF-Tags ({YYYY}, {MM}, {DD}, "
+                "{orig}, {num}, {cam}, {camera}, {lens}, {iso}, {aperture}, {shutter}, {shutter_count}, {label}).\n"
+                "• Benutzerdefiniertes {label}: wird vor dem Import abgefragt; bei leerem Feld wird das angrenzende "
+                "Trennzeichen automatisch entfernt.\n"
+                "• Zwischenablage in Eingabefeldern: Strg+C, Strg+V, Strg+X, Strg+A und Rechtsklick-Kontextmenü "
+                "funktionieren unabhängig vom Tastaturlayout.\n"
+                "• MTP/WPD-Geräte: während des Imports pausiert die Miniaturansicht-Ladung automatisch."
+            ),
+        ),
+        HelpSection(
+            "import_duplicates",
+            "5. Import & Duplikatschutz",
+            (
+                "• Atomares Kopieren: temporäre .part-Datei mit fsync, Fortschrittsbalken, Dateizähler, Geschwindigkeit "
+                "und verbleibender Zeit (ETA).\n"
+                "• SQLite-Verlauf: Dateigröße, Schnell-Hash und vollständiger BLAKE2b-Hash verhindern erneutes Kopieren "
+                "(grünes „Geladen“-Abzeichen).\n"
+                "• Als geladen markieren: trägt ausgewählte Dateien ohne Kopieren in den Verlauf ein.\n"
+                "• Erneut laden: erlaubt das erneute Importieren bereits markierter Dateien.\n"
+                "• Namenskonflikte: Umbenennen (_1, _2), Überspringen oder Überschreiben."
+                "\n• Miniaturansicht-Cache: unter Einstellungen → Import & Duplikate werden Anzahl und Größe "
+                "zwischengespeicherter Miniaturen angezeigt und können dort geleert werden; beim Zurücksetzen "
+                "des Verlaufs wird auf Wunsch auch das Leeren des Caches angeboten."
+            ),
+        ),
+        HelpSection(
+            "integrity_errors",
+            "6. Integritätsprüfung & Fehlerbehebung",
+            (
+                "• Prüfung nach dem Kopieren: standardmäßig aktiv unter Einstellungen → Import & Duplikate. Lokale/Karten-"
+                "Kopien werden per BLAKE2b erneut vom Ziel gelesen und abgeglichen; bei MTP/gphoto2 wird die empfangene "
+                "Dateigröße geprüft.\n"
+                "• Optional abschaltbar, z. B. für sehr langsame Laufwerke oder bei Android-MTP-Transkodierung.\n"
+                "• Fehlerkennzeichnung: bei Fehlern wird .part gelöscht und die Karte erhält ein rotes „Fehler“-Abzeichen.\n"
+                "• Wiederholen: auf Fehlerhaft (N) klicken (oder Filter Kopierfehler wählen) und erneut Importieren klicken — "
+                "bei Erfolg verschwindet die Markierung automatisch."
+            ),
+        ),
+        HelpSection(
+            "settings_shortcuts",
+            "7. Design, Sprachen & Einstellungen sichern",
+            (
+                "Unter Einstellungen → Über:\n"
+                "• Helles / Dunkles Design: jederzeit über die obere Leiste oder in den Einstellungen umschaltbar.\n"
+                "• Sprache: English (Standard), Français, Deutsch, Italiano, Español, Русский. Die integrierte Hilfe "
+                "öffnet sich immer in der aktuell laufenden Oberflächensprache.\n"
+                "• Export / Import / Zurücksetzen: sichert Einstellungen als JSON ohne den Importverlauf zu löschen."
+            ),
+        ),
+    ],
+    "it": [
+        HelpSection(
+            "quick_start",
+            "1. Avvio rapido",
+            (
+                "Just Photo Copier importa foto, file RAW e video da schede di memoria, fotocamere, smartphone o cartelle "
+                "locali organizzandoli automaticamente per data e metadati EXIF.\n\n"
+                "Flusso di base:\n"
+                "• Collega una scheda SD, fotocamera o smartphone (oppure clicca Scegli cartella… a sinistra).\n"
+                "• Controlla le miniature e seleziona i file con Nuovi / Tutti / Nessuno o cliccando le schede.\n"
+                "• Imposta cartelle di destinazione e modelli in Impostazioni se necessario.\n"
+                "• Clicca Importa: i file vengono copiati in modo atomico, verificati e salvati nella cronologia."
+            ),
+        ),
+        HelpSection(
+            "sources",
+            "2. Origini e dispositivi collegati",
+            (
+                "L’elenco Dispositivi e fotocamere si aggiorna automaticamente o tramite il pulsante ↻:\n"
+                "• Linux: rileva schede SD/USB (montaggio con un clic via udisksctl), dispositivi GVFS e gphoto2.\n"
+                "• Windows: rileva schede rimovibili, unità DCIM non di sistema e telefoni/fotocamere MTP/WPD.\n"
+                "• macOS: rileva schede e volumi fotocamera in /Volumes (più gphoto2 opzionale).\n"
+                "• Cartelle: apri qualsiasi cartella locale; le ultime 8 restano in Recenti.\n\n"
+                "Per impostazione predefinita, vengono analizzate le cartelle fotocamera (DCIM, PRIVATE/AVCHD, M4ROOT, "
+                "MP_ROOT) ignorando le cartelle di sistema o nascoste."
+            ),
+        ),
+        HelpSection(
+            "browsing_selection",
+            "3. Esplorazione, filtri e selezione multipla",
+            (
+                "• Coppie RAW+JPG: i file RAW e JPEG con lo stesso nome sono raggruppati e rinominati insieme.\n"
+                "• Filtri e ricerca: Tutti i file, Solo nuovi, Errori di copia, Foto e RAW, Video e ricerca istantanea.\n\n"
+                "Scorciatoie di selezione:\n"
+                "• Clic singolo: seleziona solo il file cliccato e imposta l’ancora dell’intervallo.\n"
+                "• Casella o Spazio: attiva/disattiva l’elemento focalizzato.\n"
+                "• Ctrl + Clic (Cmd + Clic su macOS): aggiunge o rimuove singoli file.\n"
+                "• Maiusc + Clic: seleziona un intervallo continuo dall’ancora.\n"
+                "• Ctrl + Maiusc + Clic: aggiunge l’intervallo alla selezione attuale.\n"
+                "• Ctrl + A (Cmd + A su macOS): seleziona tutti gli elementi visibili.\n"
+                "• Barra azioni: Nuovi, Tutti, Nessuno e Con errori (N) per selezionare rapidamente i file non riusciti."
+            ),
+        ),
+        HelpSection(
+            "templates",
+            "4. Cartelle di destinazione e modelli",
+            (
+                "In Impostazioni → Cartelle e modelli:\n"
+                "• Cartelle: scegli la destinazione Foto/RAW ed eventualmente una cartella separata per i Video.\n"
+                "• Modelli e tag EXIF ({…}): usa i preset o personalizza i modelli con tag come {YYYY}, {MM}, {DD}, "
+                "{orig}, {num}, {cam}, {camera}, {lens}, {iso}, {aperture}, {shutter}, {shutter_count}, {label}.\n"
+                "• Etichetta {label}: richiesta all’importazione con cronologia; se vuota, i separatori adiacenti vengono rimossi.\n"
+                "• Appunti nei campi testo: Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+A e menu contestuale clic destro funzionano con "
+                "qualsiasi layout di tastiera.\n"
+                "• Dispositivi MTP/WPD: durante la copia il caricamento delle miniature si mette automaticamente in pausa."
+            ),
+        ),
+        HelpSection(
+            "import_duplicates",
+            "5. Importazione e protezione duplicati",
+            (
+                "• Copia atomica: scrittura su file temporaneo .part con fsync, barra di avanzamento, velocità e stima ETA.\n"
+                "• Cronologia SQLite: salva dimensione, hash rapido e BLAKE2b completo (badge verde «Scaricato»).\n"
+                "• Segna scaricati: registra i file selezionati nella cronologia senza copiarli.\n"
+                "• Re-importa: consente di copiare nuovamente file già segnati come scaricati.\n"
+                "• Conflitti di nome: Rinomina (_1, _2), Salta o Sovrascrivi.\n"
+                "• Cache miniature: Impostazioni → Importazione e duplicati mostra numero e dimensione delle miniature "
+                "salvate su disco e consente di svuotarle; cancellando la cronologia viene chiesto se svuotare anche la cache."
+            ),
+        ),
+        HelpSection(
+            "integrity_errors",
+            "6. Verifica integrità ed errori di copia",
+            (
+                "• Verifica post-copia: attiva per impostazione predefinita in Impostazioni → Importazione e duplicati. "
+                "I file locali/su scheda vengono riletti dal file .part e confrontati tramite BLAKE2b; su MTP/gphoto2 "
+                "viene verificata la dimensione attesa dal dispositivo.\n"
+                "• Puoi disattivarla nelle Impostazioni se preferisci la massima velocità o usi la transcodifica MTP Android.\n"
+                "• Segnalazione errori: in caso di errore .part viene eliminato e la scheda mostra il badge rosso «Errore».\n"
+                "• Nuovo tentativo: clicca Con errori (N) (o il filtro Errori di copia) e avvia di nuovo Importa; "
+                "al termine positivo il contrassegno viene rimosso automaticamente."
+            ),
+        ),
+        HelpSection(
+            "settings_shortcuts",
+            "7. Tema, lingua e backup impostazioni",
+            (
+                "In Impostazioni → Informazioni:\n"
+                "• Tema chiaro / scuro: modificabile dalla barra superiore o dalle impostazioni.\n"
+                "• Lingua: English (predefinita), Français, Deutsch, Italiano, Español, Русский. Questa guida si apre "
+                "sempre nella lingua attiva.\n"
+                "• Esporta / Importa / Ripristina impostazioni: gestisce il file JSON senza cancellare la cronologia SQLite."
+            ),
+        ),
+    ],
+    "es": [
+        HelpSection(
+            "quick_start",
+            "1. Inicio rápido",
+            (
+                "Just Photo Copier importa fotos, archivos RAW y vídeos desde tarjetas de memoria, cámaras, móviles o "
+                "carpetas locales, organizándolos automáticamente por fecha y metadatos EXIF.\n\n"
+                "Flujo básico:\n"
+                "• Conecta una tarjeta, cámara o teléfono (o pulsa Elegir carpeta… a la izquierda).\n"
+                "• Revisa las miniaturas y selecciona archivos con Nuevos / Todos / Ninguno o haciendo clic.\n"
+                "• Ajusta carpetas de destino y plantillas en Ajustes si lo necesitas.\n"
+                "• Pulsa Importar: los archivos se copian de forma atómica, se verifican y se guardan en el historial."
+            ),
+        ),
+        HelpSection(
+            "sources",
+            "2. Orígenes y dispositivos conectados",
+            (
+                "La lista Dispositivos y cámaras se actualiza automáticamente o con el botón ↻:\n"
+                "• Linux: detecta tarjetas SD/USB (montaje en un clic con udisksctl), GVFS y cámaras gphoto2.\n"
+                "• Windows: detecta unidades extraíbles, unidades con DCIM y teléfonos/cámaras MTP/WPD.\n"
+                "• macOS: detecta tarjetas y volúmenes en /Volumes (más gphoto2 opcional).\n"
+                "• Carpetas: abre cualquier carpeta local; las últimas 8 quedan guardadas.\n\n"
+                "De forma predeterminada, analiza carpetas de cámara (DCIM, PRIVATE/AVCHD, M4ROOT, MP_ROOT) e ignora "
+                "carpetas ocultas o del sistema."
+            ),
+        ),
+        HelpSection(
+            "browsing_selection",
+            "3. Exploración, filtros y selección múltiple",
+            (
+                "• Parejas RAW+JPG: los pares RAW y JPEG con el mismo nombre se muestran en una sola tarjeta.\n"
+                "• Filtros y búsqueda: Todos los archivos, Solo nuevos, Errores de copia, Fotos y RAW, Vídeos y búsqueda.\n\n"
+                "Atajos de selección:\n"
+                "• Clic normal: selecciona solo esa tarjeta y fija el punto de inicio del rango.\n"
+                "• Casilla o Barra espaciadora: alterna el elemento enfocado.\n"
+                "• Ctrl + Clic (Cmd + Clic en macOS): añade o quita tarjetas individuales.\n"
+                "• Mayús + Clic: selecciona un rango continuo desde el ancla.\n"
+                "• Ctrl + Mayús + Clic: suma un rango a la selección actual.\n"
+                "• Ctrl + A (Cmd + A en macOS): selecciona todo lo visible.\n"
+                "• Barra de acciones: Nuevos, Todos, Ninguno y Fallidos (N) para seleccionar archivos con error."
+            ),
+        ),
+        HelpSection(
+            "templates",
+            "4. Carpetas de destino y plantillas",
+            (
+                "En Ajustes → Carpetas y plantillas:\n"
+                "• Destinos: elige la carpeta para Fotos/RAW y opcionalmente una carpeta aparte para Vídeos.\n"
+                "• Plantillas y selector EXIF ({…}): usa preajustes o inserta etiquetas ({YYYY}, {MM}, {DD}, {orig}, "
+                "{num}, {cam}, {camera}, {lens}, {iso}, {aperture}, {shutter}, {shutter_count}, {label}).\n"
+                "• Etiqueta {label}: se solicita al importar con autocompletado; si queda vacía, elimina el separador.\n"
+                "• Portapapeles en campos de texto: Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+A y menú contextual con clic derecho "
+                "funcionan con cualquier distribución de teclado.\n"
+                "• Teléfonos MTP/WPD: la carga de miniaturas se pausa al importar para evitar conflictos del dispositivo."
+            ),
+        ),
+        HelpSection(
+            "import_duplicates",
+            "5. Importación y protección de duplicados",
+            (
+                "• Copia atómica: escritura en archivo temporal .part con fsync, barra de progreso, velocidad y ETA.\n"
+                "• Base de historial SQLite: guarda tamaño, hash rápido y BLAKE2b completo (etiqueta verde «Descargado»).\n"
+                "• Marcar descargados: guarda la selección en el historial sin copiar archivos.\n"
+                "• Reimportar: permite volver a copiar archivos ya descargados.\n"
+                "• Colisiones de nombre: Renombrar (_1, _2), Omitir o Sobrescribir.\n"
+                "• Caché de miniaturas: en Ajustes → Importación y duplicados se muestran la cantidad y el tamaño en disco "
+                "con un botón para vaciarla; al borrar el historial también se pregunta si deseas vaciar la caché."
+            ),
+        ),
+        HelpSection(
+            "integrity_errors",
+            "6. Comprobación de integridad y errores",
+            (
+                "• Verificación tras la copia: activada por defecto en Ajustes → Importación y duplicados. En copias "
+                "locales/tarjetas se relee .part desde el disco destino y se compara su hash BLAKE2b; en MTP/gphoto2 se "
+                "comprueba el tamaño esperado si el dispositivo lo informa.\n"
+                "• Puede desactivarse en Ajustes para discos muy lentos o transcodificación MTP.\n"
+                "• Si algo falla: se borra el .part dañado y la tarjeta muestra la insignia roja «Error».\n"
+                "• Reintentar: pulsa Fallidos (N) (o el filtro Errores de copia) e importa de nuevo; al completarse bien, "
+                "la marca de error desaparece automáticamente."
+            ),
+        ),
+        HelpSection(
+            "settings_shortcuts",
+            "7. Apariencia, idioma y copia de ajustes",
+            (
+                "En Ajustes → Acerca de:\n"
+                "• Tema claro / oscuro: cámbialo en la barra superior o desde Ajustes.\n"
+                "• Idioma: English (predeterminado), Français, Deutsch, Italiano, Español, Русский. Esta guía se abre "
+                "siempre en el idioma activo de la sesión.\n"
+                "• Exportar / Importar / Restablecer ajustes: respalda o restaura la configuración JSON sin borrar la "
+                "base de datos de archivos ya importados."
+            ),
+        ),
+    ],
+    "ru": [
+        HelpSection(
+            "quick_start",
+            "1. Быстрый старт",
+            (
+                "Just Photo Copier импортирует фотографии, RAW-файлы и видео с карт памяти, камер, смартфонов и "
+                "локальных папок, автоматически раскладывая их по датам и EXIF-метаданным.\n\n"
+                "Базовый порядок работы:\n"
+                "• Подключите карту памяти, камеру или телефон по USB (или нажмите «Выбрать папку…» слева).\n"
+                "• Отметьте нужные файлы с помощью кнопок Новые / Все / Снять или кликом по карточкам.\n"
+                "• При необходимости настройте папки назначения и шаблоны имён в окне Настройки.\n"
+                "• Нажмите Импортировать — файлы копируются атомарно, проходят проверку целостности и заносятся в историю."
+            ),
+        ),
+        HelpSection(
+            "sources",
+            "2. Источники и подключённые устройства",
+            (
+                "Список «Устройства и камеры» обновляется автоматически каждые несколько секунд или кнопкой ↻:\n"
+                "• Linux: находит SD-карты и USB-диски (непримонтированные подключаются в один клик через udisksctl), "
+                "камеры в GVFS и камеры PTP/MTP через gphoto2.\n"
+                "• Windows: находит съёмные карты/кардридеры, несистемные диски с DCIM и телефоны/камеры по MTP/WPD ([Камера]).\n"
+                "• macOS: находит подключённые тома в /Volumes (плюс gphoto2 при наличии).\n"
+                "• Папки: можно открыть любую папку вручную (последние 8 сохраняются в быстром списке).\n\n"
+                "По умолчанию на картах и устройствах сканируются только папки камеры (DCIM, PRIVATE/AVCHD, M4ROOT, MP_ROOT) "
+                "и игнорируются системные/скрытые каталоги (.Trash, $RECYCLE.BIN, System Volume Information, Android и др.). "
+                "Это можно изменить в разделе Настройки → Импорт и дубликаты."
+            ),
+        ),
+        HelpSection(
+            "browsing_selection",
+            "3. Просмотр, фильтры и выделение файлов",
+            (
+                "• Пары RAW+JPG: совпадающие по имени RAW и JPEG объединяются в одну карточку RAW+JPG, копируются и "
+                "переименовываются согласованно.\n"
+                "• Фильтры и поиск: Все файлы, Только новые, С ошибкой, Фото и RAW, Видео, а также быстрый поиск по "
+                "имени файла, камере или дате.\n\n"
+                "Управление выделением:\n"
+                "• Обычный клик: выбирает только нажатый файл и ставит опорную точку диапазона.\n"
+                "• Чекбокс на карточке или Пробел: переключает активный файл, не сбрасывая остальное выделение.\n"
+                "• Ctrl + Клик (Cmd + Клик на macOS): добавляет или снимает отдельный файл.\n"
+                "• Shift + Клик: выделяет весь диапазон от опорного файла до нажатого.\n"
+                "• Ctrl + Shift + Клик: добавляет диапазон к уже выделенным файлам.\n"
+                "• Ctrl + A (Cmd + A на macOS): выделяет все отображаемые карточки.\n"
+                "• Панель действий: Новые, Все, Снять и С ошибкой (N) для быстрого выбора сбойных файлов."
+            ),
+        ),
+        HelpSection(
+            "templates",
+            "4. Папки назначения и шаблоны имён",
+            (
+                "Настраиваются в разделе Настройки → Папки и шаблоны:\n"
+                "• Папки назначения: основная папка для фото/RAW и при желании отдельная папка для видео.\n"
+                "• Пресеты и подбор тегов ({…}): готовые шаблоны или ручное редактирование с подсказкой EXIF-тегов "
+                "({YYYY}, {MM}, {DD}, {HH}, {mm}, {ss}, {orig}, {num}, {cam}, {camera}, {lens}, {iso}, {aperture}, "
+                "{shutter}, {shutter_count}, {label}).\n"
+                "• Пользовательская метка {label}: если используется в шаблоне, перед копированием появится запрос метки "
+                "с автоподстановкой; пустая метка аккуратно убирает прилегающий разделитель.\n"
+                "• Буфер обмена в полях ввода: Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+A и контекстное меню по правой кнопке мыши "
+                "работают на любой раскладке клавиатуры (русской и английской).\n"
+                "• Смартфоны MTP/WPD: при запуске импорта загрузка миниатюр автоматически ставится на паузу, чтобы "
+                "телефон не возвращал ошибку занятого ресурса, а после копирования автоматически продолжается."
+            ),
+        ),
+        HelpSection(
+            "import_duplicates",
+            "5. Импорт и защита от дубликатов",
+            (
+                "• Атомарное копирование: файл пишется во временный .part с flush/fsync, а в строке состояния "
+                "отображаются прогресс-бар, число скопированных файлов, скорость и оставшееся время.\n"
+                "• База истории (SQLite): сохраняет размер, быстрый хеш и полный хеш BLAKE2b. При повторном сканировании "
+                "такие файлы отмечены зелёным бейджем «Скачан» и сняты с выделения.\n"
+                "• Отметить скачанными: вносит выбранные файлы в базу истории без физического копирования.\n"
+                "• Загружать повторно: временно разрешает импорт файлов, уже отмеченных как «Скачан».\n"
+                "• Совпадение имён: переименовать (_1, _2), пропустить или перезаписать.\n"
+                "• Кэш миниатюр: в разделе Настройки → Импорт и дубликаты отображается количество и объём сохранённых "
+                "миниатюр на диске с кнопкой очистки; при сбросе базы истории программа также предложит очистить кэш."
+            ),
+        ),
+        HelpSection(
+            "integrity_errors",
+            "6. Проверка целостности и повтор при ошибках",
+            (
+                "• Проверка целостности после копирования: включена по умолчанию в Настройки → Импорт и дубликаты. "
+                "При копировании с дисков и карт памяти программа перечитывает временный файл .part на целевом диске "
+                "и сверяет его BLAKE2b-хеш и размер с исходным файлом; при скачивании с MTP/gphoto2 сверяется размер "
+                "с ожидаемым (если устройство передаёт размер).\n"
+                "• При необходимости опцию можно отключить (например, для экономии времени на медленных сетевых дисках "
+                "или при перекодировке фото «на лету» в настройках USB на Android).\n"
+                "• Пометка об ошибке: если копирование или проверка не удались, временный .part удаляется, а на карточке "
+                "появляется красная рамка и бейдж «Ошибка» (причина видна в подсказке и нижней строке состояния).\n"
+                "• Повторное копирование: нажмите «С ошибкой (N)» на панели (или выберите фильтр «С ошибкой» слева) "
+                "и снова нажмите Импортировать. После успешной записи пометка «Ошибка» снимается автоматически."
+            ),
+        ),
+        HelpSection(
+            "settings_shortcuts",
+            "7. Тема, язык и резервная копия настроек",
+            (
+                "Дополнительные параметры находятся на вкладке Настройки → О программе:\n"
+                "• Светлая / Тёмная тема: переключается кнопкой на верхней панели или в настройках.\n"
+                "• Язык интерфейса: English (по умолчанию), Français, Deutsch, Italiano, Español, Русский. "
+                "Встроенная справка всегда открывается на языке текущего интерфейса.\n"
+                "• Экспорт / Импорт / Сброс настроек: сохранение и восстановление конфигурации в JSON (база уже "
+                "импортированных файлов при этом не затрагивается).\n"
+                "• Открыть папку: кнопка в правом нижнем углу сразу открывает папку назначения в проводнике."
+            ),
+        ),
+    ],
+}
+
+
+def get_help_sections(lang: str | None = None) -> list[HelpSection]:
+    """Return built-in user guide sections for the given (or active) locale."""
+    loc = normalize_locale(lang) if lang else normalize_locale(get_locale())
+    return list(_HELP_CONTENT.get(loc, _HELP_CONTENT[DEFAULT_LOCALE]))

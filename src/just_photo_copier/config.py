@@ -122,6 +122,7 @@ class AppConfig:
     video_filename_template: str = "{orig}"
     pair_raw_jpeg: bool = True
     skip_duplicates: bool = True
+    verify_integrity: bool = True
     scan_camera_folders_only: bool = True
     ignore_system_and_hidden_dirs: bool = True
     collision_policy: str = "rename"  # "rename" | "skip" | "overwrite"
@@ -132,6 +133,14 @@ class AppConfig:
     recent_folders: list[str] = field(default_factory=list)
     window_width: int = 1180
     window_height: int = 760
+    settings_width: int = 820
+    settings_height: int = 710
+    settings_x: int | None = None
+    settings_y: int | None = None
+    help_width: int = 880
+    help_height: int = 640
+    help_x: int | None = None
+    help_y: int | None = None
 
     @classmethod
     def _from_raw_dict(cls, raw: object) -> AppConfig:
@@ -157,17 +166,36 @@ class AppConfig:
             "separate_video_dir",
             "pair_raw_jpeg",
             "skip_duplicates",
+            "verify_integrity",
             "scan_camera_folders_only",
             "ignore_system_and_hidden_dirs",
         ):
             merged[bool_key] = bool(merged.get(bool_key, defaults[bool_key]))
 
-        for int_key, min_val in (("window_width", 320), ("window_height", 240)):
+        for int_key, min_val in (
+            ("window_width", 320),
+            ("window_height", 240),
+            ("settings_width", 640),
+            ("settings_height", 520),
+            ("help_width", 680),
+            ("help_height", 460),
+        ):
             try:
                 parsed = int(merged.get(int_key, defaults[int_key]))
             except (TypeError, ValueError):
                 parsed = int(defaults[int_key])
             merged[int_key] = max(min_val, parsed)
+
+        for pos_key in ("settings_x", "settings_y", "help_x", "help_y"):
+            raw_pos = merged.get(pos_key)
+            if raw_pos is None or isinstance(raw_pos, bool):
+                merged[pos_key] = None
+            else:
+                try:
+                    pos_val = int(raw_pos)
+                    merged[pos_key] = pos_val if -10000 <= pos_val <= 20000 else None
+                except (TypeError, ValueError):
+                    merged[pos_key] = None
 
         if merged.get("collision_policy") not in {"rename", "skip", "overwrite"}:
             merged["collision_policy"] = "rename"

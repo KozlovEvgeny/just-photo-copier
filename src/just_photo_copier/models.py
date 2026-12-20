@@ -112,6 +112,8 @@ class MediaItem:
     quick_hash: str = ""
     is_duplicate: bool = False
     duplicate_dest: str = ""
+    copy_failed: bool = False
+    copy_error: str = ""
     selected: bool = True
     companion: MediaItem | None = None
 
@@ -138,3 +140,12 @@ class MediaItem:
         if self.companion is not None:
             return [self, self.companion]
         return [self]
+
+    @property
+    def has_copy_error(self) -> bool:
+        return self.copy_failed or (self.companion is not None and self.companion.copy_failed)
+
+    @property
+    def copy_error_message(self) -> str:
+        parts = [f.copy_error for f in self.all_files if f.copy_failed and f.copy_error]
+        return "; ".join(parts)

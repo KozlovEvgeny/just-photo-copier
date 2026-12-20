@@ -50,17 +50,35 @@ class ImportSummary:
     errors: list[str] = field(default_factory=list)
 
 
+def _compute_blake2b(path: Path, *, cancel: threading.Event | None = None) -> tuple[str, int]:
+    """Compute BLAKE2b-256 hex digest and byte count of ``path``."""
+    hasher = hashlib.blake2b(digest_size=32)
+    total = 0
+    with path.open("rb") as fh:
+        while True:
+            if cancel is not None and cancel.is_set():
+                raise InterruptedError("Import cancelled")
+            chunk = fh.read(_COPY_BUF_SIZE)
+            if not chunk:
+                break
+            hasher.update(chunk)
+            total += len(chunk)
+    return hasher.hexdigest(), total
+
+
 def _copy_with_hash(
     src: Path,
     dst: Path,
     *,
     cancel: threading.Event,
+    verify_integrity: bool = True,
     on_chunk: Callable[[int], None] | None = None,
 ) -> str:
-    """Atomically copy src -> dst via temporary file while computing full BLAKE2b hash."""
+    """Atomically copy src -> dst via temporary file, optionally verifying written BLAKE2b."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = dst.parent / f".{dst.name}.{os.getpid()}.part"
     hasher = hashlib.blake2b(digest_size=32)
+    bytes_written = 0
     try:
         with src.open("rb") as f_in, tmp_path.open("wb") as f_out:
             while True:
@@ -71,10 +89,18 @@ def _copy_with_hash(
                     break
                 f_out.write(buf)
                 hasher.update(buf)
+                bytes_written += len(buf)
                 if on_chunk:
                     on_chunk(len(buf))
             f_out.flush()
             os.fsync(f_out.fileno())
+        src_hash = hasher.hexdigest()
+        if tmp_path.stat().st_size != bytes_written:
+            raise RuntimeError(tr("err.integrity_mismatch", filename=src.name))
+        if verify_integrity:
+            dest_hash, dest_bytes = _compute_blake2b(tmp_path, cancel=cancel)
+            if dest_bytes != bytes_written or dest_hash != src_hash:
+                raise RuntimeError(tr("err.integrity_mismatch", filename=src.name))
         try:
             shutil.copystat(src, tmp_path)
         except OSError:
@@ -85,7 +111,7 @@ def _copy_with_hash(
             except OSError:
                 pass
         tmp_path.replace(dst)
-        return hasher.hexdigest()
+        return src_hash
     except Exception:
         try:
             tmp_path.unlink(missing_ok=True)
@@ -99,26 +125,37 @@ def _finalize_downloaded_temp_file(
     dst: Path,
     item: MediaItem,
     exiftool: ExifToolSession,
+    *,
+    verify_integrity: bool = True,
 ) -> tuple[str, str, int]:
-    """Extract EXIF, compute quick+full hashes, and atomically move tmp_out -> dst."""
+    """Verify temp file size/hash, extract EXIF, and atomically move tmp_out -> dst."""
+    try:
+        with tmp_out.open("r+b") as fh:
+            os.fsync(fh.fileno())
+    except OSError:
+        pass
+
+    size = tmp_out.stat().st_size
+    if verify_integrity and item.size > 0 and size != item.size:
+        raise RuntimeError(tr("err.integrity_mismatch", filename=item.filename))
+
     meta = exiftool.extract_batch([tmp_out]).get(tmp_out)
     if meta and meta.taken_at:
         item.taken_at = meta.taken_at
         item.date_from_exif = True
 
-    size = tmp_out.stat().st_size
     qhash = compute_quick_hash(tmp_out, size=size)
-    hasher = hashlib.blake2b(digest_size=32)
-    with tmp_out.open("rb") as fh:
-        while chunk := fh.read(_COPY_BUF_SIZE):
-            hasher.update(chunk)
+    full_hash, read_bytes = _compute_blake2b(tmp_out)
+    if verify_integrity and read_bytes != size:
+        raise RuntimeError(tr("err.integrity_mismatch", filename=item.filename))
+
     if sys.platform == "win32" and dst.exists():
         try:
             os.chmod(dst, 0o666)
         except OSError:
             pass
     tmp_out.replace(dst)
-    return qhash, hasher.hexdigest(), size
+    return qhash, full_hash, size
 
 
 def _download_gphoto2_file(
@@ -126,6 +163,8 @@ def _download_gphoto2_file(
     port: str,
     dst: Path,
     exiftool: ExifToolSession,
+    *,
+    verify_integrity: bool = True,
 ) -> tuple[str, str, int]:
     """Download a single file via gphoto2 CLI into dst, returning (quick_hash, full_hash, size)."""
     gphoto_bin = shutil.which("gphoto2")
@@ -153,7 +192,13 @@ def _download_gphoto2_file(
             err = res.stderr.strip() or res.stdout.strip() or tr("err.gphoto2_failed")
             raise RuntimeError(err)
 
-        return _finalize_downloaded_temp_file(tmp_out, dst, item, exiftool)
+        return _finalize_downloaded_temp_file(
+            tmp_out,
+            dst,
+            item,
+            exiftool,
+            verify_integrity=verify_integrity,
+        )
 
 
 def _download_wpd_file(
@@ -161,6 +206,8 @@ def _download_wpd_file(
     dst: Path,
     exiftool: ExifToolSession,
     wpd_session: WpdTransferSession,
+    *,
+    verify_integrity: bool = True,
 ) -> tuple[str, str, int]:
     """Download a single file from a Windows WPD/MTP device into dst."""
     if not item.wpd_device_path:
@@ -176,7 +223,13 @@ def _download_wpd_file(
             filename=item.filename,
             dest_dir=Path(tmp_dir),
         )
-        return _finalize_downloaded_temp_file(tmp_out, dst, item, exiftool)
+        return _finalize_downloaded_temp_file(
+            tmp_out,
+            dst,
+            item,
+            exiftool,
+            verify_integrity=verify_integrity,
+        )
 
 
 def run_import(
@@ -314,7 +367,13 @@ def run_import(
                             bytes_done += n
                             _emit_progress(f_item.filename)
 
-                        full_hash = _copy_with_hash(f_item.path, dst_path, cancel=stop, on_chunk=_chunk_cb)
+                        full_hash = _copy_with_hash(
+                            f_item.path,
+                            dst_path,
+                            cancel=stop,
+                            verify_integrity=config.verify_integrity,
+                            on_chunk=_chunk_cb,
+                        )
                         qhash = f_item.quick_hash or compute_quick_hash(dst_path, size=f_item.size)
                         actual_size = f_item.size
                     elif f_item.wpd_device_path:
@@ -322,11 +381,21 @@ def run_import(
                             wpd_session = WpdTransferSession()
                             owns_wpd_session = True
                         qhash, full_hash, actual_size = _download_wpd_file(
-                            f_item, dst_path, exiftool, wpd_session
+                            f_item,
+                            dst_path,
+                            exiftool,
+                            wpd_session,
+                            verify_integrity=config.verify_integrity,
                         )
                         bytes_done += actual_size
                     elif gphoto_port:
-                        qhash, full_hash, actual_size = _download_gphoto2_file(f_item, gphoto_port, dst_path, exiftool)
+                        qhash, full_hash, actual_size = _download_gphoto2_file(
+                            f_item,
+                            gphoto_port,
+                            dst_path,
+                            exiftool,
+                            verify_integrity=config.verify_integrity,
+                        )
                         bytes_done += actual_size
                     else:
                         raise RuntimeError(tr("err.no_local_path", filename=f_item.filename))
@@ -342,6 +411,8 @@ def run_import(
                     )
                     f_item.is_duplicate = True
                     f_item.duplicate_dest = str(dst_path)
+                    f_item.copy_failed = False
+                    f_item.copy_error = ""
                     f_item.selected = False
                     summary.imported_count += 1
                     _emit_progress(f_item.filename)
@@ -349,8 +420,11 @@ def run_import(
                     summary.cancelled = True
                     break
                 except Exception as exc:
+                    err_text = str(exc) or exc.__class__.__name__
+                    f_item.copy_failed = True
+                    f_item.copy_error = err_text
                     summary.failed_count += 1
-                    summary.errors.append(f"{f_item.filename}: {exc}")
+                    summary.errors.append(f"{f_item.filename}: {err_text}")
     finally:
         if owns_wpd_session and wpd_session is not None:
             wpd_session.close()
@@ -405,6 +479,8 @@ def mark_items_as_imported(items: list[MediaItem], *, history: HistoryDB) -> int
 
             f_item.is_duplicate = True
             f_item.duplicate_dest = dest_marker
+            f_item.copy_failed = False
+            f_item.copy_error = ""
 
         item.selected = False
 

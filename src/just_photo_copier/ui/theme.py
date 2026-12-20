@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import shutil
 import subprocess
 import sys
 import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
+from typing import Callable
 
 from ..config import default_cache_dir
+from ..i18n import get_locale, tr_for
 
 LIGHT_PALETTE: dict[str, str] = {
     "bg": "#f4f5f7",
@@ -115,6 +118,7 @@ def apply_theme(root: tk.Misc, theme_name: str = "light") -> None:
     PALETTE.clear()
     PALETTE.update(chosen)
     apply_windows_titlebar_theme(root, resolved_name)
+    install_text_clipboard_support(root)
 
     style = ttk.Style(root)
     if "clam" in style.theme_names():
@@ -458,3 +462,314 @@ def load_windows_icon_path(cache_dir: Path | None = None) -> Path | None:
     except Exception:
         pass
     return None
+
+
+_CLIPBOARD_KEYSYMS: dict[str, str] = {
+    "c": "<<Copy>>",
+    "C": "<<Copy>>",
+    "cyrillic_es": "<<Copy>>",
+    "v": "<<Paste>>",
+    "V": "<<Paste>>",
+    "cyrillic_em": "<<Paste>>",
+    "x": "<<Cut>>",
+    "X": "<<Cut>>",
+    "cyrillic_che": "<<Cut>>",
+    "a": "<<SelectAll>>",
+    "A": "<<SelectAll>>",
+    "cyrillic_ef": "<<SelectAll>>",
+}
+
+_CLIPBOARD_CHARS: dict[str, str] = {
+    "\x03": "<<Copy>>",
+    "с": "<<Copy>>",
+    "С": "<<Copy>>",
+    "\x16": "<<Paste>>",
+    "м": "<<Paste>>",
+    "М": "<<Paste>>",
+    "\x18": "<<Cut>>",
+    "ч": "<<Cut>>",
+    "Ч": "<<Cut>>",
+    "\x01": "<<SelectAll>>",
+    "ф": "<<SelectAll>>",
+    "Ф": "<<SelectAll>>",
+}
+
+_WIN_VK_CLIPBOARD: dict[int, str] = {
+    67: "<<Copy>>",       # VK_C
+    86: "<<Paste>>",      # VK_V
+    88: "<<Cut>>",        # VK_X
+    65: "<<SelectAll>>",  # VK_A
+}
+
+
+def _resolve_clipboard_virtual_event(event: tk.Event) -> str | None:
+    """Resolve Ctrl/Cmd key event to Copy/Paste/Cut/SelectAll across Latin & Cyrillic layouts."""
+    state = int(getattr(event, "state", 0))
+    # Ignore Alt / AltGr chords per Tk backend:
+    # - Win32 Tk: 0x20000 is Alt/AltGr while 0x0008 is Mod1 (NumLock)
+    # - macOS Aqua Tk: 0x0008 is Command while 0x0010 is Option
+    # - Linux/X11 Tk: 0x0008 is Alt (Mod1) and 0x0080 is AltGr (Mod5)
+    if sys.platform == "win32":
+        alt_mask = 0x20000
+    elif sys.platform == "darwin":
+        alt_mask = 0x0010 | 0x20000
+    else:
+        alt_mask = 0x0008 | 0x0080 | 0x20000
+    if state & alt_mask:
+        return None
+    keysym = str(getattr(event, "keysym", "") or "")
+    if keysym:
+        hit = _CLIPBOARD_KEYSYMS.get(keysym) or _CLIPBOARD_KEYSYMS.get(keysym.lower())
+        if hit:
+            return hit
+    ch = str(getattr(event, "char", "") or "")
+    if ch in _CLIPBOARD_CHARS:
+        return _CLIPBOARD_CHARS[ch]
+    if sys.platform == "win32":
+        keycode = int(getattr(event, "keycode", 0) or 0)
+        return _WIN_VK_CLIPBOARD.get(keycode)
+    return None
+
+
+def _widget_edit_flags(widget: tk.Widget) -> tuple[bool, bool]:
+    """Return (is_disabled, is_readonly) for a Tk or ttk text widget."""
+    try:
+        if hasattr(widget, "instate"):
+            return bool(widget.instate(["disabled"])), bool(widget.instate(["readonly"]))
+        state = str(widget.cget("state"))
+        return state == "disabled", state == "readonly"
+    except tk.TclError:
+        return False, False
+
+
+def _on_text_clipboard_keypress(event: tk.Event) -> str | None:
+    virtual_ev = _resolve_clipboard_virtual_event(event)
+    if not virtual_ev:
+        return None
+    widget = event.widget
+    disabled, readonly = _widget_edit_flags(widget)
+    if disabled:
+        return None
+    if readonly and virtual_ev in ("<<Paste>>", "<<Cut>>"):
+        return "break"
+    try:
+        widget.event_generate(virtual_ev)
+    except tk.TclError:
+        return None
+    return "break"
+
+
+def _show_text_context_menu(event: tk.Event) -> str | None:
+    widget = event.widget
+    disabled, readonly = _widget_edit_flags(widget)
+    if disabled:
+        return None
+    try:
+        widget.focus_set()
+    except tk.TclError:
+        pass
+
+    has_sel = False
+    try:
+        if isinstance(widget, tk.Text):
+            has_sel = bool(widget.tag_ranges("sel"))
+        elif hasattr(widget, "selection_present"):
+            has_sel = bool(widget.selection_present())
+    except tk.TclError:
+        has_sel = False
+
+    has_clip = False
+    try:
+        has_clip = bool(widget.clipboard_get())
+    except tk.TclError:
+        has_clip = False
+
+    has_text = True
+    try:
+        if isinstance(widget, tk.Text):
+            has_text = bool(widget.get("1.0", "end-1c"))
+        elif hasattr(widget, "get"):
+            has_text = bool(widget.get())
+    except tk.TclError:
+        pass
+
+    top = widget.winfo_toplevel()
+    lang = getattr(top, "_session_lang", None)
+    loc = lang if isinstance(lang, str) and lang else get_locale()
+
+    root_win = top._root() if hasattr(top, "_root") else top
+    menu: tk.Menu | None = getattr(root_win, "_jpc_text_menu", None)
+    if menu is None or not menu.winfo_exists():
+        menu = tk.Menu(root_win, tearoff=0)
+        setattr(root_win, "_jpc_text_menu", menu)
+
+    menu.delete(0, "end")
+    menu.configure(
+        background=PALETTE["surface"],
+        foreground=PALETTE["text"],
+        activebackground=PALETTE["accent"],
+        activeforeground="#ffffff",
+        disabledforeground=PALETTE["muted"],
+    )
+
+    def _emit(ev_name: str) -> None:
+        try:
+            widget.event_generate(ev_name)
+        except tk.TclError:
+            pass
+
+    menu.add_command(
+        label=tr_for(loc, "common.cut"),
+        state="normal" if (not readonly and has_sel) else "disabled",
+        command=lambda: _emit("<<Cut>>"),
+    )
+    menu.add_command(
+        label=tr_for(loc, "common.copy"),
+        state="normal" if has_sel else "disabled",
+        command=lambda: _emit("<<Copy>>"),
+    )
+    menu.add_command(
+        label=tr_for(loc, "common.paste"),
+        state="normal" if (not readonly and has_clip) else "disabled",
+        command=lambda: _emit("<<Paste>>"),
+    )
+    menu.add_separator()
+    menu.add_command(
+        label=tr_for(loc, "common.select_all"),
+        state="normal" if has_text else "disabled",
+        command=lambda: _emit("<<SelectAll>>"),
+    )
+    try:
+        menu.tk_popup(event.x_root, event.y_root)
+    finally:
+        try:
+            menu.grab_release()
+        except tk.TclError:
+            pass
+    return "break"
+
+
+def install_text_clipboard_support(widget: tk.Misc) -> None:
+    """Install layout-independent Ctrl/Cmd clipboard shortcuts and context menu on all text inputs."""
+    root_win = widget.winfo_toplevel()
+    if hasattr(root_win, "_root"):
+        root_win = root_win._root()
+    if getattr(root_win, "_jpc_clipboard_installed", False):
+        return
+    setattr(root_win, "_jpc_clipboard_installed", True)
+
+    for cls_name in ("TEntry", "Entry", "TCombobox", "Text"):
+        root_win.bind_class(cls_name, "<Control-KeyPress>", _on_text_clipboard_keypress, add="+")
+        if sys.platform == "darwin":
+            root_win.bind_class(cls_name, "<Command-KeyPress>", _on_text_clipboard_keypress, add="+")
+            root_win.bind_class(cls_name, "<Button-2>", _show_text_context_menu, add="+")
+            root_win.bind_class(cls_name, "<Control-Button-1>", _show_text_context_menu, add="+")
+        root_win.bind_class(cls_name, "<Button-3>", _show_text_context_menu, add="+")
+
+
+_GEOM_RE = re.compile(r"^(\d+)x(\d+)\+?(-?\d+)\+?(-?\d+)$")
+
+
+def parse_geometry_string(geom: str) -> tuple[int, int, int, int] | None:
+    """Parse Tk geometry 'WxH+X+Y' (supporting negative coordinates) into (w, h, x, y)."""
+    m = _GEOM_RE.match(geom.strip())
+    if not m:
+        return None
+    w, h, x, y = (int(m.group(i)) for i in range(1, 5))
+    if w <= 1 or h <= 1:
+        return None
+    if x < -10000 or y < -10000 or x > 20000 or y > 20000:
+        return None
+    return w, h, x, y
+
+
+def apply_saved_window_geometry(
+    win: tk.Toplevel | tk.Tk,
+    *,
+    width: int,
+    height: int,
+    x: int | None,
+    y: int | None,
+    min_width: int,
+    min_height: int,
+) -> None:
+    """Restore saved window size and (when on-screen) position."""
+    w = max(min_width, int(width))
+    h = max(min_height, int(height))
+    if x is not None and y is not None:
+        try:
+            vw = max(int(win.winfo_screenwidth()), int(win.winfo_vrootwidth()))
+            vh = max(int(win.winfo_screenheight()), int(win.winfo_vrootheight()))
+            min_x = -vw + 80
+            max_x = max(0, vw - 80)
+            min_y = 0
+            max_y = max(0, vh - 60)
+            if min_x <= x <= max_x and min_y <= y <= max_y:
+                win.geometry(f"{w}x{h}+{x}+{y}")
+                return
+        except tk.TclError:
+            pass
+    win.geometry(f"{w}x{h}")
+
+
+class WindowGeometryTracker:
+    """Tracks user resize/move events on a window and persists geometry immediately and on close."""
+
+    def __init__(
+        self,
+        win: tk.Toplevel | tk.Tk,
+        *,
+        read_saved: Callable[[], tuple[int, int, int | None, int | None]],
+        write_saved: Callable[[int, int, int, int], None],
+        debounce_ms: int = 250,
+    ) -> None:
+        self._win = win
+        self._read_saved = read_saved
+        self._write_saved = write_saved
+        self._debounce_ms = debounce_ms
+        self._after_id: str | None = None
+        self._ready = False
+        self._win.bind("<Configure>", self._on_configure, add="+")
+        self._win.after(150, self._arm)
+
+    def _arm(self) -> None:
+        try:
+            if self._win.winfo_exists():
+                self._ready = True
+        except tk.TclError:
+            pass
+
+    def _on_configure(self, event: tk.Event) -> None:
+        if not self._ready or event.widget is not self._win:
+            return
+        if self._after_id is not None:
+            try:
+                self._win.after_cancel(self._after_id)
+            except tk.TclError:
+                pass
+        try:
+            self._after_id = self._win.after(self._debounce_ms, self.save_now)
+        except tk.TclError:
+            self._after_id = None
+
+    def save_now(self) -> bool:
+        """Persist current normal window geometry if changed. Returns True if written."""
+        if self._after_id is not None:
+            try:
+                self._win.after_cancel(self._after_id)
+            except tk.TclError:
+                pass
+            self._after_id = None
+        try:
+            if not self._win.winfo_exists() or self._win.state() != "normal":
+                return False
+            parsed = parse_geometry_string(self._win.geometry())
+        except tk.TclError:
+            return False
+        if parsed is None:
+            return False
+        w, h, x, y = parsed
+        if self._read_saved() == (w, h, x, y):
+            return False
+        self._write_saved(w, h, x, y)
+        return True

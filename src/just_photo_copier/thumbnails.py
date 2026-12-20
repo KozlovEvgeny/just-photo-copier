@@ -61,6 +61,53 @@ def jpeg_bytes_to_tk_ppm(jpeg_bytes: bytes, box_size: tuple[int, int] = (168, 12
         return buf.getvalue()
 
 
+def default_thumb_cache_dir() -> Path:
+    """Return the platform directory where JPEG thumbnails are cached."""
+    return default_cache_dir() / "thumbs"
+
+
+def get_thumbnail_cache_stats(cache_dir: Path | None = None) -> tuple[int, int]:
+    """Return (file_count, total_bytes) for cached thumbnails on disk."""
+    target = cache_dir or default_thumb_cache_dir()
+    if not target.is_dir():
+        return 0, 0
+    count = 0
+    total_bytes = 0
+    try:
+        for entry in target.iterdir():
+            if entry.name.startswith("."):
+                continue
+            try:
+                if entry.is_file():
+                    count += 1
+                    total_bytes += entry.stat().st_size
+            except OSError:
+                continue
+    except OSError:
+        return 0, 0
+    return count, total_bytes
+
+
+def clear_thumbnail_cache(cache_dir: Path | None = None) -> int:
+    """Delete all cached thumbnail files inside ``cache_dir`` and return deleted count."""
+    target = cache_dir or default_thumb_cache_dir()
+    if not target.is_dir():
+        return 0
+    removed = 0
+    try:
+        for entry in target.iterdir():
+            try:
+                if entry.is_file() or entry.is_symlink():
+                    entry.unlink(missing_ok=True)
+                    if not entry.name.startswith("."):
+                        removed += 1
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return removed
+
+
 class ThumbnailService:
     """Extracts and caches JPEG thumbnails for MediaItems."""
 
@@ -70,7 +117,7 @@ class ThumbnailService:
         cache_dir: Path | None = None,
     ) -> None:
         self.exiftool = exiftool
-        self.cache_dir = cache_dir or (default_cache_dir() / "thumbs")
+        self.cache_dir = cache_dir or default_thumb_cache_dir()
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._ffmpegthumbnailer = shutil.which("ffmpegthumbnailer")
         self._ffmpeg = shutil.which("ffmpeg")
@@ -130,6 +177,14 @@ class ThumbnailService:
 
     def _get_wpd_session(self) -> WpdTransferSession:
         return self.get_wpd_session()
+
+    def cache_stats(self) -> tuple[int, int]:
+        """Return (file_count, total_bytes) of thumbnails cached by this service."""
+        return get_thumbnail_cache_stats(self.cache_dir)
+
+    def clear_cache(self) -> int:
+        """Delete all cached thumbnails in this service's cache directory."""
+        return clear_thumbnail_cache(self.cache_dir)
 
     def _cache_key(self, item: MediaItem) -> str:
         raw_key = item.quick_hash or f"{item.path or item.uid}:{item.size}:{item.mtime}"

@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
 from just_photo_copier.config import AppConfig
@@ -308,6 +309,93 @@ def test_import_burst_series_renaming(tmp_path: Path) -> None:
         assert format_eta(12.2) == "12 sec"
         assert format_eta(135.0) == "2 min 15 sec"
         assert format_eta(3665.0) == "1 hr 01 min"
+    finally:
+        exiftool.close()
+        history.close()
+
+
+def test_post_copy_integrity_verification_marks_errors_and_clears_on_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from just_photo_copier import importer as imp_mod
+
+    card = tmp_path / "CARD"
+    _make_jpeg(card / "IMG_OK.JPG", "2026:09:01 10:00:00", (10, 200, 10))
+    _make_jpeg(card / "IMG_BAD.JPG", "2026:09:01 10:01:00", (200, 10, 10))
+
+    dest = tmp_path / "Out"
+    cfg = AppConfig(
+        photo_dest_dir=str(dest),
+        photo_subfolder_template="{YYYY}",
+        photo_filename_template="{orig}",
+        verify_integrity=True,
+    )
+    history = HistoryDB(tmp_path / "history.db")
+    exiftool = ExifToolSession(exiftool_bin="")
+
+    try:
+        src = MediaSource(id="folder:c", name="CARD", subtitle=str(card), source_type=SourceType.FOLDER, path=card)
+        items = scan_source(src, exiftool=exiftool, history=history)
+        by_name = {i.filename: i for i in items}
+        assert len(items) == 2
+
+        real_compute = imp_mod._compute_blake2b
+        verify_calls: list[str] = []
+
+        def corrupt_on_bad(path: Path, *, cancel=None):
+            verify_calls.append(path.name)
+            digest, size = real_compute(path, cancel=cancel)
+            if "IMG_BAD.JPG" in path.name:
+                return ("0" * 64, size)
+            return digest, size
+
+        monkeypatch.setattr(imp_mod, "_compute_blake2b", corrupt_on_bad)
+
+        sum1 = imp_mod.run_import(items, config=cfg, history=history, exiftool=exiftool)
+        assert sum1.imported_count == 1
+        assert sum1.failed_count == 1
+        assert len(verify_calls) == 2  # Both files verified when verify_integrity=True
+
+        ok_item = by_name["IMG_OK.JPG"]
+        bad_item = by_name["IMG_BAD.JPG"]
+        assert not ok_item.copy_failed
+        assert not ok_item.has_copy_error
+        assert ok_item.is_duplicate is True
+
+        assert bad_item.copy_failed is True
+        assert bad_item.has_copy_error is True
+        assert "IMG_BAD.JPG" in bad_item.copy_error_message
+        assert bad_item.is_duplicate is False
+        assert (dest / "2026" / "IMG_OK.JPG").is_file()
+        assert not (dest / "2026" / "IMG_BAD.JPG").exists()
+        assert not list((dest / "2026").glob(".*.part"))
+
+        # Retry with working verification clears error mark cleanly
+        monkeypatch.setattr(imp_mod, "_compute_blake2b", real_compute)
+        for it in items:
+            it.selected = it.has_copy_error
+        sum2 = imp_mod.run_import(items, config=cfg, history=history, exiftool=exiftool)
+        assert sum2.imported_count == 1
+        assert sum2.failed_count == 0
+        assert bad_item.copy_failed is False
+        assert bad_item.has_copy_error is False
+        assert bad_item.copy_error == ""
+        assert bad_item.is_duplicate is True
+        assert (dest / "2026" / "IMG_BAD.JPG").is_file()
+
+        # When verify_integrity=False, _compute_blake2b readback is skipped
+        _make_jpeg(card / "IMG_FAST.JPG", "2026:09:01 10:02:00", (10, 10, 200))
+        items2 = scan_source(src, exiftool=exiftool, history=history)
+        cfg.verify_integrity = False
+        called_disabled: list[str] = []
+        monkeypatch.setattr(
+            imp_mod,
+            "_compute_blake2b",
+            lambda p, **_kw: called_disabled.append(p.name) or real_compute(p),
+        )
+        sum3 = imp_mod.run_import(items2, config=cfg, history=history, exiftool=exiftool)
+        assert sum3.imported_count == 1
+        assert called_disabled == []
     finally:
         exiftool.close()
         history.close()

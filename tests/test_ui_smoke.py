@@ -99,6 +99,13 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
 
             assert dlg._camera_only_var.get() is True
             assert dlg._ignore_sys_var.get() is True
+            assert dlg._verify_integrity_var.get() is True
+            dlg._verify_integrity_var.set(False)
+            dlg._on_verify_integrity_toggled()
+            assert cfg.verify_integrity is False
+            dlg._verify_integrity_var.set(True)
+            dlg._on_verify_integrity_toggled()
+            assert cfg.verify_integrity is True
             dlg._camera_only_var.set(False)
             dlg._on_camera_only_toggled()
             dlg._ignore_sys_var.set(False)
@@ -394,4 +401,385 @@ def test_themed_message_dialogs_follow_dark_and_light_palette(
         assert res_box == [False]
     finally:
         set_locale("en")
+        root.destroy()
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")),
+    reason="No display server available",
+)
+def test_ui_copy_error_badge_filter_and_retry_clear(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    src_dir = tmp_path / "ERR_SRC"
+    src_dir.mkdir()
+    Image.new("RGB", (80, 60), color=(200, 30, 30)).save(src_dir / "IMG_E1.JPG")
+    Image.new("RGB", (80, 60), color=(30, 200, 30)).save(src_dir / "IMG_E2.JPG")
+
+    cfg = AppConfig.load()
+    set_locale(cfg.language)
+    history = HistoryDB()
+    exiftool = ExifToolSession(exiftool_bin="")
+    thumbs = ThumbnailService(exiftool)
+
+    win = MainWindow(
+        config=cfg,
+        history=history,
+        exiftool=exiftool,
+        thumbs=thumbs,
+        initial_folder=str(src_dir),
+    )
+    errors: list[str] = []
+
+    def _verify() -> None:
+        try:
+            assert len(win._all_items) == 2
+            assert str(win._select_errors_btn.cget("state")) == "disabled"
+
+            bad_item = next(i for i in win._all_items if i.filename == "IMG_E1.JPG")
+            ok_item = next(i for i in win._all_items if i.filename == "IMG_E2.JPG")
+            bad_item.copy_failed = True
+            bad_item.copy_error = "Integrity mismatch"
+            bad_item.selected = False
+            ok_item.selected = True
+
+            win._sync_card_visual(win._cards[bad_item.uid])
+            win._update_counters()
+            assert win._cards[bad_item.uid].err_badge.winfo_manager() == "place"
+            assert str(win._select_errors_btn.cget("state")) == "normal"
+            assert "1" in win._select_errors_btn.cget("text")
+
+            # Even if filtered to videos where nothing matches, clicking Failed switches & selects failed item
+            win._filter_var.set("video")
+            win._apply_filters()
+            assert win._visible_items == []
+            win._set_selection_mode("errors")
+            assert win._filter_var.get() == "errors"
+            assert [i.filename for i in win._visible_items] == ["IMG_E1.JPG"]
+            assert bad_item.selected is True
+            assert ok_item.selected is False
+
+            # Clearing copy_failed after successful retry removes badge and clears error view
+            bad_item.copy_failed = False
+            bad_item.copy_error = ""
+            win._sync_card_visual(win._cards[bad_item.uid])
+            win._update_counters()
+            assert win._cards[bad_item.uid].err_badge.winfo_manager() == ""
+            assert str(win._select_errors_btn.cget("state")) == "disabled"
+        except Exception as exc:
+            errors.append(str(exc))
+        finally:
+            win._on_close()
+
+    win.after(600, _verify)
+    try:
+        win.mainloop()
+    finally:
+        exiftool.close()
+        history.close()
+
+    assert not errors
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")),
+    reason="No display server available",
+)
+def test_entry_clipboard_shortcuts_work_across_layouts_and_context_menu(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import tkinter as tk
+    from tkinter import ttk
+    from types import SimpleNamespace
+    from just_photo_copier.ui import theme as theme_mod
+
+    # Pure event resolution tests (Cyrillic, uppercase, Win32 VK, AltGr ignore)
+    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004, keysym="Cyrillic_es", char="", keycode=0)) == "<<Copy>>"
+    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004, keysym="Cyrillic_em", char="", keycode=0)) == "<<Paste>>"
+    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004, keysym="Cyrillic_che", char="", keycode=0)) == "<<Cut>>"
+    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004, keysym="Cyrillic_ef", char="", keycode=0)) == "<<SelectAll>>"
+    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004, keysym="V", char="", keycode=0)) == "<<Paste>>"
+    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004 | 0x20000, keysym="v", char="", keycode=86)) is None
+
+    monkeypatch.setattr(theme_mod.sys, "platform", "linux")
+    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004 | 0x0008, keysym="v", char="", keycode=0)) is None
+    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004 | 0x0080, keysym="c", char="", keycode=0)) is None
+
+    monkeypatch.setattr(theme_mod.sys, "platform", "win32")
+    # Windows NumLock sets 0x0008 in Tk; must still resolve clipboard shortcuts!
+    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004 | 0x0008, keysym="??", char="", keycode=67)) == "<<Copy>>"
+    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004 | 0x0008, keysym="??", char="", keycode=86)) == "<<Paste>>"
+    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004, keysym="??", char="", keycode=88)) == "<<Cut>>"
+    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004, keysym="??", char="", keycode=65)) == "<<SelectAll>>"
+    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004 | 0x20000, keysym="v", char="", keycode=86)) is None
+
+    monkeypatch.setattr(theme_mod.sys, "platform", "darwin")
+    # macOS Aqua Command key sets 0x0008
+    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0008, keysym="Cyrillic_em", char="", keycode=0)) == "<<Paste>>"
+    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0008 | 0x0010, keysym="v", char="", keycode=0)) is None
+    monkeypatch.undo()
+
+    set_locale("ru")
+    root = tk.Tk()
+    try:
+        theme_mod.apply_theme(root, "dark")
+        entry = ttk.Entry(root)
+        entry.pack()
+        entry.insert(0, "{YYYY}_{orig}")
+        entry.focus_set()
+        entry.update()
+
+        # Select All + Copy + clear + Paste using Russian Cyrillic keysyms
+        assert theme_mod._on_text_clipboard_keypress(
+            SimpleNamespace(widget=entry, state=0x0004, keysym="Cyrillic_ef", char="", keycode=0)  # type: ignore[arg-type]
+        ) == "break"
+        assert entry.selection_get() == "{YYYY}_{orig}"
+
+        assert theme_mod._on_text_clipboard_keypress(
+            SimpleNamespace(widget=entry, state=0x0004, keysym="Cyrillic_es", char="", keycode=0)  # type: ignore[arg-type]
+        ) == "break"
+        assert root.clipboard_get() == "{YYYY}_{orig}"
+
+        entry.delete(0, "end")
+        assert theme_mod._on_text_clipboard_keypress(
+            SimpleNamespace(widget=entry, state=0x0004, keysym="Cyrillic_em", char="", keycode=0)  # type: ignore[arg-type]
+        ) == "break"
+        assert entry.get() == "{YYYY}_{orig}"
+
+        # Readonly Entry blocks Paste/Cut while keeping Copy
+        ro_entry = ttk.Entry(root, state="readonly")
+        ro_entry.pack()
+        assert theme_mod._on_text_clipboard_keypress(
+            SimpleNamespace(widget=ro_entry, state=0x0004, keysym="Cyrillic_em", char="", keycode=0)  # type: ignore[arg-type]
+        ) == "break"
+        assert ro_entry.get() == ""
+
+        # Context menu populates localized entries and respects dark palette
+        popped: list[tuple[int, int]] = []
+        monkeypatch.setattr(tk.Menu, "tk_popup", lambda _self, x, y: popped.append((x, y)))
+        res = theme_mod._show_text_context_menu(
+            SimpleNamespace(widget=entry, x_root=100, y_root=120)  # type: ignore[arg-type]
+        )
+        assert res == "break"
+        assert popped == [(100, 120)]
+        menu: tk.Menu = getattr(root, "_jpc_text_menu")
+        assert menu.entrycget(0, "label") == "Вырезать"
+        assert menu.entrycget(1, "label") == "Копировать"
+        assert menu.entrycget(2, "label") == "Вставить"
+        assert menu.entrycget(4, "label") == "Выделить всё"
+    finally:
+        set_locale("en")
+        root.destroy()
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")),
+    reason="No display server available",
+)
+def test_help_dialog_opens_in_active_locale_and_follows_theme(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import tkinter as tk
+    from just_photo_copier.help_content import get_help_sections
+    from just_photo_copier.ui.help_dialog import HelpDialog
+    from just_photo_copier.ui.theme import DARK_PALETTE, LIGHT_PALETTE, apply_theme
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    root = tk.Tk()
+    try:
+        # 1) Russian locale + dark theme
+        set_locale("ru")
+        apply_theme(root, "dark")
+        dlg_ru = HelpDialog(parent=root)
+        assert dlg_ru.title() == "Руководство пользователя — Just Photo Copier"
+        assert dlg_ru.cget("background") == DARK_PALETTE["bg"]
+        assert dlg_ru._text.cget("background") == DARK_PALETTE["surface"]
+        ru_sections = get_help_sections("ru")
+        assert ru_sections[0].title in dlg_ru._text.get("1.0", "end")
+        dlg_ru._jump_to("integrity_errors")
+        assert dlg_ru._active_section_id == "integrity_errors"
+        assert dlg_ru._toc_buttons["integrity_errors"].cget("background") == DARK_PALETTE["accent_soft"]
+
+        apply_theme(root, "light")
+        dlg_ru.apply_current_theme()
+        assert dlg_ru.cget("background") == LIGHT_PALETTE["bg"]
+        assert dlg_ru._text.cget("background") == LIGHT_PALETTE["surface"]
+        dlg_ru._close()
+
+        # 2) French locale resolved automatically from active session
+        set_locale("fr")
+        dlg_fr = HelpDialog(parent=root)
+        assert dlg_fr.title() == "Guide d’utilisation — Just Photo Copier"
+        assert get_help_sections("fr")[0].title in dlg_fr._text.get("1.0", "end")
+        dlg_fr._close()
+    finally:
+        set_locale("en")
+        root.destroy()
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")),
+    reason="No display server available",
+)
+def test_settings_thumbnail_cache_display_and_history_clear_prompt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tkinter as tk
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    cfg = AppConfig.load()
+    set_locale(cfg.language)
+    history = HistoryDB()
+    exif = ExifToolSession(exiftool_bin="")
+    thumbs = ThumbnailService(exif)
+    root = tk.Tk()
+    root.withdraw()
+
+    try:
+        # Seed 2 cached thumbnails + 1 history entry
+        (thumbs.cache_dir / "aaa.jpg").write_bytes(b"\xff\xd8" + b"x" * 1022)
+        (thumbs.cache_dir / "bbb.jpg").write_bytes(b"\xff\xd8" + b"y" * 2046)
+        history.record_import(
+            quick_hash="qh1",
+            full_hash="fh1",
+            file_size=100,
+            orig_name="IMG_1.JPG",
+            taken_at="2026-12-20T12:00:00",
+            dest_path="/tmp/IMG_1.JPG",
+        )
+
+        changed_calls = 0
+
+        def _on_ch() -> None:
+            nonlocal changed_calls
+            changed_calls += 1
+
+        dlg = SettingsDialog(
+            parent=root,
+            config=cfg,
+            history=history,
+            on_changed=_on_ch,
+            thumbs=thumbs,
+        )
+        assert "2" in dlg._thumb_cache_var.get()
+        assert "KB" in dlg._thumb_cache_var.get()
+
+        # 1) Clearing history prompts whether to also clear thumbnail cache; declining keeps cache
+        prompts: list[tuple[str, str]] = []
+        answers = iter([True, False])
+        monkeypatch.setattr(
+            settings_mod.messagebox,
+            "askyesno",
+            lambda title, body, **_kw: prompts.append((title, body)) or next(answers),
+        )
+        dlg._on_clear_history_clicked()
+        assert len(prompts) == 2
+        assert history.count() == 0
+        assert thumbs.cache_stats()[0] == 2
+
+        # 2) Clearing history and confirming second prompt empties cache too
+        history.record_import(
+            quick_hash="qh2",
+            full_hash="fh2",
+            file_size=200,
+            orig_name="IMG_2.JPG",
+            taken_at="2026-12-20T12:01:00",
+            dest_path="/tmp/IMG_2.JPG",
+        )
+        prompts.clear()
+        answers2 = iter([True, True])
+        monkeypatch.setattr(
+            settings_mod.messagebox,
+            "askyesno",
+            lambda title, body, **_kw: prompts.append((title, body)) or next(answers2),
+        )
+        dlg._on_clear_history_clicked()
+        assert len(prompts) == 2
+        assert history.count() == 0
+        assert thumbs.cache_stats() == (0, 0)
+        assert "0 (0 B)" in dlg._thumb_cache_var.get()
+
+        # 3) Direct Clear cache button clears new cached thumbnails cleanly
+        (thumbs.cache_dir / "ccc.jpg").write_bytes(b"\xff\xd8" + b"z" * 510)
+        dlg._refresh_thumb_cache_label()
+        assert "1" in dlg._thumb_cache_var.get()
+        monkeypatch.setattr(settings_mod.messagebox, "askyesno", lambda *_a, **_kw: True)
+        dlg._on_clear_thumb_cache_clicked()
+        assert thumbs.cache_stats() == (0, 0)
+        assert "0 (0 B)" in dlg._thumb_cache_var.get()
+        assert changed_calls >= 3
+        dlg._close()
+    finally:
+        thumbs.close()
+        exif.close()
+        history.close()
+        root.destroy()
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")),
+    reason="No display server available",
+)
+def test_settings_and_help_geometry_persisted_and_restored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tkinter as tk
+    from just_photo_copier.ui.help_dialog import HelpDialog
+    from just_photo_copier.ui.theme import parse_geometry_string
+
+    assert parse_geometry_string("820x710+45+60") == (820, 710, 45, 60)
+    assert parse_geometry_string("820x710+-45+60") == (820, 710, -45, 60)
+    assert parse_geometry_string("900x600+-32000+-32000") is None
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+
+    cfg = AppConfig.load()
+    set_locale(cfg.language)
+    history = HistoryDB()
+    root = tk.Tk()
+    root.geometry("400x300+10+10")
+    root.update()
+
+    try:
+        # 1) SettingsDialog saves user resize/move and restores it on reopen without drift
+        sd1 = SettingsDialog(parent=root, config=cfg, history=history, on_changed=lambda: None)
+        sd1.update()
+        sd1.geometry("910x660+120+80")
+        sd1.update()
+        sd1._close()
+
+        assert (cfg.settings_width, cfg.settings_height, cfg.settings_x, cfg.settings_y) == (910, 660, 120, 80)
+
+        reloaded_cfg = AppConfig.load()
+        assert (reloaded_cfg.settings_width, reloaded_cfg.settings_height, reloaded_cfg.settings_x, reloaded_cfg.settings_y) == (910, 660, 120, 80)
+
+        sd2 = SettingsDialog(parent=root, config=reloaded_cfg, history=history, on_changed=lambda: None)
+        sd2.update()
+        assert parse_geometry_string(sd2.geometry()) == (910, 660, 120, 80)
+        sd2._close()
+
+        # 2) HelpDialog saves user resize/move and restores it on reopen without drift
+        hd1 = HelpDialog(parent=root, config=reloaded_cfg)
+        hd1.update()
+        hd1.geometry("940x590+140+100")
+        hd1.update()
+        hd1._close()
+
+        assert (reloaded_cfg.help_width, reloaded_cfg.help_height, reloaded_cfg.help_x, reloaded_cfg.help_y) == (940, 590, 140, 100)
+
+        reloaded2 = AppConfig.load()
+        assert (reloaded2.help_width, reloaded2.help_height, reloaded2.help_x, reloaded2.help_y) == (940, 590, 140, 100)
+        hd2 = HelpDialog(parent=root, config=reloaded2)
+        hd2.update()
+        assert parse_geometry_string(hd2.geometry()) == (940, 590, 140, 100)
+        hd2._close()
+    finally:
+        history.close()
         root.destroy()

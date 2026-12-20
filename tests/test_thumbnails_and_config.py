@@ -67,12 +67,21 @@ def test_export_import_and_reset_settings_preserves_history(tmp_path: Path, monk
             photo_filename_template="{YYYY}_{num}",
             pair_raw_jpeg=False,
             skip_duplicates=False,
+            verify_integrity=False,
             scan_camera_folders_only=False,
             ignore_system_and_hidden_dirs=False,
             collision_policy="overwrite",
             theme="dark",
             language="de",
             last_custom_label="Trip",
+            settings_width=950,
+            settings_height=740,
+            settings_x=110,
+            settings_y=90,
+            help_width=920,
+            help_height=680,
+            help_x=160,
+            help_y=120,
         )
         cfg.add_custom_label("Trip")
         cfg.add_recent_folder("/tmp/card_a")
@@ -88,8 +97,10 @@ def test_export_import_and_reset_settings_preserves_history(tmp_path: Path, monk
         assert cfg.separate_video_dir is False
         assert cfg.photo_subfolder_template == "{YYYY}/{YYYY}-{MM}-{DD}"
         assert cfg.collision_policy == "rename"
+        assert cfg.verify_integrity is True
         assert cfg.theme == "light"
         assert cfg.language == "en"
+        assert cfg.settings_x is None and cfg.help_x is None
         assert cfg.custom_label_history == []
         assert cfg.recent_folders == []
         assert history.count() == 1
@@ -109,10 +120,18 @@ def test_export_import_and_reset_settings_preserves_history(tmp_path: Path, monk
         assert cfg.photo_filename_template == "{YYYY}_{num}"
         assert cfg.pair_raw_jpeg is False
         assert cfg.skip_duplicates is False
+        assert cfg.verify_integrity is False
         assert cfg.collision_policy == "overwrite"
         assert cfg.theme == "dark"
         assert cfg.language == "de"
+        assert (cfg.settings_width, cfg.settings_height, cfg.settings_x, cfg.settings_y) == (950, 740, 110, 90)
+        assert (cfg.help_width, cfg.help_height, cfg.help_x, cfg.help_y) == (920, 680, 160, 120)
         assert cfg.custom_label_history == ["Trip"]
+        # Bogus minimized coordinates (-32000) are discarded cleanly
+        parsed_bad = AppConfig._from_raw_dict({"settings_x": -32000, "help_y": -32000, "settings_width": 100})
+        assert parsed_bad.settings_x is None
+        assert parsed_bad.help_y is None
+        assert parsed_bad.settings_width == 640
         assert cfg.recent_folders == ["/tmp/card_a"]
         assert history.count() == 1
         assert AppConfig.load().theme == "dark"
@@ -156,5 +175,13 @@ def test_thumbnail_generation_and_cache(tmp_path: Path) -> None:
         )
         cached = thumbs.get_thumbnail_bytes(item)
         assert cached == data
+
+        # cache_stats and clear_cache inspect and empty the disk cache cleanly
+        cnt, total_bytes = thumbs.cache_stats()
+        assert cnt == 1
+        assert total_bytes == len(data)
+        removed = thumbs.clear_cache()
+        assert removed == 1
+        assert thumbs.cache_stats() == (0, 0)
     finally:
         exiftool.close()

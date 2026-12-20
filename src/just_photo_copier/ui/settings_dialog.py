@@ -11,6 +11,7 @@ from typing import Callable
 
 from .. import APP_AUTHOR, APP_EMAIL, APP_LICENSE, APP_NAME, APP_REPO_URL, __version__
 from ..config import AppConfig
+from ..devices import format_bytes
 from ..history import HistoryDB
 from ..i18n import (
     LOCALE_DISPLAY_NAMES,
@@ -29,8 +30,17 @@ from ..templates import (
     get_subfolder_presets,
     get_tag_specs,
 )
+from ..thumbnails import ThumbnailService, clear_thumbnail_cache, get_thumbnail_cache_stats
 from .dialogs import messagebox
-from .theme import PALETTE, ToolTip, apply_theme, apply_windows_titlebar_theme
+from .help_dialog import HelpDialog
+from .theme import (
+    PALETTE,
+    ToolTip,
+    WindowGeometryTracker,
+    apply_saved_window_geometry,
+    apply_theme,
+    apply_windows_titlebar_theme,
+)
 
 
 def _group_tag_specs() -> list[tuple[str, list[TagSpec]]]:
@@ -50,20 +60,30 @@ class SettingsDialog(tk.Toplevel):
         config: AppConfig,
         history: HistoryDB,
         on_changed: Callable[[], None],
+        thumbs: ThumbnailService | None = None,
     ) -> None:
         super().__init__(parent)
         self._session_lang = get_locale()
         self.title(tr("settings.title"))
         self.configure(background=PALETTE["bg"])
-        self.geometry("820x710")
+        apply_saved_window_geometry(
+            self,
+            width=config.settings_width,
+            height=config.settings_height,
+            x=config.settings_x,
+            y=config.settings_y,
+            min_width=640,
+            min_height=520,
+        )
         self.minsize(640, 520)
         apply_windows_titlebar_theme(self)
         self.transient(parent)
-        self.after(20, self._safe_grab)
+        self._grab_after_id: str | None = self.after(20, self._safe_grab)
 
         self._config = config
         self._history = history
         self._on_changed = on_changed
+        self._thumbs = thumbs
         self._syncing_presets = False
         self._active_entry: ttk.Entry | None = None
         self._tag_popup: tk.Toplevel | None = None
@@ -71,16 +91,45 @@ class SettingsDialog(tk.Toplevel):
         self._name_presets = get_filename_presets()
 
         self._build_ui()
+        self._geom_tracker = WindowGeometryTracker(
+            self,
+            read_saved=lambda: (
+                self._config.settings_width,
+                self._config.settings_height,
+                self._config.settings_x,
+                self._config.settings_y,
+            ),
+            write_saved=self._save_geometry_values,
+        )
+        self.bind("<F1>", lambda _e: self._on_help_clicked())
         self.protocol("WM_DELETE_WINDOW", self._close)
 
     def _safe_grab(self) -> None:
+        self._grab_after_id = None
         try:
             if self.winfo_exists() and self.winfo_viewable():
                 self.grab_set()
         except tk.TclError:
             pass
 
+    def _save_geometry_values(self, w: int, h: int, x: int, y: int) -> None:
+        self._config.settings_width = w
+        self._config.settings_height = h
+        self._config.settings_x = x
+        self._config.settings_y = y
+        self._config.save()
+
+    def _on_help_clicked(self) -> None:
+        HelpDialog(parent=self, config=self._config, lang=self._session_lang)
+
     def _close(self) -> None:
+        if self._grab_after_id is not None:
+            try:
+                self.after_cancel(self._grab_after_id)
+            except tk.TclError:
+                pass
+            self._grab_after_id = None
+        self._geom_tracker.save_now()
         self._close_tag_popup()
         self.destroy()
 
@@ -95,6 +144,11 @@ class SettingsDialog(tk.Toplevel):
         # Pack bottom button bar before the notebook so Close is never clipped on resize.
         btn_bar = ttk.Frame(outer)
         btn_bar.pack(side="bottom", fill="x", pady=(10, 0))
+        ttk.Button(
+            btn_bar,
+            text=tr_for(self._session_lang, "main.help.btn"),
+            command=self._on_help_clicked,
+        ).pack(side="left")
         self._close_btn = ttk.Button(btn_bar, text=tr("common.close"), command=self._close)
         self._close_btn.pack(side="right")
 
@@ -421,6 +475,14 @@ class SettingsDialog(tk.Toplevel):
             command=self._on_dedup_toggled,
         ).pack(anchor="w", pady=4)
 
+        self._verify_integrity_var = tk.BooleanVar(value=self._config.verify_integrity)
+        ttk.Checkbutton(
+            rules_lf,
+            text=tr("settings.rules.verify_integrity"),
+            variable=self._verify_integrity_var,
+            command=self._on_verify_integrity_toggled,
+        ).pack(anchor="w", pady=4)
+
         self._camera_only_var = tk.BooleanVar(value=self._config.scan_camera_folders_only)
         ttk.Checkbutton(
             rules_lf,
@@ -478,7 +540,7 @@ class SettingsDialog(tk.Toplevel):
         ).pack(side="right")
 
         labels_lf = ttk.LabelFrame(parent, text=tr("settings.labels.frame"), padding=12)
-        labels_lf.pack(fill="x")
+        labels_lf.pack(fill="x", pady=(0, 12))
 
         self._labels_count_var = tk.StringVar(
             value=tr("settings.labels.count", count=len(self._config.custom_label_history))
@@ -489,6 +551,19 @@ class SettingsDialog(tk.Toplevel):
             text=tr("settings.labels.clear_btn"),
             style="Danger.TButton",
             command=self._on_clear_labels_clicked,
+        ).pack(side="right")
+
+        thumb_lf = ttk.LabelFrame(parent, text=tr("settings.thumb_cache.frame"), padding=12)
+        thumb_lf.pack(fill="x")
+
+        self._thumb_cache_var = tk.StringVar(value="")
+        self._refresh_thumb_cache_label()
+        ttk.Label(thumb_lf, textvariable=self._thumb_cache_var).pack(side="left")
+        ttk.Button(
+            thumb_lf,
+            text=tr("settings.thumb_cache.clear_btn"),
+            style="Danger.TButton",
+            command=self._on_clear_thumb_cache_clicked,
         ).pack(side="right")
 
     # ------------------------------------------------------------------ Tab 3: About
@@ -754,6 +829,10 @@ class SettingsDialog(tk.Toplevel):
         self._config.skip_duplicates = self._dedup_var.get()
         self._notify_change()
 
+    def _on_verify_integrity_toggled(self) -> None:
+        self._config.verify_integrity = self._verify_integrity_var.get()
+        self._notify_change()
+
     def _on_camera_only_toggled(self) -> None:
         self._config.scan_camera_folders_only = self._camera_only_var.get()
         self._notify_change()
@@ -768,16 +847,72 @@ class SettingsDialog(tk.Toplevel):
             self._config.collision_policy = self._collision_policies[idx]
             self._notify_change()
 
+    def _get_thumb_cache_stats(self) -> tuple[int, int]:
+        if self._thumbs is not None:
+            return self._thumbs.cache_stats()
+        return get_thumbnail_cache_stats()
+
+    def _clear_thumb_cache(self) -> int:
+        if self._thumbs is not None:
+            return self._thumbs.clear_cache()
+        return clear_thumbnail_cache()
+
+    def _refresh_thumb_cache_label(self) -> None:
+        count, total_bytes = self._get_thumb_cache_stats()
+        self._thumb_cache_var.set(
+            tr_for(
+                self._session_lang,
+                "settings.thumb_cache.status",
+                count=count,
+                size=format_bytes(total_bytes),
+            )
+        )
+
     def _on_clear_history_clicked(self) -> None:
         confirmed = messagebox.askyesno(
-            tr("settings.history.confirm_title"),
-            tr("settings.history.confirm_body"),
+            tr_for(self._session_lang, "settings.history.confirm_title"),
+            tr_for(self._session_lang, "settings.history.confirm_body"),
             parent=self,
         )
-        if confirmed:
-            self._history.clear()
-            self._history_count_var.set(tr("settings.history.count", count=0))
-            self._on_changed()
+        if not confirmed:
+            return
+        self._history.clear()
+        self._history_count_var.set(tr_for(self._session_lang, "settings.history.count", count=0))
+
+        count, total_bytes = self._get_thumb_cache_stats()
+        if count > 0:
+            clear_cache = messagebox.askyesno(
+                tr_for(self._session_lang, "settings.thumb_cache.after_history_title"),
+                tr_for(
+                    self._session_lang,
+                    "settings.thumb_cache.after_history_body",
+                    count=count,
+                    size=format_bytes(total_bytes),
+                ),
+                parent=self,
+            )
+            if clear_cache:
+                self._clear_thumb_cache()
+                self._refresh_thumb_cache_label()
+        self._on_changed()
+
+    def _on_clear_thumb_cache_clicked(self) -> None:
+        count, total_bytes = self._get_thumb_cache_stats()
+        confirmed = messagebox.askyesno(
+            tr_for(self._session_lang, "settings.thumb_cache.confirm_title"),
+            tr_for(
+                self._session_lang,
+                "settings.thumb_cache.confirm_body",
+                count=count,
+                size=format_bytes(total_bytes),
+            ),
+            parent=self,
+        )
+        if not confirmed:
+            return
+        self._clear_thumb_cache()
+        self._refresh_thumb_cache_label()
+        self._on_changed()
 
     def _on_clear_labels_clicked(self) -> None:
         confirmed = messagebox.askyesno(
@@ -846,6 +981,7 @@ class SettingsDialog(tk.Toplevel):
 
         self._pair_var.set(self._config.pair_raw_jpeg)
         self._dedup_var.set(self._config.skip_duplicates)
+        self._verify_integrity_var.set(self._config.verify_integrity)
         self._camera_only_var.set(self._config.scan_camera_folders_only)
         self._ignore_sys_var.set(self._config.ignore_system_and_hidden_dirs)
 

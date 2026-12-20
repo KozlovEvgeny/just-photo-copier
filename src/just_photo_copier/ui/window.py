@@ -26,6 +26,7 @@ from ..scanner import scan_source
 from ..templates import build_relative_subfolder, preview_destination, template_uses_label
 from ..thumbnails import ThumbnailService, jpeg_bytes_to_tk_ppm
 from .dialogs import messagebox
+from .help_dialog import HelpDialog
 from .settings_dialog import SettingsDialog
 from .theme import PALETTE, ToolTip, apply_theme, apply_windows_titlebar_theme, load_app_icons, load_windows_icon_path
 
@@ -45,6 +46,8 @@ class _CardRef:
         img_label: tk.Label,
         var: tk.BooleanVar,
         dup_badge: tk.Label,
+        err_badge: tk.Label,
+        err_tip: ToolTip,
         name_lbl: tk.Label,
         meta_lbl: tk.Label,
         subfolder_lbl: tk.Label,
@@ -56,6 +59,8 @@ class _CardRef:
         self.img_label = img_label
         self.var = var
         self.dup_badge = dup_badge
+        self.err_badge = err_badge
+        self.err_tip = err_tip
         self.name_lbl = name_lbl
         self.meta_lbl = meta_lbl
         self.subfolder_lbl = subfolder_lbl
@@ -330,6 +335,7 @@ class MainWindow(tk.Tk):
         self._grid_build_gen = 0
         self._is_busy = False
         self._closing = False
+        self._help_dlg: HelpDialog | None = None
 
         self._sources: list[MediaSource] = []
         self._last_source_sig: list[tuple[str, bool]] = []
@@ -353,6 +359,7 @@ class MainWindow(tk.Tk):
         self._update_dest_summary()
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.bind("<F1>", lambda _e: self._on_help_clicked())
         self.bind("<space>", self._on_space_pressed)
         self.bind("<Control-a>", self._on_select_all_pressed)
         self.bind("<Control-A>", self._on_select_all_pressed)
@@ -409,6 +416,7 @@ class MainWindow(tk.Tk):
         self._filter_labels_base = {
             "all": tr("main.filter.all"),
             "new": tr("main.filter.new"),
+            "errors": tr("main.filter.errors"),
             "photo": tr("main.filter.photo"),
             "video": tr("main.filter.video"),
         }
@@ -494,7 +502,10 @@ class MainWindow(tk.Tk):
         self._theme_btn.pack(side="left", padx=(0, 6))
         ToolTip(self._theme_btn, tr("main.theme.tip"))
 
-        ttk.Button(top_bar, text=tr("main.settings.btn"), command=self._on_settings_clicked).pack(side="left")
+        ttk.Button(top_bar, text=tr("main.settings.btn"), command=self._on_settings_clicked).pack(side="left", padx=(0, 6))
+        help_btn = ttk.Button(top_bar, text=tr("main.help.btn"), command=self._on_help_clicked)
+        help_btn.pack(side="left")
+        ToolTip(help_btn, tr("main.help.tip"))
 
         # Top bar row 2: Selection & import actions
         action_bar = ttk.Frame(main, style="Toolbar.TFrame", padding=(10, 4, 10, 8))
@@ -502,7 +513,15 @@ class MainWindow(tk.Tk):
 
         ttk.Button(action_bar, text=tr("main.action.new"), command=lambda: self._set_selection_mode("new")).pack(side="left", padx=(0, 4))
         ttk.Button(action_bar, text=tr("main.action.all"), command=lambda: self._set_selection_mode("all")).pack(side="left", padx=(0, 4))
-        ttk.Button(action_bar, text=tr("main.action.none"), command=lambda: self._set_selection_mode("none")).pack(side="left", padx=(0, 8))
+        ttk.Button(action_bar, text=tr("main.action.none"), command=lambda: self._set_selection_mode("none")).pack(side="left", padx=(0, 4))
+        self._select_errors_btn = ttk.Button(
+            action_bar,
+            text=tr("main.action.errors"),
+            state="disabled",
+            command=lambda: self._set_selection_mode("errors"),
+        )
+        self._select_errors_btn.pack(side="left", padx=(0, 8))
+        ToolTip(self._select_errors_btn, tr("main.action.errors_tip"))
 
         self._mark_dup_btn = ttk.Button(
             action_bar,
@@ -902,6 +921,8 @@ class MainWindow(tk.Tk):
         for it in self._all_items:
             if flt == "new" and it.is_duplicate:
                 continue
+            if flt == "errors" and not it.has_copy_error:
+                continue
             if flt == "photo" and it.media_type == MediaType.VIDEO:
                 continue
             if flt == "video" and it.media_type != MediaType.VIDEO:
@@ -1035,7 +1056,12 @@ class MainWindow(tk.Tk):
                 card.frame.grid(row=row, column=col, padx=5, pady=5, sticky="n")
 
     def _create_card(self, item: MediaItem, seq: int = 1) -> _CardRef:
-        border_color = PALETTE["accent"] if item.selected else PALETTE["border"]
+        if item.selected:
+            border_color = PALETTE["accent"]
+        elif item.has_copy_error:
+            border_color = PALETTE["danger"]
+        else:
+            border_color = PALETTE["border"]
         bg_color = PALETTE["accent_soft"] if item.selected else PALETTE["surface"]
 
         frame = tk.Frame(
@@ -1120,6 +1146,20 @@ class MainWindow(tk.Tk):
         if item.is_duplicate:
             dup_badge.place(relx=1.0, rely=1.0, x=-4, y=-4, anchor="se")
 
+        # Copy error badge bottom-left
+        err_badge = tk.Label(
+            thumb_box,
+            text=tr("main.card.copy_error_badge"),
+            background=PALETTE["danger"],
+            foreground="#ffffff",
+            font=("Sans", 8, "bold"),
+            padx=5,
+            pady=1,
+        )
+        err_tip = ToolTip(err_badge, item.copy_error_message or tr("main.card.copy_error"))
+        if item.has_copy_error:
+            err_badge.place(relx=0.0, rely=1.0, x=4, y=-4, anchor="sw")
+
         name_lbl = tk.Label(
             frame,
             text=item.filename,
@@ -1169,6 +1209,8 @@ class MainWindow(tk.Tk):
             img_label=img_lbl,
             var=var,
             dup_badge=dup_badge,
+            err_badge=err_badge,
+            err_tip=err_tip,
             name_lbl=name_lbl,
             meta_lbl=meta_lbl,
             subfolder_lbl=subfolder_lbl,
@@ -1178,7 +1220,7 @@ class MainWindow(tk.Tk):
         def _on_click(event: tk.Event) -> None:
             self._on_card_click(item, event)
 
-        for widget in (frame, thumb_box, img_lbl, name_lbl, meta_lbl, subfolder_lbl, new_name_lbl, type_badge, dup_badge):
+        for widget in (frame, thumb_box, img_lbl, name_lbl, meta_lbl, subfolder_lbl, new_name_lbl, type_badge, dup_badge, err_badge):
             widget.bind("<Button-1>", _on_click, add="+")
             self._bind_mousewheel(widget)
 
@@ -1186,7 +1228,12 @@ class MainWindow(tk.Tk):
 
     def _sync_card_visual(self, card: _CardRef) -> None:
         item = card.item
-        border_color = PALETTE["accent"] if item.selected else PALETTE["border"]
+        if item.selected:
+            border_color = PALETTE["accent"]
+        elif item.has_copy_error:
+            border_color = PALETTE["danger"]
+        else:
+            border_color = PALETTE["border"]
         bg_color = PALETTE["accent_soft"] if item.selected else PALETTE["surface"]
         card.frame.configure(background=bg_color, highlightbackground=border_color)
         card.name_lbl.configure(background=bg_color)
@@ -1198,6 +1245,12 @@ class MainWindow(tk.Tk):
             card.dup_badge.place(relx=1.0, rely=1.0, x=-4, y=-4, anchor="se")
         else:
             card.dup_badge.place_forget()
+        if item.has_copy_error:
+            card.err_tip._text = item.copy_error_message or tr("main.card.copy_error")
+            card.err_badge.configure(background=PALETTE["danger"])
+            card.err_badge.place(relx=0.0, rely=1.0, x=4, y=-4, anchor="sw")
+        else:
+            card.err_badge.place_forget()
 
     def _unmark_thumb_if_same_gen(self, uid: str, gen: int) -> None:
         if gen == self._scan_generation and uid not in self._photo_images:
@@ -1313,6 +1366,20 @@ class MainWindow(tk.Tk):
         return "break"
 
     def _set_selection_mode(self, mode: str) -> None:
+        if self._is_busy:
+            return
+        if (
+            mode == "errors"
+            and not any(i.has_copy_error for i in self._visible_items)
+            and any(i.has_copy_error for i in self._all_items)
+        ):
+            for item in self._all_items:
+                item.selected = item.has_copy_error
+            if self._search_var.get():
+                self._search_var.set("")
+            self._filter_var.set("errors")
+            self._apply_filters()
+            return
         for item in self._visible_items:
             if mode == "all":
                 item.selected = True
@@ -1320,18 +1387,38 @@ class MainWindow(tk.Tk):
                 item.selected = False
             elif mode == "new":
                 item.selected = not item.is_duplicate
+            elif mode == "errors":
+                item.selected = item.has_copy_error
         self._sync_visible_card_visuals()
         self._update_counters()
 
     def _update_counters(self) -> None:
         total = len(self._all_items)
         new_cnt = sum(1 for i in self._all_items if not i.is_duplicate)
+        err_cnt = sum(1 for i in self._all_items if i.has_copy_error)
         photo_cnt = sum(1 for i in self._all_items if i.media_type != MediaType.VIDEO)
         video_cnt = sum(1 for i in self._all_items if i.media_type == MediaType.VIDEO)
 
-        counts = {"all": total, "new": new_cnt, "photo": photo_cnt, "video": video_cnt}
+        counts = {
+            "all": total,
+            "new": new_cnt,
+            "errors": err_cnt,
+            "photo": photo_cnt,
+            "video": video_cnt,
+        }
         for key, rb in self._filter_buttons.items():
             rb.configure(text=f"{self._filter_labels_base[key]} ({counts[key]})")
+
+        if err_cnt > 0 and not self._is_busy:
+            self._select_errors_btn.configure(
+                text=tr("main.action.errors_count", count=err_cnt),
+                state="normal",
+            )
+        else:
+            self._select_errors_btn.configure(
+                text=tr("main.action.errors"),
+                state="disabled",
+            )
 
         selected = [i for i in self._all_items if i.selected]
         sel_cnt = len(selected)
@@ -1365,6 +1452,11 @@ class MainWindow(tk.Tk):
             parts.append(it.camera_model)
         if it.is_duplicate:
             parts.append(tr("main.card.already_downloaded"))
+        if it.has_copy_error:
+            err_msg = it.copy_error_message
+            parts.append(
+                f"{tr('main.card.copy_error')}: {err_msg}" if err_msg else tr("main.card.copy_error")
+            )
         self._item_info_var.set(" • ".join(parts))
 
         dest = preview_destination(it, self.config_obj)
@@ -1502,9 +1594,12 @@ class MainWindow(tk.Tk):
                         self._schedule_visible_thumbs()
                     return
 
-                for card in self._cards.values():
-                    self._sync_card_visual(card)
-                self._update_counters()
+                if self._filter_var.get() in ("new", "errors"):
+                    self._apply_filters()
+                else:
+                    for card in self._cards.values():
+                        self._sync_card_visual(card)
+                    self._update_counters()
                 if not self._closing:
                     self.thumbs.resume()
                     self._schedule_visible_thumbs()
@@ -1602,6 +1697,16 @@ class MainWindow(tk.Tk):
         self._apply_sources(self._sources)
         self._rebuild_recent_list()
         self._rebuild_grid()
+        if self._help_dlg is not None and self._help_dlg.winfo_exists():
+            self._help_dlg.apply_current_theme()
+
+    def _on_help_clicked(self) -> None:
+        if self._help_dlg is not None and self._help_dlg.winfo_exists():
+            self._help_dlg.deiconify()
+            self._help_dlg.lift()
+            self._help_dlg.focus_set()
+            return
+        self._help_dlg = HelpDialog(parent=self, config=self.config_obj)
 
     def _on_settings_clicked(self) -> None:
         prev_pair = self.config_obj.pair_raw_jpeg
@@ -1645,6 +1750,7 @@ class MainWindow(tk.Tk):
             config=self.config_obj,
             history=self.history,
             on_changed=_changed,
+            thumbs=self.thumbs,
         )
 
     def _on_open_dest_clicked(self) -> None:
@@ -1656,6 +1762,8 @@ class MainWindow(tk.Tk):
     def _on_close(self) -> None:
         self._closing = True
         self.thumbs.pause()
+        if self._help_dlg is not None and self._help_dlg.winfo_exists():
+            self._help_dlg.save_geometry()
         w = self.winfo_width()
         h = self.winfo_height()
         if w > 300 and h > 300:

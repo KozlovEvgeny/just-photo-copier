@@ -123,3 +123,25 @@ def test_restart_prompt_uses_current_session_locale(tmp_path: Path, monkeypatch:
         root.destroy()
         history.close()
         set_locale(prev)
+
+
+def test_help_sections_complete_for_all_locales() -> None:
+    from just_photo_copier.help_content import _HELP_CONTENT, get_help_sections
+
+    assert set(_HELP_CONTENT) == set(SUPPORTED_LOCALES)
+    base_ids = [s.section_id for s in _HELP_CONTENT[DEFAULT_LOCALE]]
+    assert len(base_ids) >= 6
+
+    prev = get_locale()
+    try:
+        for lang in SUPPORTED_LOCALES:
+            set_locale(lang)
+            sections = get_help_sections()
+            assert [s.section_id for s in sections] == base_ids
+            for sec in sections:
+                assert sec.title.strip()
+                assert sec.body.strip()
+            if lang != DEFAULT_LOCALE:
+                assert sections[0].title != _HELP_CONTENT[DEFAULT_LOCALE][0].title
+    finally:
+        set_locale(prev)
