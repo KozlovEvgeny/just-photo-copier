@@ -165,6 +165,20 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
             dlg._on_reset_settings_clicked()
             dlg._close()
 
+            # Verify sidebar import/destination folder labels and direct tab opening
+            assert win._choose_import_btn.cget("text") == "Choose folder to import"
+            assert win._choose_dest_btn.cget("text") == "Choose destination folder"
+            assert cfg.photo_dest_dir in win._dest_summary_var.get()
+            dlg_tab = SettingsDialog(
+                parent=win,
+                config=cfg,
+                history=history,
+                on_changed=lambda: None,
+                initial_tab=1,
+            )
+            assert dlg_tab._notebook.index(dlg_tab._notebook.select()) == 1
+            dlg_tab._close()
+
             # Toggle re-import duplicates checkbox in main toolbar
             assert win._reimport_var.get() is False
             win._reimport_var.set(True)

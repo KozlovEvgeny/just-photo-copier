@@ -26,9 +26,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "cameras, smartphones, or local folders while automatically organizing them by date "
                 "and EXIF metadata.\n\n"
                 "Basic workflow:\n"
-                "• Connect a memory card, camera, or phone (or click Browse / Choose folder… on the left).\n"
+                "• Connect a memory card, camera, or phone (or click Choose folder to import on the left).\n"
                 "• Review scanned thumbnails and use New / All / Clear or click cards to choose files.\n"
-                "• Adjust destination folders and filename templates in Settings if needed.\n"
+                "• Check the Destination Folder shown on the left (or click Choose destination folder / Settings to customize paths and templates).\n"
                 "• Click Import — files are copied atomically, checked for integrity, and recorded in history."
             ),
         ),
@@ -138,9 +138,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "Just Photo Copier importe photos, fichiers RAW et vidéos depuis des cartes mémoire, appareils photo, "
                 "smartphones ou dossiers locaux en les classant automatiquement par date et métadonnées EXIF.\n\n"
                 "Étapes de base :\n"
-                "• Connectez une carte mémoire, un appareil photo ou un téléphone (ou cliquez sur Choisir un dossier…).\n"
+                "• Connectez une carte mémoire, un appareil photo ou un téléphone (ou cliquez sur Choisir le dossier à importer).\n"
                 "• Parcourez les vignettes et utilisez Nouveaux / Tous / Aucun ou cliquez sur les cartes.\n"
-                "• Ajustez les dossiers cibles et modèles de nommage dans Paramètres si nécessaire.\n"
+                "• Vérifiez le dossier cible affiché à gauche (ou cliquez sur Choisir le dossier cible / Paramètres).\n"
                 "• Cliquez sur Importer : les fichiers sont copiés atomiquement, vérifiés et enregistrés dans l’historique."
             ),
         ),
@@ -240,9 +240,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "Just Photo Copier importiert Fotos, RAW-Dateien und Videos von Speicherkarten, Kameras, Smartphones "
                 "oder lokalen Ordnern und sortiert sie automatisch nach Datum und EXIF-Daten.\n\n"
                 "Grundablauf:\n"
-                "• Speicherkarte, Kamera oder Smartphone anschließen (oder links Ordner wählen… klicken).\n"
+                "• Speicherkarte, Kamera oder Smartphone anschließen (oder links Importordner wählen klicken).\n"
                 "• Vorschaukarten prüfen und über Neu / Alle / Keine oder per Klick auswählen.\n"
-                "• Bei Bedarf Zielordner und Namensvorlagen unter Einstellungen anpassen.\n"
+                "• Links den Zielordner prüfen (oder über Zielordner wählen / Einstellungen anpassen).\n"
                 "• Auf Importieren klicken: Dateien werden atomar kopiert, geprüft und im Verlauf gespeichert."
             ),
         ),
@@ -339,9 +339,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "Just Photo Copier importa foto, file RAW e video da schede di memoria, fotocamere, smartphone o cartelle "
                 "locali organizzandoli automaticamente per data e metadati EXIF.\n\n"
                 "Flusso di base:\n"
-                "• Collega una scheda SD, fotocamera o smartphone (oppure clicca Scegli cartella… a sinistra).\n"
+                "• Collega una scheda SD, fotocamera o smartphone (oppure clicca Scegli cartella da importare a sinistra).\n"
                 "• Controlla le miniature e seleziona i file con Nuovi / Tutti / Nessuno o cliccando le schede.\n"
-                "• Imposta cartelle di destinazione e modelli in Impostazioni se necessario.\n"
+                "• Controlla la cartella di destinazione a sinistra (o clicca Scegli cartella di destinazione / Impostazioni).\n"
                 "• Clicca Importa: i file vengono copiati in modo atomico, verificati e salvati nella cronologia."
             ),
         ),
@@ -434,9 +434,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "Just Photo Copier importa fotos, archivos RAW y vídeos desde tarjetas de memoria, cámaras, móviles o "
                 "carpetas locales, organizándolos automáticamente por fecha y metadatos EXIF.\n\n"
                 "Flujo básico:\n"
-                "• Conecta una tarjeta, cámara o teléfono (o pulsa Elegir carpeta… a la izquierda).\n"
+                "• Conecta una tarjeta, cámara o teléfono (o pulsa Elegir carpeta a importar a la izquierda).\n"
                 "• Revisa las miniaturas y selecciona archivos con Nuevos / Todos / Ninguno o haciendo clic.\n"
-                "• Ajusta carpetas de destino y plantillas en Ajustes si lo necesitas.\n"
+                "• Comprueba la carpeta de destino a la izquierda (o pulsa Elegir carpeta de destino / Ajustes).\n"
                 "• Pulsa Importar: los archivos se copian de forma atómica, se verifican y se guardan en el historial."
             ),
         ),
@@ -530,9 +530,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "Just Photo Copier импортирует фотографии, RAW-файлы и видео с карт памяти, камер, смартфонов и "
                 "локальных папок, автоматически раскладывая их по датам и EXIF-метаданным.\n\n"
                 "Базовый порядок работы:\n"
-                "• Подключите карту памяти, камеру или телефон по USB (или нажмите «Выбрать папку…» слева).\n"
+                "• Подключите карту памяти, камеру или телефон по USB (или нажмите «Выбрать папку для импорта» слева).\n"
                 "• Отметьте нужные файлы с помощью кнопок Новые / Все / Снять или кликом по карточкам.\n"
-                "• При необходимости настройте папки назначения и шаблоны имён в окне Настройки.\n"
+                "• Проверьте корневую папку назначения слева (или нажмите «Выбрать папку назначения», чтобы открыть вкладку папок и шаблонов).\n"
                 "• Нажмите Импортировать — файлы копируются атомарно, проходят проверку целостности и заносятся в историю."
             ),
         ),

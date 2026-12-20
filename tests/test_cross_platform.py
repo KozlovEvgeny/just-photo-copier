@@ -155,21 +155,60 @@ def test_windows_drive_discovery_without_getuid(tmp_path: Path, monkeypatch: pyt
 def test_open_in_file_manager_per_os(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str, object]] = []
 
+    missing_dir = tmp_path / "does_not_exist"
+    assert plat_mod.open_in_file_manager(missing_dir) is False
+
     monkeypatch.setattr(plat_mod.sys, "platform", "win32")
     monkeypatch.setattr(plat_mod.os, "startfile", lambda p: calls.append(("startfile", p)), raising=False)
     assert plat_mod.open_in_file_manager(tmp_path) is True
     assert calls[-1] == ("startfile", str(tmp_path))
 
+    class _ExplorerProc:
+        def wait(self, **_kw) -> int:
+            return 1  # explorer.exe commonly returns 1 on Windows even on success
+
+    monkeypatch.setattr(
+        plat_mod.subprocess,
+        "Popen",
+        lambda cmd, **_kw: calls.append(("popen", cmd)) or _ExplorerProc(),
+    )
+    monkeypatch.setattr(plat_mod.sys, "platform", "win32")
+    monkeypatch.setattr(plat_mod.os, "startfile", lambda p: (_ for _ in ()).throw(OSError("denied")), raising=False)
+    monkeypatch.setattr(plat_mod.shutil, "which", lambda name: f"C:/Windows/{name}.exe" if name == "explorer" else None)
+    assert plat_mod.open_in_file_manager(tmp_path) is True
+    assert calls[-1] == ("popen", ["C:/Windows/explorer.exe", str(tmp_path)])
+
+    monkeypatch.setattr(plat_mod.subprocess, "Popen", lambda cmd, **_kw: calls.append(("popen", cmd)))
     monkeypatch.setattr(plat_mod.sys, "platform", "darwin")
     monkeypatch.setattr(plat_mod.shutil, "which", lambda name: f"/usr/bin/{name}" if name == "open" else None)
-    monkeypatch.setattr(plat_mod.subprocess, "Popen", lambda cmd, **_kw: calls.append(("popen", cmd)))
     assert plat_mod.open_in_file_manager(tmp_path) is True
     assert calls[-1] == ("popen", ["/usr/bin/open", str(tmp_path)])
 
     monkeypatch.setattr(plat_mod.sys, "platform", "linux")
-    monkeypatch.setattr(plat_mod.shutil, "which", lambda name: f"/usr/bin/{name}" if name == "xdg-open" else None)
+    # Prefers `gio open` on Linux when available
+    monkeypatch.setattr(plat_mod.shutil, "which", lambda name: f"/usr/bin/{name}" if name in ("gio", "xdg-open") else None)
     assert plat_mod.open_in_file_manager(tmp_path) is True
-    assert calls[-1] == ("popen", ["/usr/bin/xdg-open", str(tmp_path)])
+    assert calls[-1] == ("popen", ["/usr/bin/gio", "open", str(tmp_path)])
+
+    # Falls back to `xdg-open` if `gio` is missing or exits non-zero
+    class _FailProc:
+        def wait(self, **_kw) -> int:
+            return 1
+
+    class _OkProc:
+        def wait(self, **_kw) -> int:
+            return 0
+
+    def fake_popen(cmd: list[str], **_kw):
+        calls.append(("popen", cmd))
+        return _FailProc() if cmd[0].endswith("gio") else _OkProc()
+
+    monkeypatch.setattr(plat_mod.subprocess, "Popen", fake_popen)
+    assert plat_mod.open_in_file_manager(tmp_path) is True
+    assert calls[-2:] == [
+        ("popen", ["/usr/bin/gio", "open", str(tmp_path)]),
+        ("popen", ["/usr/bin/xdg-open", str(tmp_path)]),
+    ]
 
 
 def test_scanner_skips_macos_appledouble_and_macosx_dir(tmp_path: Path) -> None:

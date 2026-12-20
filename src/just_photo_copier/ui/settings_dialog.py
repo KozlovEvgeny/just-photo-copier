@@ -61,6 +61,7 @@ class SettingsDialog(tk.Toplevel):
         history: HistoryDB,
         on_changed: Callable[[], None],
         thumbs: ThumbnailService | None = None,
+        initial_tab: int = 0,
     ) -> None:
         super().__init__(parent)
         self._session_lang = get_locale()
@@ -91,6 +92,8 @@ class SettingsDialog(tk.Toplevel):
         self._name_presets = get_filename_presets()
 
         self._build_ui()
+        if 0 <= initial_tab < self._notebook.index("end"):
+            self._notebook.select(initial_tab)
         self._geom_tracker = WindowGeometryTracker(
             self,
             read_saved=lambda: (
@@ -153,6 +156,7 @@ class SettingsDialog(tk.Toplevel):
         self._close_btn.pack(side="right")
 
         notebook = ttk.Notebook(outer)
+        self._notebook = notebook
         notebook.pack(fill="both", expand=True)
 
         paths_tab = ttk.Frame(notebook, padding=12)

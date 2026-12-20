@@ -405,7 +405,8 @@ class MainWindow(tk.Tk):
 
         # Folders
         ttk.Label(sb, text=tr("main.sidebar.folders_hdr"), style="Section.TLabel").pack(anchor="w", pady=(6, 4))
-        ttk.Button(sb, text=tr("main.sidebar.choose_folder"), command=self._choose_source_folder).pack(fill="x", pady=(0, 4))
+        self._choose_import_btn = ttk.Button(sb, text=tr("main.sidebar.choose_folder"), command=self._choose_source_folder)
+        self._choose_import_btn.pack(fill="x", pady=(0, 4))
         self._recent_container = ttk.Frame(sb, style="Sidebar.TFrame")
         self._recent_container.pack(fill="x", pady=(0, 8))
         self._rebuild_recent_list()
@@ -432,8 +433,40 @@ class MainWindow(tk.Tk):
             rb.pack(fill="x", anchor="w")
             self._filter_buttons[key] = rb
 
-        # Spacer + Summary card
+        # Spacer + Destination root folder + Summary card
         ttk.Frame(sb, style="Sidebar.TFrame").pack(fill="both", expand=True)
+
+        ttk.Label(sb, text=tr("main.sidebar.dest_hdr"), style="Section.TLabel").pack(anchor="w", pady=(6, 4))
+        self._dest_card = tk.Frame(
+            sb,
+            background=PALETTE["surface"],
+            highlightbackground=PALETTE["border"],
+            highlightthickness=1,
+            padx=8,
+            pady=6,
+        )
+        self._dest_card.pack(fill="x", pady=(0, 4))
+        self._dest_summary_var = tk.StringVar(value="")
+        self._sum_dest_lbl = tk.Label(
+            self._dest_card,
+            textvariable=self._dest_summary_var,
+            background=PALETTE["surface"],
+            foreground=PALETTE["text"],
+            font=("Sans", 9),
+            anchor="w",
+            wraplength=235,
+            justify="left",
+        )
+        self._sum_dest_lbl.pack(fill="x")
+        self._dest_tip = ToolTip(self._dest_card, "")
+
+        self._choose_dest_btn = ttk.Button(
+            sb,
+            text=tr("main.sidebar.choose_dest"),
+            command=lambda: self._on_settings_clicked(initial_tab=0),
+        )
+        self._choose_dest_btn.pack(fill="x", pady=(0, 8))
+        ToolTip(self._choose_dest_btn, tr("main.sidebar.dest_tip"))
 
         self._sum_card = tk.Frame(
             sb,
@@ -443,11 +476,10 @@ class MainWindow(tk.Tk):
             padx=10,
             pady=8,
         )
-        self._sum_card.pack(fill="x", pady=(8, 0))
+        self._sum_card.pack(fill="x", pady=(0, 0))
 
         self._selected_stats_var = tk.StringVar(value=tr("main.stats.selected_zero"))
         self._stats_var = tk.StringVar(value=tr("main.stats.totals", total=0, new=0))
-        self._dest_summary_var = tk.StringVar(value="")
 
         self._sum_sel_lbl = tk.Label(
             self._sum_card,
@@ -466,18 +498,7 @@ class MainWindow(tk.Tk):
             font=("Sans", 9),
             anchor="w",
         )
-        self._sum_stats_lbl.pack(fill="x", pady=(2, 2))
-        self._sum_dest_lbl = tk.Label(
-            self._sum_card,
-            textvariable=self._dest_summary_var,
-            background=PALETTE["surface"],
-            foreground=PALETTE["muted"],
-            font=("Sans", 8),
-            anchor="w",
-            wraplength=230,
-            justify="left",
-        )
-        self._sum_dest_lbl.pack(fill="x")
+        self._sum_stats_lbl.pack(fill="x", pady=(2, 0))
 
         return sb
 
@@ -750,7 +771,7 @@ class MainWindow(tk.Tk):
         for w in self._recent_container.winfo_children():
             w.destroy()
 
-        for folder_str in self.config_obj.recent_folders:
+        for folder_str in self.config_obj.recent_folders[:5]:
             p = Path(folder_str)
             if not p.exists():
                 continue
@@ -1464,7 +1485,14 @@ class MainWindow(tk.Tk):
         self._dest_preview_var.set(f"→ {dest}{suffix}")
 
     def _update_dest_summary(self) -> None:
-        self._dest_summary_var.set(tr("main.status.dest", path=self.config_obj.photo_dest_dir))
+        photo_dir = self.config_obj.photo_dest_dir
+        if self.config_obj.separate_video_dir and self.config_obj.video_dest_dir.strip():
+            video_dir = self.config_obj.effective_video_dest_dir()
+            text = f"{photo_dir}\n{tr('settings.dest.video')} {video_dir}"
+        else:
+            text = photo_dir
+        self._dest_summary_var.set(text)
+        self._dest_tip._text = text
 
     # ------------------------------------------------------------------ Import
 
@@ -1689,10 +1717,11 @@ class MainWindow(tk.Tk):
     def apply_current_theme(self) -> None:
         apply_theme(self, self.config_obj.theme)
         self._theme_btn.configure(text=self._theme_button_label())
+        self._dest_card.configure(background=PALETTE["surface"], highlightbackground=PALETTE["border"])
+        self._sum_dest_lbl.configure(background=PALETTE["surface"], foreground=PALETTE["text"])
         self._sum_card.configure(background=PALETTE["surface"], highlightbackground=PALETTE["border"])
         self._sum_sel_lbl.configure(background=PALETTE["surface"], foreground=PALETTE["text"])
         self._sum_stats_lbl.configure(background=PALETTE["surface"], foreground=PALETTE["muted"])
-        self._sum_dest_lbl.configure(background=PALETTE["surface"], foreground=PALETTE["muted"])
         self._canvas.configure(background=PALETTE["bg"])
         self._apply_sources(self._sources)
         self._rebuild_recent_list()
@@ -1708,7 +1737,7 @@ class MainWindow(tk.Tk):
             return
         self._help_dlg = HelpDialog(parent=self, config=self.config_obj)
 
-    def _on_settings_clicked(self) -> None:
+    def _on_settings_clicked(self, *, initial_tab: int = 0) -> None:
         prev_pair = self.config_obj.pair_raw_jpeg
         prev_cam_only = self.config_obj.scan_camera_folders_only
         prev_ignore_sys = self.config_obj.ignore_system_and_hidden_dirs
@@ -1751,11 +1780,15 @@ class MainWindow(tk.Tk):
             history=self.history,
             on_changed=_changed,
             thumbs=self.thumbs,
+            initial_tab=initial_tab,
         )
 
     def _on_open_dest_clicked(self) -> None:
         dest = Path(self.config_obj.photo_dest_dir).expanduser()
-        dest.mkdir(parents=True, exist_ok=True)
+        try:
+            dest.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
         if not open_in_file_manager(dest):
             messagebox.showinfo(tr("main.dest.info_title"), str(dest), parent=self)
 
