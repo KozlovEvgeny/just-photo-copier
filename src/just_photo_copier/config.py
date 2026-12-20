@@ -128,6 +128,7 @@ class AppConfig:
     collision_policy: str = "rename"  # "rename" | "skip" | "overwrite"
     theme: str = "light"  # "light" | "dark"
     language: str = DEFAULT_LOCALE  # "en" | "fr" | "de" | "it" | "es" | "ru"
+    check_updates_on_startup: bool = True
     last_custom_label: str = ""
     custom_label_history: list[str] = field(default_factory=list)
     recent_folders: list[str] = field(default_factory=list)
@@ -167,6 +168,7 @@ class AppConfig:
             "pair_raw_jpeg",
             "skip_duplicates",
             "verify_integrity",
+            "check_updates_on_startup",
             "scan_camera_folders_only",
             "ignore_system_and_hidden_dirs",
         ):

@@ -85,6 +85,10 @@ What `install.ps1` / `install.bat` does on Windows:
 - **Linux / macOS**: `./run.sh` (or open from your app launcher / `~/Applications/Just Photo Copier.app`)
 - **Windows**: double-click `run.bat` or use the Start Menu / Desktop shortcut
 
+### Built-in Updates & Help
+- **Update notifications**: By default, Just Photo Copier checks GitHub Releases automatically on startup and opens a release changelog window with a link to download new releases if a newer version is available. You can also click **Check for updates** or toggle **Check for updates on startup** under **Settings → About**.
+- **Built-in Help**: Click **Help** (or press `F1`) anytime to open the user guide in your active interface language.
+
 ### Uninstall Desktop Integration
 - **Linux**: `./uninstall.sh` removes `$HOME/.local/share/applications/just-photo-copier.desktop`
 - **macOS**: `./uninstall.sh` removes `~/Applications/Just Photo Copier.app`

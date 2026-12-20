@@ -13,7 +13,7 @@ from typing import Callable
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
-from .. import APP_NAME
+from .. import APP_NAME, APP_REPO_URL, __version__
 from ..config import AppConfig
 from ..devices import discover_all_sources, format_bytes, format_eta, mount_block_device
 from ..history import HistoryDB
@@ -25,7 +25,8 @@ from ..platform_utils import open_in_file_manager, set_windows_app_user_model_id
 from ..scanner import scan_source
 from ..templates import build_relative_subfolder, preview_destination, template_uses_label
 from ..thumbnails import ThumbnailService, jpeg_bytes_to_tk_ppm
-from .dialogs import messagebox
+from ..updates import UpdateCheckResult, check_for_updates
+from .dialogs import UpdateAvailableDialog, messagebox
 from .help_dialog import HelpDialog
 from .settings_dialog import SettingsDialog
 from .theme import PALETTE, ToolTip, apply_theme, apply_windows_titlebar_theme, load_app_icons, load_windows_icon_path
@@ -336,6 +337,8 @@ class MainWindow(tk.Tk):
         self._is_busy = False
         self._closing = False
         self._help_dlg: HelpDialog | None = None
+        self._update_dlg: UpdateAvailableDialog | None = None
+        self._startup_update_after_id: str | None = None
 
         self._sources: list[MediaSource] = []
         self._last_source_sig: list[tuple[str, bool]] = []
@@ -369,6 +372,8 @@ class MainWindow(tk.Tk):
 
         self.after(40, self._drain_ui_queue)
         self.after(4000, self._poll_devices_timer)
+        if config.check_updates_on_startup:
+            self._startup_update_after_id = self.after(600, self._start_startup_update_check)
 
         if initial_folder:
             folder_path = _resolve_initial_folder_arg(initial_folder)
@@ -1737,6 +1742,31 @@ class MainWindow(tk.Tk):
             return
         self._help_dlg = HelpDialog(parent=self, config=self.config_obj)
 
+    def _start_startup_update_check(self) -> None:
+        """Silently check GitHub Releases after launch and open changelog if an update exists."""
+        self._startup_update_after_id = None
+        if self._closing or not self.config_obj.check_updates_on_startup:
+            return
+
+        def worker() -> None:
+            try:
+                result = check_for_updates(current_version=__version__, repo_url=APP_REPO_URL)
+            except Exception:
+                return
+            if result.has_update:
+                self._post_ui(lambda r=result: self._show_startup_update_dialog(r))
+
+        threading.Thread(target=worker, daemon=True, name="startup-update-check").start()
+
+    def _show_startup_update_dialog(self, result: UpdateCheckResult) -> None:
+        if self._closing or not self.winfo_exists() or not result.has_update:
+            return
+        if self._update_dlg is not None and self._update_dlg.winfo_exists():
+            self._update_dlg.deiconify()
+            self._update_dlg.lift()
+            return
+        self._update_dlg = UpdateAvailableDialog(self, result)
+
     def _on_settings_clicked(self, *, initial_tab: int = 0) -> None:
         prev_pair = self.config_obj.pair_raw_jpeg
         prev_cam_only = self.config_obj.scan_camera_folders_only
@@ -1794,6 +1824,12 @@ class MainWindow(tk.Tk):
 
     def _on_close(self) -> None:
         self._closing = True
+        if self._startup_update_after_id is not None:
+            try:
+                self.after_cancel(self._startup_update_after_id)
+            except tk.TclError:
+                pass
+            self._startup_update_after_id = None
         self.thumbs.pause()
         if self._help_dlg is not None and self._help_dlg.winfo_exists():
             self._help_dlg.save_geometry()

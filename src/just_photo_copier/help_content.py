@@ -126,6 +126,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "Built-in Help always opens in the active interface language.\n"
                 "• Export / Import / Reset settings: save settings to JSON, transfer them to another computer, or restore "
                 "defaults without wiping your imported files history database.\n"
+                "• Check for updates: click Check for updates (top-right of About) to check GitHub Releases manually, "
+                "or keep Check for updates on startup enabled below it (enabled by default). When a newer release exists, "
+                "a changelog window displays release history with a button to open the GitHub Releases page.\n"
                 "• Open folder: click Open folder at the bottom-right to open the destination directory in your file manager."
             ),
         ),
@@ -228,7 +231,10 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Langue de l’interface : English (par défaut), Français, Deutsch, Italiano, Español, Русский. "
                 "Cette aide s’affiche toujours dans la langue active de la session.\n"
                 "• Exporter / Importer / Réinitialiser les paramètres : sauvegarde et restauration JSON sans effacer "
-                "la base SQLite de l’historique des fichiers importés."
+                "la base SQLite de l’historique des fichiers importés.\n"
+                "• Mises à jour : cliquez sur « Vérifier les mises à jour » (à droite dans À propos) ou laissez l’option "
+                "« Vérifier les mises à jour au démarrage » activée juste en dessous (activée par défaut). Lorsqu’une nouvelle "
+                "version est disponible, une fenêtre affiche l’historique des changements et un lien vers les versions sur GitHub."
             ),
         ),
     ],
@@ -327,7 +333,10 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Helles / Dunkles Design: jederzeit über die obere Leiste oder in den Einstellungen umschaltbar.\n"
                 "• Sprache: English (Standard), Français, Deutsch, Italiano, Español, Русский. Die integrierte Hilfe "
                 "öffnet sich immer in der aktuell laufenden Oberflächensprache.\n"
-                "• Export / Import / Zurücksetzen: sichert Einstellungen als JSON ohne den Importverlauf zu löschen."
+                "• Export / Import / Zurücksetzen: sichert Einstellungen als JSON ohne den Importverlauf zu löschen.\n"
+                "• Updates prüfen: Klicken Sie auf „Nach Updates suchen“ (oben rechts unter Über) oder lassen Sie "
+                "„Beim Start nach Updates suchen“ darunter aktiviert (standardmäßig aktiv). Bei einer neueren Version "
+                "erscheint ein Fenster mit dem Änderungsprotokoll und einem Link zur GitHub-Releases-Seite."
             ),
         ),
     ],
@@ -422,7 +431,10 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Tema chiaro / scuro: modificabile dalla barra superiore o dalle impostazioni.\n"
                 "• Lingua: English (predefinita), Français, Deutsch, Italiano, Español, Русский. Questa guida si apre "
                 "sempre nella lingua attiva.\n"
-                "• Esporta / Importa / Ripristina impostazioni: gestisce il file JSON senza cancellare la cronologia SQLite."
+                "• Esporta / Importa / Ripristina impostazioni: gestisce il file JSON senza cancellare la cronologia SQLite.\n"
+                "• Aggiornamenti: fai clic su «Verifica aggiornamenti» (in alto a destra in Informazioni) o mantieni attiva "
+                "l’opzione «Verifica aggiornamenti all’avvio» subito sotto (attiva per impostazione predefinita). "
+                "Se è disponibile una nuova versione, si apre la finestra con la cronologia delle novità e il collegamento alle release su GitHub."
             ),
         ),
     ],
@@ -518,7 +530,10 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Idioma: English (predeterminado), Français, Deutsch, Italiano, Español, Русский. Esta guía se abre "
                 "siempre en el idioma activo de la sesión.\n"
                 "• Exportar / Importar / Restablecer ajustes: respalda o restaura la configuración JSON sin borrar la "
-                "base de datos de archivos ya importados."
+                "base de datos de archivos ya importados.\n"
+                "• Buscar actualizaciones: haz clic en «Buscar actualizaciones» (arriba a la derecha en Acerca de) o mantén activa "
+                "la opción «Buscar actualizaciones al iniciar» debajo (activada por defecto). Si hay una versión más reciente, "
+                "se abrirá una ventana con el historial de cambios y un botón para ir a la página de versiones en GitHub."
             ),
         ),
     ],
@@ -627,6 +642,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "Встроенная справка всегда открывается на языке текущего интерфейса.\n"
                 "• Экспорт / Импорт / Сброс настроек: сохранение и восстановление конфигурации в JSON (база уже "
                 "импортированных файлов при этом не затрагивается).\n"
+                "• Проверка обновлений: кнопка «Проверить обновления» справа от версии проверяет релизы на GitHub вручную, "
+                "а чекбокс «Проверять обновления при запуске» под ней (включён по умолчанию) запускает проверку при старте программы. "
+                "При выходе новой версии открывается окно с историей изменений и кнопкой перехода на страницу релизов.\n"
                 "• Открыть папку: кнопка в правом нижнем углу сразу открывает папку назначения в проводнике."
             ),
         ),

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import queue
+import threading
 import tkinter as tk
 import webbrowser
 from pathlib import Path
@@ -31,7 +33,8 @@ from ..templates import (
     get_tag_specs,
 )
 from ..thumbnails import ThumbnailService, clear_thumbnail_cache, get_thumbnail_cache_stats
-from .dialogs import messagebox
+from ..updates import UpdateCheckResult, check_for_updates
+from .dialogs import UpdateAvailableDialog, messagebox
 from .help_dialog import HelpDialog
 from .theme import (
     PALETTE,
@@ -125,6 +128,78 @@ class SettingsDialog(tk.Toplevel):
     def _on_help_clicked(self) -> None:
         HelpDialog(parent=self, config=self._config, lang=self._session_lang)
 
+    def _on_check_updates_startup_toggled(self) -> None:
+        self._config.check_updates_on_startup = bool(self._check_updates_startup_var.get())
+        self._notify_change()
+
+    def _on_check_updates_clicked(self) -> None:
+        """Query GitHub Releases in the background and show status or release history."""
+        if getattr(self, "_checking_updates", False):
+            return
+        self._checking_updates = True
+        self._check_updates_btn.configure(
+            state="disabled",
+            text=tr_for(self._session_lang, "settings.about.checking_updates"),
+        )
+        result_queue: queue.SimpleQueue[tuple[UpdateCheckResult | None, str | None]] = (
+            queue.SimpleQueue()
+        )
+        self._update_result_queue = result_queue
+
+        def worker() -> None:
+            result: UpdateCheckResult | None = None
+            err_msg: str | None = None
+            try:
+                result = check_for_updates(current_version=__version__, repo_url=APP_REPO_URL)
+            except Exception as exc:
+                err_msg = str(exc) or type(exc).__name__
+            result_queue.put((result, err_msg))
+
+        threading.Thread(target=worker, daemon=True, name="update-check").start()
+        self._update_poll_after_id = self.after(30, self._poll_update_check)
+
+    def _poll_update_check(self) -> None:
+        self._update_poll_after_id = None
+        if not self.winfo_exists():
+            return
+        try:
+            result, err_msg = self._update_result_queue.get_nowait()
+        except queue.Empty:
+            self._update_poll_after_id = self.after(30, self._poll_update_check)
+            return
+        self._handle_update_result(result, err_msg)
+
+    def _handle_update_result(
+        self,
+        result: UpdateCheckResult | None,
+        err_msg: str | None,
+    ) -> None:
+        self._checking_updates = False
+        if not self.winfo_exists():
+            return
+        loc = self._session_lang
+        self._check_updates_btn.configure(
+            state="normal",
+            text=tr_for(loc, "settings.about.check_updates_btn"),
+        )
+        if err_msg is not None or result is None:
+            messagebox.showerror(
+                tr_for(loc, "settings.updates.error_title"),
+                err_msg or tr_for(loc, "settings.updates.error_title"),
+                parent=self,
+                lang=loc,
+            )
+            return
+        if not result.has_update:
+            messagebox.showinfo(
+                tr_for(loc, "settings.updates.up_to_date_title"),
+                tr_for(loc, "settings.updates.up_to_date_body", version=result.current_version),
+                parent=self,
+                lang=loc,
+            )
+            return
+        self._update_dialog = UpdateAvailableDialog(self, result, lang=loc)
+
     def _close(self) -> None:
         if self._grab_after_id is not None:
             try:
@@ -132,6 +207,12 @@ class SettingsDialog(tk.Toplevel):
             except tk.TclError:
                 pass
             self._grab_after_id = None
+        if self._update_poll_after_id is not None:
+            try:
+                self.after_cancel(self._update_poll_after_id)
+            except tk.TclError:
+                pass
+            self._update_poll_after_id = None
         self._geom_tracker.save_now()
         self._close_tag_popup()
         self.destroy()
@@ -579,15 +660,52 @@ class SettingsDialog(tk.Toplevel):
         ttk.Label(header_lf, text=APP_NAME, font=("Sans", 14, "bold")).pack(anchor="w")
         ttk.Label(
             header_lf,
-            text=tr("settings.about.version", version=__version__),
-            style="Muted.TLabel",
-        ).pack(anchor="w", pady=(2, 6))
-        ttk.Label(
-            header_lf,
             text=tr("settings.about.tagline"),
             wraplength=640,
             justify="left",
-        ).pack(anchor="w")
+        ).pack(anchor="w", pady=(2, 8))
+
+        ver_row = ttk.Frame(header_lf)
+        ver_row.pack(fill="x", pady=(0, 4))
+        ttk.Label(
+            ver_row,
+            text=tr_for(self._session_lang, "settings.about.version", version=__version__),
+            style="Muted.TLabel",
+        ).pack(side="left", anchor="w")
+        self._checking_updates = False
+        self._update_poll_after_id: str | None = None
+        self._update_result_queue: queue.SimpleQueue[tuple[UpdateCheckResult | None, str | None]] = (
+            queue.SimpleQueue()
+        )
+        self._update_dialog: UpdateAvailableDialog | None = None
+        self._check_updates_btn = ttk.Button(
+            ver_row,
+            text=tr_for(self._session_lang, "settings.about.check_updates_btn"),
+            command=self._on_check_updates_clicked,
+        )
+        self._check_updates_btn.pack(side="right")
+
+        startup_row = ttk.Frame(header_lf)
+        startup_row.pack(fill="x")
+        self._check_updates_startup_var = tk.BooleanVar(
+            value=self._config.check_updates_on_startup
+        )
+        self._check_updates_startup_cb = ttk.Checkbutton(
+            startup_row,
+            text="",
+            variable=self._check_updates_startup_var,
+            command=self._on_check_updates_startup_toggled,
+        )
+        self._check_updates_startup_cb.pack(side="right")
+        self._check_updates_startup_lbl = ttk.Label(
+            startup_row,
+            text=tr_for(self._session_lang, "settings.about.check_updates_startup"),
+            cursor="hand2",
+        )
+        self._check_updates_startup_lbl.pack(side="right", padx=(0, 6))
+        self._check_updates_startup_lbl.bind(
+            "<Button-1>", lambda _e: self._check_updates_startup_cb.invoke()
+        )
 
         info_lf = ttk.LabelFrame(parent, text=tr("settings.about.author_repo_frame"), padding=10)
         info_lf.pack(fill="x", pady=(0, 8))
@@ -1000,6 +1118,7 @@ class SettingsDialog(tk.Toplevel):
         )
 
         self._theme_var.set(self._config.theme)
+        self._check_updates_startup_var.set(self._config.check_updates_on_startup)
         lang_idx = self._language_codes.index(normalize_locale(self._config.language))
         self._language_combo.current(lang_idx)
 

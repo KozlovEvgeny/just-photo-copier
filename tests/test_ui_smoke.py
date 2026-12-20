@@ -13,8 +13,26 @@ from just_photo_copier.importer import ImportProgress
 from just_photo_copier.metadata import ExifToolSession
 from just_photo_copier.thumbnails import ThumbnailService
 from just_photo_copier.ui import settings_dialog as settings_mod
+from just_photo_copier.ui import window as window_mod
 from just_photo_copier.ui.settings_dialog import SettingsDialog
 from just_photo_copier.ui.window import LabelPromptDialog, MainWindow, _resolve_initial_folder_arg
+
+
+@pytest.fixture(autouse=True)
+def _stub_startup_update_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep MainWindow smoke tests offline unless a test explicitly exercises updates."""
+    from just_photo_copier.updates import UpdateCheckResult
+
+    monkeypatch.setattr(
+        window_mod,
+        "check_for_updates",
+        lambda **_kw: UpdateCheckResult(
+            current_version="0.7.1",
+            latest=None,
+            newer_releases=[],
+            releases_url="https://github.com/KozlovEvgeny/just-photo-copier/releases",
+        ),
+    )
 
 
 @pytest.mark.skipif(
@@ -370,6 +388,7 @@ def test_classic_ctrl_and_shift_selection(tmp_path: Path, monkeypatch: pytest.Mo
 def test_themed_message_dialogs_follow_dark_and_light_palette(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import time
     import tkinter as tk
     from just_photo_copier.ui.dialogs import ThemedMessageDialog, messagebox
     from just_photo_copier.ui.theme import DARK_PALETTE, LIGHT_PALETTE, PALETTE, apply_theme, get_active_theme
@@ -504,6 +523,7 @@ def test_ui_copy_error_badge_filter_and_retry_clear(tmp_path: Path, monkeypatch:
 def test_entry_clipboard_shortcuts_work_across_layouts_and_context_menu(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    import time
     import tkinter as tk
     from tkinter import ttk
     from types import SimpleNamespace
@@ -593,6 +613,7 @@ def test_entry_clipboard_shortcuts_work_across_layouts_and_context_menu(
     reason="No display server available",
 )
 def test_help_dialog_opens_in_active_locale_and_follows_theme(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
     import tkinter as tk
     from just_photo_copier.help_content import get_help_sections
     from just_photo_copier.ui.help_dialog import HelpDialog
@@ -641,6 +662,7 @@ def test_help_dialog_opens_in_active_locale_and_follows_theme(tmp_path: Path, mo
 def test_settings_thumbnail_cache_display_and_history_clear_prompt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import time
     import tkinter as tk
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
@@ -743,6 +765,7 @@ def test_settings_thumbnail_cache_display_and_history_clear_prompt(
 def test_settings_and_help_geometry_persisted_and_restored(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import time
     import tkinter as tk
     from just_photo_copier.ui.help_dialog import HelpDialog
     from just_photo_copier.ui.theme import parse_geometry_string
@@ -797,3 +820,258 @@ def test_settings_and_help_geometry_persisted_and_restored(
     finally:
         history.close()
         root.destroy()
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")),
+    reason="No display server available",
+)
+def test_settings_about_check_updates_flows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+    import tkinter as tk
+    from just_photo_copier.ui import dialogs as dialogs_mod
+    from just_photo_copier.ui import settings_dialog as settings_mod
+    from just_photo_copier.updates import ReleaseInfo, UpdateCheckResult
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+
+    cfg = AppConfig.load()
+    cfg.language = "ru"
+    set_locale("ru")
+    history = HistoryDB()
+    root = tk.Tk()
+    root.geometry("400x300+10+10")
+    root.update()
+
+    try:
+        dlg = SettingsDialog(parent=root, config=cfg, history=history, on_changed=lambda: None)
+        dlg._notebook.select(2)
+        dlg.update()
+
+        assert dlg._check_updates_btn.winfo_exists()
+        assert dlg._check_updates_btn.cget("text") == "Проверить обновления"
+        assert dlg._check_updates_btn.pack_info()["side"] == "right"
+
+        assert cfg.check_updates_on_startup is True
+        assert dlg._check_updates_startup_cb.pack_info()["side"] == "right"
+        assert dlg._check_updates_startup_lbl.pack_info()["side"] == "right"
+        assert dlg._check_updates_startup_lbl.cget("text") == "Проверять обновления при запуске"
+        assert (
+            dlg._check_updates_startup_lbl.winfo_x()
+            + dlg._check_updates_startup_lbl.winfo_width()
+            <= dlg._check_updates_startup_cb.winfo_x() + 2
+        )
+        assert dlg._check_updates_startup_cb.winfo_rooty() > dlg._check_updates_btn.winfo_rooty()
+        assert dlg._check_updates_startup_var.get() is True
+        dlg._check_updates_startup_cb.invoke()
+        assert cfg.check_updates_on_startup is False
+        assert AppConfig.load().check_updates_on_startup is False
+        dlg._check_updates_startup_cb.invoke()
+        assert cfg.check_updates_on_startup is True
+        assert AppConfig.load().check_updates_on_startup is True
+
+        # 1) Up-to-date path -> shows localized info notification
+        infos: list[tuple[str, str]] = []
+        monkeypatch.setattr(
+            settings_mod.messagebox,
+            "showinfo",
+            lambda title, body, **_kw: infos.append((title, body)) or "ok",
+        )
+        up_to_date_res = UpdateCheckResult(
+            current_version="0.7.1",
+            latest=ReleaseInfo(
+                tag="v0.7.1",
+                version="0.7.1",
+                name="v0.7.1",
+                body="",
+                html_url="",
+                published_at="",
+            ),
+            newer_releases=[],
+            releases_url="https://github.com/KozlovEvgeny/just-photo-copier/releases",
+        )
+        monkeypatch.setattr(settings_mod, "check_for_updates", lambda **_kw: up_to_date_res)
+        dlg._on_check_updates_clicked()
+        deadline = time.monotonic() + 2.0
+        while not infos and time.monotonic() < deadline:
+            root.update()
+            time.sleep(0.02)
+        assert len(infos) == 1
+        assert "0.7.1" in infos[0][1]
+
+        # 2) Network error path -> shows error messagebox
+        errors: list[tuple[str, str]] = []
+        monkeypatch.setattr(
+            settings_mod.messagebox,
+            "showerror",
+            lambda title, body, **_kw: errors.append((title, body)) or "ok",
+        )
+        monkeypatch.setattr(
+            settings_mod,
+            "check_for_updates",
+            lambda **_kw: (_ for _ in ()).throw(RuntimeError("timeout")),
+        )
+        dlg._on_check_updates_clicked()
+        deadline = time.monotonic() + 2.0
+        while not errors and time.monotonic() < deadline:
+            root.update()
+            time.sleep(0.02)
+        assert len(errors) == 1
+        assert "timeout" in errors[0][1]
+
+        # 3) Newer releases available -> opens changelog window + opens releases URL on click
+        newer_res = UpdateCheckResult(
+            current_version="0.7.1",
+            latest=ReleaseInfo(
+                tag="v0.8.0",
+                version="0.8.0",
+                name="Release 0.8.0",
+                body="- Added update checker",
+                html_url="https://github.com/KozlovEvgeny/just-photo-copier/releases/tag/v0.8.0",
+                published_at="2026-12-25T10:00:00Z",
+            ),
+            newer_releases=[
+                ReleaseInfo(
+                    tag="v0.8.0",
+                    version="0.8.0",
+                    name="Release 0.8.0",
+                    body="- Added update checker",
+                    html_url="https://github.com/KozlovEvgeny/just-photo-copier/releases/tag/v0.8.0",
+                    published_at="2026-12-25T10:00:00Z",
+                ),
+                ReleaseInfo(
+                    tag="v0.7.2",
+                    version="0.7.2",
+                    name="v0.7.2",
+                    body="- Minor fix",
+                    html_url="https://github.com/KozlovEvgeny/just-photo-copier/releases/tag/v0.7.2",
+                    published_at="2026-12-21T10:00:00Z",
+                ),
+            ],
+            releases_url="https://github.com/KozlovEvgeny/just-photo-copier/releases",
+        )
+        monkeypatch.setattr(settings_mod, "check_for_updates", lambda **_kw: newer_res)
+        opened_urls: list[str] = []
+        monkeypatch.setattr(
+            dialogs_mod.webbrowser,
+            "open",
+            lambda url: opened_urls.append(url) or True,
+        )
+
+        dlg._on_check_updates_clicked()
+        deadline = time.monotonic() + 2.0
+        while dlg._update_dialog is None and time.monotonic() < deadline:
+            root.update()
+            time.sleep(0.02)
+        upd_dlg = dlg._update_dialog
+        assert upd_dlg is not None and upd_dlg.winfo_exists()
+        upd_dlg.update()
+
+        changelog_dump = upd_dlg._changelog_text.get("1.0", "end")
+        assert "Release 0.8.0" in changelog_dump
+        assert "Added update checker" in changelog_dump
+        assert "v0.7.2" in changelog_dump
+        assert "Minor fix" in changelog_dump
+
+        upd_dlg._open_releases_btn.invoke()
+        assert opened_urls == ["https://github.com/KozlovEvgeny/just-photo-copier/releases"]
+        upd_dlg._close()
+        dlg._close()
+    finally:
+        history.close()
+        root.destroy()
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")),
+    reason="No display server available",
+)
+def test_main_window_startup_update_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+    from just_photo_copier.updates import ReleaseInfo, UpdateCheckResult
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    # 1) Enabled (default): automatically checks on startup and shows release history dialog
+    cfg = AppConfig.load()
+    assert cfg.check_updates_on_startup is True
+    cfg.language = "ru"
+    set_locale("ru")
+    history = HistoryDB()
+    exiftool = ExifToolSession()
+    thumbs = ThumbnailService(exiftool)
+
+    calls: list[str] = []
+    newer_res = UpdateCheckResult(
+        current_version="0.7.1",
+        latest=ReleaseInfo(
+            tag="v0.9.0",
+            version="0.9.0",
+            name="Release 0.9.0",
+            body="- Startup update check",
+            html_url="https://github.com/KozlovEvgeny/just-photo-copier/releases/tag/v0.9.0",
+            published_at="2026-12-26T10:00:00Z",
+        ),
+        newer_releases=[
+            ReleaseInfo(
+                tag="v0.9.0",
+                version="0.9.0",
+                name="Release 0.9.0",
+                body="- Startup update check",
+                html_url="https://github.com/KozlovEvgeny/just-photo-copier/releases/tag/v0.9.0",
+                published_at="2026-12-26T10:00:00Z",
+            )
+        ],
+        releases_url="https://github.com/KozlovEvgeny/just-photo-copier/releases",
+    )
+
+    def _fake_startup_check(**_kw: object) -> UpdateCheckResult:
+        calls.append("checked")
+        return newer_res
+
+    monkeypatch.setattr(window_mod, "check_for_updates", _fake_startup_check)
+
+    win = MainWindow(config=cfg, history=history, exiftool=exiftool, thumbs=thumbs)
+    try:
+        deadline = time.monotonic() + 3.0
+        while (win._update_dlg is None) and time.monotonic() < deadline:
+            win.update()
+            time.sleep(0.02)
+        assert calls == ["checked"]
+        assert win._update_dlg is not None and win._update_dlg.winfo_exists()
+        text_dump = win._update_dlg._changelog_text.get("1.0", "end")
+        assert "Release 0.9.0" in text_dump
+        assert "Startup update check" in text_dump
+        win._update_dlg._close()
+    finally:
+        win._on_close()
+        exiftool.close()
+        history.close()
+
+    # 2) Disabled: does not query GitHub at startup
+    cfg_disabled = AppConfig.load()
+    cfg_disabled.check_updates_on_startup = False
+    history2 = HistoryDB()
+    exif2 = ExifToolSession()
+    thumbs2 = ThumbnailService(exif2)
+    calls.clear()
+
+    win2 = MainWindow(config=cfg_disabled, history=history2, exiftool=exif2, thumbs=thumbs2)
+    try:
+        deadline = time.monotonic() + 0.8
+        while time.monotonic() < deadline:
+            win2.update()
+            time.sleep(0.02)
+        assert calls == []
+        assert win2._update_dlg is None
+    finally:
+        win2._on_close()
+        exif2.close()
+        history2.close()
