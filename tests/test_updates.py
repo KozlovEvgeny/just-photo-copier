@@ -136,7 +136,7 @@ def test_check_for_updates_mocked_http_and_error(monkeypatch: pytest.MonkeyPatch
         timeout=5.0,
     )
     assert seen_urls == [
-        "https://api.github.com/repos/KozlovEvgeny/just-photo-copier/releases?per_page=20"
+        "https://api.github.com/repos/KozlovEvgeny/just-photo-copier/releases?per_page=50"
     ]
     assert res.has_update is True
     assert res.newer_releases == [

@@ -148,7 +148,7 @@ def check_for_updates(
 ) -> UpdateCheckResult:
     """Query GitHub Releases API and return newer releases (with changelogs), if any."""
     slug = _github_repo_slug(repo_url)
-    api_url = f"https://api.github.com/repos/{slug}/releases?per_page=20"
+    api_url = f"https://api.github.com/repos/{slug}/releases?per_page=50"
     req = urllib.request.Request(
         api_url,
         headers={

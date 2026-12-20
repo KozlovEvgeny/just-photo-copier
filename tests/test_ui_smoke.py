@@ -937,8 +937,8 @@ def test_settings_about_check_updates_flows(
                 ReleaseInfo(
                     tag="v0.8.0",
                     version="0.8.0",
-                    name="Release 0.8.0",
-                    body="- Added update checker",
+                    name="v0.8.0 — Update Checker",
+                    body="### What's New\n\n- **Updates**: Added `updates.py`\n  - Sub-item detail",
                     html_url="https://github.com/KozlovEvgeny/just-photo-copier/releases/tag/v0.8.0",
                     published_at="2026-12-25T10:00:00Z",
                 ),
@@ -971,9 +971,16 @@ def test_settings_about_check_updates_flows(
         upd_dlg.update()
 
         changelog_dump = upd_dlg._changelog_text.get("1.0", "end")
-        assert "Release 0.8.0" in changelog_dump
-        assert "Added update checker" in changelog_dump
-        assert "v0.7.2" in changelog_dump
+        assert "0.8.0" in changelog_dump
+        assert "What's New" in changelog_dump
+        assert "###" not in changelog_dump
+        assert "**" not in changelog_dump
+        assert "`updates.py`" not in changelog_dump
+        assert "updates.py" in changelog_dump
+        assert "• Updates: Added updates.py" in changelog_dump
+        assert "◦ Sub-item detail" in changelog_dump
+        assert "0.7.2" in changelog_dump
+        assert "v0.7.2" not in changelog_dump
         assert "Minor fix" in changelog_dump
 
         upd_dlg._open_releases_btn.invoke()
@@ -1047,7 +1054,8 @@ def test_main_window_startup_update_check(
         assert calls == ["checked"]
         assert win._update_dlg is not None and win._update_dlg.winfo_exists()
         text_dump = win._update_dlg._changelog_text.get("1.0", "end")
-        assert "Release 0.9.0" in text_dump
+        assert "0.9.0" in text_dump
+        assert "Release 0.9.0" not in text_dump
         assert "Startup update check" in text_dump
         win._update_dlg._close()
     finally:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import tkinter as tk
 import webbrowser
 from tkinter import ttk
@@ -282,6 +283,13 @@ class _ThemedMessageBoxNamespace:
 class UpdateAvailableDialog(tk.Toplevel):
     """Theme-aware window listing newer GitHub releases and opening the releases page."""
 
+    _INLINE_MD_RE = re.compile(
+        r"`([^`]+)`"
+        r"|\*\*([^*]+)\*\*"
+        r"|__([^_]+)__"
+        r"|\[([^\]]+)\]\((https?://[^)]+)\)"
+    )
+
     def __init__(
         self,
         parent: tk.Misc | None,
@@ -307,14 +315,14 @@ class UpdateAvailableDialog(tk.Toplevel):
 
         self.title(tr_for(loc, "settings.updates.available_title"))
         self.configure(background=PALETTE["bg"])
-        self.minsize(520, 340)
-        self.geometry("640x460")
+        self.minsize(560, 380)
+        self.geometry("680x500")
         apply_windows_titlebar_theme(self)
 
         outer = ttk.Frame(self, padding=(16, 14))
         outer.pack(fill="both", expand=True)
 
-        latest_label = result.latest.tag if result.latest else result.current_version
+        latest_label = result.latest.version if result.latest else result.current_version
         ttk.Label(
             outer,
             text=tr_for(
@@ -324,7 +332,7 @@ class UpdateAvailableDialog(tk.Toplevel):
                 current=result.current_version,
             ),
             font=("Sans", 11, "bold"),
-            wraplength=590,
+            wraplength=630,
             justify="left",
         ).pack(anchor="w")
 
@@ -335,9 +343,12 @@ class UpdateAvailableDialog(tk.Toplevel):
         ).pack(anchor="w", pady=(8, 4))
 
         text_wrap = ttk.Frame(outer)
+        btn_row = ttk.Frame(outer)
+        btn_row.pack(side="bottom", fill="x", pady=(12, 0))
         text_wrap.pack(fill="both", expand=True)
         self._changelog_text = tk.Text(
             text_wrap,
+            height=14,
             wrap="word",
             background=PALETTE["surface"],
             foreground=PALETTE["text"],
@@ -346,19 +357,10 @@ class UpdateAvailableDialog(tk.Toplevel):
             highlightthickness=1,
             relief="flat",
             font=("Sans", 10),
-            padx=10,
-            pady=8,
+            padx=12,
+            pady=10,
         )
-        self._changelog_text.tag_configure(
-            "rel_hdr",
-            font=("Sans", 11, "bold"),
-            foreground=PALETTE["accent"],
-        )
-        self._changelog_text.tag_configure(
-            "rel_meta",
-            font=("Sans", 9),
-            foreground=PALETTE["muted"],
-        )
+        self._configure_changelog_tags()
         self._populate_releases(result, loc)
         self._changelog_text.configure(state="disabled")
 
@@ -367,8 +369,6 @@ class UpdateAvailableDialog(tk.Toplevel):
         self._changelog_text.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
 
-        btn_row = ttk.Frame(outer)
-        btn_row.pack(fill="x", pady=(12, 0))
         self._open_releases_btn = ttk.Button(
             btn_row,
             text=tr_for(loc, "settings.updates.open_releases_btn"),
@@ -387,23 +387,111 @@ class UpdateAvailableDialog(tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", self._close)
         self.bind("<Escape>", lambda _e: self._close())
 
-        _center_toplevel(self, parent, min_w=640, min_h=460)
+        _center_toplevel(self, parent, min_w=680, min_h=500)
         self._grab_after_id: str | None = self.after(20, self._safe_grab)
+
+    def _configure_changelog_tags(self) -> None:
+        t = self._changelog_text
+        t.tag_configure("rel_hdr", font=("Sans", 13, "bold"), foreground=PALETTE["accent"])
+        t.tag_configure("rel_meta", font=("Sans", 9), foreground=PALETTE["muted"])
+        t.tag_configure("rel_sep", font=("Sans", 8), foreground=PALETTE["border"])
+        t.tag_configure("md_li0", lmargin1=10, lmargin2=22, spacing1=2, spacing3=2)
+        t.tag_configure("md_li1", lmargin1=26, lmargin2=38, spacing1=1, spacing3=2)
+        t.tag_configure(
+            "md_heading",
+            font=("Sans", 10, "bold"),
+            foreground=PALETTE["text"],
+            spacing1=6,
+            spacing3=3,
+        )
+        t.tag_configure("md_bold", font=("Sans", 10, "bold"), foreground=PALETTE["text"])
+        t.tag_configure(
+            "md_code",
+            font=("TkFixedFont", 9),
+            foreground=PALETTE["accent"],
+        )
+        t.tag_configure("md_link", foreground=PALETTE["accent"], underline=True)
 
     def _populate_releases(self, result: UpdateCheckResult, loc: str) -> None:
         no_notes = tr_for(loc, "settings.updates.no_notes")
         for idx, rel in enumerate(result.newer_releases):
             if idx > 0:
-                self._changelog_text.insert("end", "\n\n")
-            title = rel.name if rel.name and rel.name != rel.tag else rel.tag
-            if rel.name and rel.tag and rel.tag not in rel.name:
-                title = f"{rel.name} ({rel.tag})"
-            self._changelog_text.insert("end", title, "rel_hdr")
+                self._changelog_text.insert("end", "\n" + ("─" * 58) + "\n\n", "rel_sep")
+            ver_label = rel.version or rel.tag.lstrip("vV")
+            self._changelog_text.insert("end", ver_label, "rel_hdr")
             if rel.published_at:
                 date_str = rel.published_at[:10]
                 self._changelog_text.insert("end", f"  •  {date_str}", "rel_meta")
+            self._changelog_text.insert("end", "\n")
             body = rel.body.strip() if rel.body else no_notes
-            self._changelog_text.insert("end", f"\n{body}")
+            self._insert_markdown_body(body)
+
+    def _insert_markdown_body(self, body: str) -> None:
+        heading_re = re.compile(r"^#{1,6}\s+(.*)$")
+        bullet_re = re.compile(r"^(\s*)[-*+]\s+(.*)$")
+        ordered_re = re.compile(r"^(\s*)(\d+\.)\s+(.*)$")
+        rule_re = re.compile(r"^[-*_]{3,}$")
+
+        prev_blank = False
+        for raw_line in body.splitlines():
+            stripped = raw_line.strip()
+            if not stripped:
+                if not prev_blank:
+                    self._changelog_text.insert("end", "\n")
+                prev_blank = True
+                continue
+            prev_blank = False
+
+            if rule_re.match(stripped):
+                self._changelog_text.insert("end", ("─" * 44) + "\n", "rel_sep")
+                continue
+
+            m_head = heading_re.match(stripped)
+            if m_head:
+                self._insert_inline_markdown(m_head.group(1), ("md_heading",))
+                self._changelog_text.insert("end", "\n")
+                continue
+
+            m_bul = bullet_re.match(raw_line)
+            if m_bul:
+                indent_len = len(m_bul.group(1).replace("\t", "  "))
+                level = 1 if indent_len >= 2 else 0
+                li_tag = "md_li1" if level else "md_li0"
+                glyph = "◦ " if level else "• "
+                self._changelog_text.insert("end", glyph, (li_tag,))
+                self._insert_inline_markdown(m_bul.group(2), (li_tag,))
+                self._changelog_text.insert("end", "\n")
+                continue
+
+            m_ord = ordered_re.match(raw_line)
+            if m_ord:
+                indent_len = len(m_ord.group(1).replace("\t", "  "))
+                li_tag = "md_li1" if indent_len >= 2 else "md_li0"
+                self._changelog_text.insert("end", f"{m_ord.group(2)} ", (li_tag,))
+                self._insert_inline_markdown(m_ord.group(3), (li_tag,))
+                self._changelog_text.insert("end", "\n")
+                continue
+
+            self._insert_inline_markdown(stripped, ())
+            self._changelog_text.insert("end", "\n")
+
+    def _insert_inline_markdown(self, line: str, base_tags: tuple[str, ...]) -> None:
+        pos = 0
+        for m in self._INLINE_MD_RE.finditer(line):
+            if m.start() > pos:
+                self._changelog_text.insert("end", line[pos:m.start()], base_tags)
+            code_txt, bold1, bold2, link_txt, _link_url = m.groups()
+            if code_txt is not None:
+                self._changelog_text.insert("end", code_txt, (*base_tags, "md_code"))
+            elif bold1 is not None or bold2 is not None:
+                self._changelog_text.insert(
+                    "end", bold1 if bold1 is not None else bold2, (*base_tags, "md_bold")
+                )
+            elif link_txt is not None:
+                self._changelog_text.insert("end", link_txt, (*base_tags, "md_link"))
+            pos = m.end()
+        if pos < len(line):
+            self._changelog_text.insert("end", line[pos:], base_tags)
 
     def _open_releases(self) -> None:
         webbrowser.open(self._result.releases_url)
