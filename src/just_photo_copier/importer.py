@@ -18,7 +18,7 @@ from .config import AppConfig
 from .history import HistoryDB, compute_quick_hash
 from .i18n import tr
 from .metadata import ExifToolSession
-from .models import MediaItem, MediaType
+from .models import MediaItem, MediaType, refresh_item_missing_status
 from .platform_utils import subprocess_no_window_kwargs
 from .templates import build_relative_subfolder, build_stem, resolve_collision_paths
 from .wpd import WpdTransferSession
@@ -232,6 +232,38 @@ def _download_wpd_file(
         )
 
 
+def _resolve_unit_destination_paths(
+    item: MediaItem,
+    config: AppConfig,
+    *,
+    seq: int,
+    custom_label: str,
+    reserved: set[Path],
+    policy_override: str | None = None,
+) -> list[Path] | None:
+    """Compute final destination paths for ``item`` using active templates and collision policy."""
+    unit_files = item.all_files
+    is_video = item.media_type == MediaType.VIDEO
+    base_dir = Path(
+        config.effective_video_dest_dir() if is_video else config.photo_dest_dir
+    ).expanduser()
+    sub_tpl = config.video_subfolder_template if is_video else config.photo_subfolder_template
+    name_tpl = config.video_filename_template if is_video else config.photo_filename_template
+
+    subfolder = build_relative_subfolder(sub_tpl, item, seq=seq, custom_label=custom_label)
+    stem = build_stem(name_tpl, item, seq=seq, custom_label=custom_label)
+    target_dir = base_dir / subfolder
+    extensions = [f.ext for f in unit_files]
+
+    return resolve_collision_paths(
+        target_dir,
+        stem,
+        extensions,
+        policy=policy_override or config.collision_policy,
+        reserved=reserved,
+    )
+
+
 def run_import(
     items: list[MediaItem],
     *,
@@ -307,21 +339,11 @@ def run_import(
                 continue
 
             unit_files = item.all_files
-            is_video = item.media_type == MediaType.VIDEO
-            base_dir = Path(config.effective_video_dest_dir() if is_video else config.photo_dest_dir).expanduser()
-            sub_tpl = config.video_subfolder_template if is_video else config.photo_subfolder_template
-            name_tpl = config.video_filename_template if is_video else config.photo_filename_template
-
-            subfolder = build_relative_subfolder(sub_tpl, item, seq=seq_num, custom_label=custom_label)
-            stem = build_stem(name_tpl, item, seq=seq_num, custom_label=custom_label)
-            target_dir = base_dir / subfolder
-            extensions = [f.ext for f in unit_files]
-
-            dest_paths = resolve_collision_paths(
-                target_dir,
-                stem,
-                extensions,
-                policy=config.collision_policy,
+            dest_paths = _resolve_unit_destination_paths(
+                item,
+                config,
+                seq=seq_num,
+                custom_label=custom_label,
                 reserved=reserved_paths,
             )
             if dest_paths is None:
@@ -411,6 +433,7 @@ def run_import(
                     )
                     f_item.is_duplicate = True
                     f_item.duplicate_dest = str(dst_path)
+                    refresh_item_missing_status(f_item)
                     f_item.copy_failed = False
                     f_item.copy_error = ""
                     f_item.selected = False
@@ -434,17 +457,98 @@ def run_import(
     return summary
 
 
-def mark_items_as_imported(items: list[MediaItem], *, history: HistoryDB) -> int:
-    """Record selected items in HistoryDB as already imported without copying files.
+def mark_items_as_imported(
+    items: list[MediaItem],
+    *,
+    history: HistoryDB,
+    config: AppConfig | None = None,
+    custom_label: str = "",
+    require_selected: bool = True,
+) -> int:
+    """Record items in HistoryDB as already imported without copying files.
 
+    Computes ``dest_path`` using the active destination directories, templates, and
+    collision rules from ``config`` (identical to ``run_import``) without writing files.
     Returns the number of newly marked underlying files.
     """
-    selected = [item for item in items if item.selected]
+    selected = [item for item in items if item.selected] if require_selected else list(items)
     if not selected:
         return 0
 
+    cfg = config or AppConfig()
+    reserved_paths: set[Path] = set()
     rows: list[tuple[str, str, int, str, str, str]] = []
     marked_files = 0
+    for seq_num, item in enumerate(selected, start=1):
+        dest_paths = _resolve_unit_destination_paths(
+            item,
+            cfg,
+            seq=seq_num,
+            custom_label=custom_label,
+            reserved=reserved_paths,
+        )
+        if dest_paths is None:
+            # With collision_policy='skip', fall back to the direct template path so the item can still be marked.
+            dest_paths = _resolve_unit_destination_paths(
+                item,
+                cfg,
+                seq=seq_num,
+                custom_label=custom_label,
+                reserved=reserved_paths,
+                policy_override="overwrite",
+            ) or []
+
+        for f_item, dst_path in zip(item.all_files, dest_paths):
+            qhash = f_item.quick_hash
+            if not qhash and f_item.path is not None and f_item.path.exists():
+                try:
+                    qhash = compute_quick_hash(f_item.path, size=f_item.size)
+                    f_item.quick_hash = qhash
+                except OSError:
+                    qhash = ""
+
+            reserved_paths.add(dst_path)
+            dest_marker = str(dst_path)
+            rows.append(
+                (
+                    qhash,
+                    "",
+                    f_item.size,
+                    f_item.filename,
+                    f_item.taken_at.isoformat(),
+                    dest_marker,
+                )
+            )
+            marked_files += 1
+
+            f_item.is_duplicate = True
+            f_item.duplicate_dest = dest_marker
+            refresh_item_missing_status(f_item)
+            f_item.copy_failed = False
+            f_item.copy_error = ""
+
+        item.selected = False
+
+    history.record_imports_batch(rows)
+    return marked_files
+
+
+def unmark_items_as_imported(
+    items: list[MediaItem],
+    *,
+    history: HistoryDB,
+    require_selected: bool = True,
+) -> int:
+    """Remove items from HistoryDB and clear their “Downloaded” state.
+
+    Returns the number of unmarked underlying files whose state or DB rows were cleared.
+    """
+    selected = [item for item in items if item.selected] if require_selected else list(items)
+    if not selected:
+        return 0
+
+    rows: list[tuple[str, str, int, str, str]] = []
+    unmarked_files = 0
     for item in selected:
         for f_item in item.all_files:
             qhash = f_item.quick_hash
@@ -455,34 +559,12 @@ def mark_items_as_imported(items: list[MediaItem], *, history: HistoryDB) -> int
                 except OSError:
                     qhash = ""
 
-            dest_marker = f_item.duplicate_dest or str(f_item.path or f_item.filename)
-            already = history.find_duplicate(
-                file_size=f_item.size,
-                quick_hash=qhash,
-                orig_name=f_item.filename,
-                taken_at=f_item.taken_at.isoformat(),
-            )
-            if not already:
-                rows.append(
-                    (
-                        qhash,
-                        "",
-                        f_item.size,
-                        f_item.filename,
-                        f_item.taken_at.isoformat(),
-                        dest_marker,
-                    )
-                )
-                marked_files += 1
-            else:
-                dest_marker = already
+            rows.append((qhash, "", f_item.size, f_item.filename, f_item.taken_at.isoformat()))
+            if f_item.is_duplicate or f_item.duplicate_dest:
+                unmarked_files += 1
+            f_item.is_duplicate = False
+            f_item.duplicate_dest = ""
+            f_item.dest_missing = False
 
-            f_item.is_duplicate = True
-            f_item.duplicate_dest = dest_marker
-            f_item.copy_failed = False
-            f_item.copy_error = ""
-
-        item.selected = False
-
-    history.record_imports_batch(rows)
-    return marked_files
+    history.delete_imports_batch(rows)
+    return unmarked_files

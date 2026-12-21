@@ -16,7 +16,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Callable
@@ -101,10 +101,18 @@ class UpdateCheckResult:
     latest: ReleaseInfo | None
     newer_releases: list[ReleaseInfo]
     releases_url: str
+    all_releases: list[ReleaseInfo] = field(default_factory=list)
 
     @property
     def has_update(self) -> bool:
         return bool(self.newer_releases)
+
+    @property
+    def history_releases(self) -> list[ReleaseInfo]:
+        """Return releases up to and including ``current_version`` (newest first)."""
+        return [
+            r for r in self.all_releases if not is_newer_version(r.version, self.current_version)
+        ]
 
 
 @dataclass(frozen=True)
@@ -468,14 +476,16 @@ def parse_github_releases(
 
     max_len = max(len(ver) for ver, _ in candidates)
     candidates.sort(key=lambda pair: pair[0] + (0,) * (max_len - len(pair[0])), reverse=True)
-    latest = candidates[0][1]
-    newer = [info for _ver, info in candidates if is_newer_version(info.version, current_version)]
+    all_sorted = [info for _ver, info in candidates]
+    latest = all_sorted[0]
+    newer = [info for info in all_sorted if is_newer_version(info.version, current_version)]
 
     return UpdateCheckResult(
         current_version=current_version,
         latest=latest,
         newer_releases=newer,
         releases_url=base_releases_url,
+        all_releases=all_sorted,
     )
 
 

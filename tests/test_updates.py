@@ -108,10 +108,12 @@ def test_parse_github_releases_filters_prereleases_and_orders_newer() -> None:
     assert result.latest is not None
     assert result.latest.tag == "v0.8.0"
     assert [r.tag for r in result.newer_releases] == ["v0.8.0", "v0.7.2"]
+    assert [r.tag for r in result.history_releases] == ["v0.7.1", "v0.7.0"]
     assert result.releases_url == "https://github.com/KozlovEvgeny/just-photo-copier/releases"
 
     up_to_date = parse_github_releases(items, current_version="0.8.0")
     assert up_to_date.has_update is False
+    assert [r.tag for r in up_to_date.history_releases] == ["v0.8.0", "v0.7.2", "v0.7.1", "v0.7.0"]
     assert up_to_date.latest is not None and up_to_date.latest.tag == "v0.8.0"
     assert up_to_date.newer_releases == []
 

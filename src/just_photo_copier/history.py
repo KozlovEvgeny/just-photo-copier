@@ -91,7 +91,7 @@ class HistoryDB:
         with self._lock:
             if full_hash:
                 row = self._conn.execute(
-                    "SELECT dest_path FROM imported_files WHERE full_hash = ? LIMIT 1",
+                    "SELECT dest_path FROM imported_files WHERE full_hash = ? ORDER BY id DESC LIMIT 1",
                     (full_hash,),
                 ).fetchone()
                 if row:
@@ -99,7 +99,8 @@ class HistoryDB:
 
             if quick_hash:
                 row = self._conn.execute(
-                    "SELECT dest_path FROM imported_files WHERE quick_hash = ? AND file_size = ? LIMIT 1",
+                    "SELECT dest_path FROM imported_files "
+                    "WHERE quick_hash = ? AND file_size = ? ORDER BY id DESC LIMIT 1",
                     (quick_hash, file_size),
                 ).fetchone()
                 if row:
@@ -109,13 +110,71 @@ class HistoryDB:
             if not quick_hash and orig_name and taken_at:
                 row = self._conn.execute(
                     "SELECT dest_path FROM imported_files "
-                    "WHERE orig_name = ? AND file_size = ? AND taken_at = ? LIMIT 1",
+                    "WHERE orig_name = ? AND file_size = ? AND taken_at = ? ORDER BY id DESC LIMIT 1",
                     (orig_name, file_size, taken_at),
                 ).fetchone()
                 if row:
                     return str(row[0])
 
         return None
+
+    def _delete_matching_rows(
+        self,
+        *,
+        quick_hash: str,
+        full_hash: str,
+        file_size: int,
+        orig_name: str,
+        taken_at: str,
+    ) -> None:
+        clauses: list[str] = []
+        params: list[object] = []
+        if full_hash:
+            clauses.append("full_hash = ?")
+            params.append(full_hash)
+        if quick_hash:
+            clauses.append("(quick_hash = ? AND file_size = ?)")
+            params.extend((quick_hash, file_size))
+        if orig_name and taken_at:
+            if not quick_hash:
+                clauses.append("(orig_name = ? AND file_size = ? AND taken_at = ?)")
+                params.extend((orig_name, file_size, taken_at))
+            else:
+                clauses.append("(quick_hash = '' AND orig_name = ? AND file_size = ? AND taken_at = ?)")
+                params.extend((orig_name, file_size, taken_at))
+        if not clauses:
+            return
+        self._conn.execute(
+            f"DELETE FROM imported_files WHERE {' OR '.join(clauses)}",
+            tuple(params),
+        )
+
+    def _insert_row(
+        self,
+        *,
+        quick_hash: str,
+        full_hash: str,
+        file_size: int,
+        orig_name: str,
+        taken_at: str,
+        dest_path: str,
+        imported_at: str,
+    ) -> None:
+        self._delete_matching_rows(
+            quick_hash=quick_hash,
+            full_hash=full_hash,
+            file_size=file_size,
+            orig_name=orig_name,
+            taken_at=taken_at,
+        )
+        self._conn.execute(
+            """
+            INSERT INTO imported_files
+                (quick_hash, full_hash, file_size, orig_name, taken_at, dest_path, imported_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (quick_hash, full_hash, file_size, orig_name, taken_at, dest_path, imported_at),
+        )
 
     def record_import(
         self,
@@ -129,32 +188,75 @@ class HistoryDB:
     ) -> None:
         now = datetime.now(timezone.utc).isoformat()
         with self._lock:
-            self._conn.execute(
-                """
-                INSERT INTO imported_files
-                    (quick_hash, full_hash, file_size, orig_name, taken_at, dest_path, imported_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (quick_hash, full_hash, file_size, orig_name, taken_at, dest_path, now),
+            self._insert_row(
+                quick_hash=quick_hash,
+                full_hash=full_hash,
+                file_size=file_size,
+                orig_name=orig_name,
+                taken_at=taken_at,
+                dest_path=dest_path,
+                imported_at=now,
             )
             self._conn.commit()
 
     def record_imports_batch(self, rows: list[tuple[str, str, int, str, str, str]]) -> None:
-        """Insert multiple (quick_hash, full_hash, file_size, orig_name, taken_at, dest_path) rows in one transaction."""
+        """Replace any matching rows and insert new records in one transaction."""
         if not rows:
             return
         now = datetime.now(timezone.utc).isoformat()
-        payload = [(*row, now) for row in rows]
         with self._lock:
-            self._conn.executemany(
-                """
-                INSERT INTO imported_files
-                    (quick_hash, full_hash, file_size, orig_name, taken_at, dest_path, imported_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                payload,
-            )
+            for quick_hash, full_hash, file_size, orig_name, taken_at, dest_path in rows:
+                self._insert_row(
+                    quick_hash=quick_hash,
+                    full_hash=full_hash,
+                    file_size=file_size,
+                    orig_name=orig_name,
+                    taken_at=taken_at,
+                    dest_path=dest_path,
+                    imported_at=now,
+                )
             self._conn.commit()
+
+    def delete_import(
+        self,
+        *,
+        quick_hash: str,
+        full_hash: str = "",
+        file_size: int,
+        orig_name: str,
+        taken_at: str,
+    ) -> int:
+        """Delete matching rows for one file and return number of deleted rows."""
+        with self._lock:
+            before = self._conn.total_changes
+            self._delete_matching_rows(
+                quick_hash=quick_hash,
+                full_hash=full_hash,
+                file_size=file_size,
+                orig_name=orig_name,
+                taken_at=taken_at,
+            )
+            deleted = self._conn.total_changes - before
+            self._conn.commit()
+            return deleted
+
+    def delete_imports_batch(self, rows: list[tuple[str, str, int, str, str]]) -> int:
+        """Delete matching rows for multiple (quick_hash, full_hash, file_size, orig_name, taken_at)."""
+        if not rows:
+            return 0
+        with self._lock:
+            before = self._conn.total_changes
+            for quick_hash, full_hash, file_size, orig_name, taken_at in rows:
+                self._delete_matching_rows(
+                    quick_hash=quick_hash,
+                    full_hash=full_hash,
+                    file_size=file_size,
+                    orig_name=orig_name,
+                    taken_at=taken_at,
+                )
+            deleted = self._conn.total_changes - before
+            self._conn.commit()
+            return deleted
 
     def count(self) -> int:
         with self._lock:

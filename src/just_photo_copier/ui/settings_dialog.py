@@ -9,7 +9,7 @@ import tkinter as tk
 import webbrowser
 from pathlib import Path
 from tkinter import filedialog, ttk
-from typing import Callable
+from typing import Callable, Literal
 
 from .. import APP_AUTHOR, APP_EMAIL, APP_LICENSE, APP_NAME, APP_REPO_URL, __version__
 from ..config import AppConfig
@@ -34,7 +34,7 @@ from ..templates import (
 )
 from ..thumbnails import ThumbnailService, clear_thumbnail_cache, get_thumbnail_cache_stats
 from ..updates import UpdateCheckResult, check_for_updates
-from .dialogs import UpdateAvailableDialog, messagebox
+from .dialogs import UpdateAvailableDialog, VersionHistoryDialog, messagebox
 from .help_dialog import HelpDialog
 from .theme import (
     PALETTE,
@@ -133,13 +133,32 @@ class SettingsDialog(tk.Toplevel):
         self._notify_change()
 
     def _on_check_updates_clicked(self) -> None:
-        """Query GitHub Releases in the background and show status or release history."""
+        """Query GitHub Releases in the background and show status or newer changelogs."""
+        self._start_release_fetch("update")
+
+    def _on_version_history_clicked(self) -> None:
+        """Query GitHub Releases in the background and display release history up to current."""
+        self._start_release_fetch("history")
+
+    def _start_release_fetch(self, mode: Literal["update", "history"]) -> None:
         if getattr(self, "_checking_updates", False):
             return
         self._checking_updates = True
+        self._update_fetch_mode = mode
+        loc = self._session_lang
         self._check_updates_btn.configure(
             state="disabled",
-            text=tr_for(self._session_lang, "settings.about.checking_updates"),
+            text=tr_for(
+                loc,
+                "settings.about.checking_updates" if mode == "update" else "settings.about.check_updates_btn",
+            ),
+        )
+        self._version_history_btn.configure(
+            state="disabled",
+            text=tr_for(
+                loc,
+                "settings.about.loading_history" if mode == "history" else "settings.about.version_history_btn",
+            ),
         )
         result_queue: queue.SimpleQueue[tuple[UpdateCheckResult | None, str | None]] = (
             queue.SimpleQueue()
@@ -175,12 +194,17 @@ class SettingsDialog(tk.Toplevel):
         err_msg: str | None,
     ) -> None:
         self._checking_updates = False
+        mode = getattr(self, "_update_fetch_mode", "update")
         if not self.winfo_exists():
             return
         loc = self._session_lang
         self._check_updates_btn.configure(
             state="normal",
             text=tr_for(loc, "settings.about.check_updates_btn"),
+        )
+        self._version_history_btn.configure(
+            state="normal",
+            text=tr_for(loc, "settings.about.version_history_btn"),
         )
         if err_msg is not None or result is None:
             messagebox.showerror(
@@ -189,6 +213,9 @@ class SettingsDialog(tk.Toplevel):
                 parent=self,
                 lang=loc,
             )
+            return
+        if mode == "history":
+            self._history_dialog = VersionHistoryDialog(self, result, lang=loc)
             return
         if not result.has_update:
             messagebox.showinfo(
@@ -673,17 +700,25 @@ class SettingsDialog(tk.Toplevel):
             style="Muted.TLabel",
         ).pack(side="left", anchor="w")
         self._checking_updates = False
+        self._update_fetch_mode: Literal["update", "history"] = "update"
         self._update_poll_after_id: str | None = None
         self._update_result_queue: queue.SimpleQueue[tuple[UpdateCheckResult | None, str | None]] = (
             queue.SimpleQueue()
         )
         self._update_dialog: UpdateAvailableDialog | None = None
+        self._history_dialog: VersionHistoryDialog | None = None
         self._check_updates_btn = ttk.Button(
             ver_row,
             text=tr_for(self._session_lang, "settings.about.check_updates_btn"),
             command=self._on_check_updates_clicked,
         )
         self._check_updates_btn.pack(side="right")
+        self._version_history_btn = ttk.Button(
+            ver_row,
+            text=tr_for(self._session_lang, "settings.about.version_history_btn"),
+            command=self._on_version_history_clicked,
+        )
+        self._version_history_btn.pack(side="right", padx=(0, 8))
 
         startup_row = ttk.Frame(header_lf)
         startup_row.pack(fill="x")

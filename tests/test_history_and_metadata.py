@@ -51,6 +51,44 @@ def test_history_db_deduplication_and_clear(tmp_path: Path) -> None:
         assert db.find_duplicate(file_size=999, full_hash="full999") == "/photos/2026/IMG_0001.JPG"
         assert db.find_duplicate(file_size=12345, quick_hash="other") is None
 
+        # Re-importing same file replaces old entry instead of adding a duplicate row
+        db.record_import(
+            quick_hash="abc123",
+            full_hash="full999",
+            file_size=12345,
+            orig_name="IMG_0001.JPG",
+            taken_at="2026-05-01T10:00:00",
+            dest_path="/photos/2026/2026-07 zzz/IMG_0001_1.JPG",
+        )
+        assert db.count() == 1
+        assert db.find_duplicate(file_size=12345, quick_hash="abc123") == "/photos/2026/2026-07 zzz/IMG_0001_1.JPG"
+        assert db.find_duplicate(file_size=999, full_hash="full999") == "/photos/2026/2026-07 zzz/IMG_0001_1.JPG"
+        assert (
+            db.find_duplicate(file_size=12345, orig_name="IMG_0001.JPG", taken_at="2026-05-01T10:00:00")
+            == "/photos/2026/2026-07 zzz/IMG_0001_1.JPG"
+        )
+
+        # Deleting a record removes it cleanly while preserving other rows
+        db.record_import(
+            quick_hash="other999",
+            full_hash="full_other",
+            file_size=555,
+            orig_name="IMG_0002.JPG",
+            taken_at="2026-05-02T10:00:00",
+            dest_path="/photos/2026/IMG_0002.JPG",
+        )
+        assert db.count() == 2
+        deleted = db.delete_import(
+            quick_hash="abc123",
+            file_size=12345,
+            orig_name="IMG_0001.JPG",
+            taken_at="2026-05-01T10:00:00",
+        )
+        assert deleted == 1
+        assert db.count() == 1
+        assert db.find_duplicate(file_size=12345, quick_hash="abc123") is None
+        assert db.find_duplicate(file_size=555, quick_hash="other999") == "/photos/2026/IMG_0002.JPG"
+
         db.clear()
         assert db.count() == 0
     finally:

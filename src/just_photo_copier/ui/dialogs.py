@@ -308,11 +308,13 @@ class UpdateAvailableDialog(tk.Toplevel):
         *,
         lang: str | None = None,
         on_restart_requested: Callable[[Callable[[], None]], None] | None = None,
+        history_only: bool = False,
     ) -> None:
         super().__init__(parent)
         self._result = result
         loc = _resolve_lang(parent, lang)
         self._loc = loc
+        self._history_only = history_only
         self._on_restart_requested = on_restart_requested
         self._installing = False
         self._install_stage = ""
@@ -332,7 +334,12 @@ class UpdateAvailableDialog(tk.Toplevel):
             except tk.TclError:
                 pass
 
-        self.title(tr_for(loc, "settings.updates.available_title"))
+        title_key = (
+            "settings.updates.history_title"
+            if history_only
+            else "settings.updates.available_title"
+        )
+        self.title(tr_for(loc, title_key))
         self.configure(background=PALETTE["bg"])
         self.minsize(560, 380)
         self.geometry("680x500")
@@ -341,15 +348,23 @@ class UpdateAvailableDialog(tk.Toplevel):
         outer = ttk.Frame(self, padding=(16, 14))
         outer.pack(fill="both", expand=True)
 
-        latest_label = result.latest.version if result.latest else result.current_version
-        ttk.Label(
-            outer,
-            text=tr_for(
+        if history_only:
+            header_text = tr_for(
+                loc,
+                "settings.updates.history_header",
+                version=result.current_version,
+            )
+        else:
+            latest_label = result.latest.version if result.latest else result.current_version
+            header_text = tr_for(
                 loc,
                 "settings.updates.available_header",
                 latest=latest_label,
                 current=result.current_version,
-            ),
+            )
+        ttk.Label(
+            outer,
+            text=header_text,
             font=("Sans", 11, "bold"),
             wraplength=630,
             justify="left",
@@ -410,14 +425,16 @@ class UpdateAvailableDialog(tk.Toplevel):
         )
         if result.latest is None:
             self._update_now_btn.configure(state="disabled")
-        self._update_now_btn.pack(side="left")
+        if not history_only:
+            self._update_now_btn.pack(side="left")
 
         self._open_releases_btn = ttk.Button(
             btn_row,
             text=tr_for(loc, "settings.updates.open_releases_btn"),
+            style="Accent.TButton" if history_only else "TButton",
             command=self._open_releases,
         )
-        self._open_releases_btn.pack(side="left", padx=(8, 0))
+        self._open_releases_btn.pack(side="left", padx=(0, 0) if history_only else (8, 0))
 
         self._close_btn = ttk.Button(
             btn_row,
@@ -455,8 +472,17 @@ class UpdateAvailableDialog(tk.Toplevel):
         t.tag_configure("md_link", foreground=PALETTE["accent"], underline=True)
 
     def _populate_releases(self, result: UpdateCheckResult, loc: str) -> None:
+        releases = result.history_releases if self._history_only else result.newer_releases
+        if not releases:
+            if self._history_only:
+                self._changelog_text.insert(
+                    "end",
+                    tr_for(loc, "settings.updates.history_empty", version=result.current_version),
+                    "rel_meta",
+                )
+            return
         no_notes = tr_for(loc, "settings.updates.no_notes")
-        for idx, rel in enumerate(result.newer_releases):
+        for idx, rel in enumerate(releases):
             if idx > 0:
                 self._changelog_text.insert("end", "\n" + ("─" * 58) + "\n\n", "rel_sep")
             ver_label = rel.version or rel.tag.lstrip("vV")
@@ -742,7 +768,11 @@ class UpdateAvailableDialog(tk.Toplevel):
             return
         try:
             self.grab_set()
-            focus_btn = self._update_now_btn if self._result.latest is not None else self._open_releases_btn
+            focus_btn = (
+                self._update_now_btn
+                if (not self._history_only and self._result.latest is not None)
+                else self._open_releases_btn
+            )
             focus_btn.focus_set()
         except tk.TclError:
             pass
@@ -774,6 +804,19 @@ class UpdateAvailableDialog(tk.Toplevel):
                     restore.grab_set()
             except tk.TclError:
                 pass
+
+
+class VersionHistoryDialog(UpdateAvailableDialog):
+    """Theme-aware window listing release changelogs up to the installed version."""
+
+    def __init__(
+        self,
+        parent: tk.Misc | None,
+        result: UpdateCheckResult,
+        *,
+        lang: str | None = None,
+    ) -> None:
+        super().__init__(parent, result, lang=lang, history_only=True)
 
 
 messagebox = _ThemedMessageBoxNamespace()

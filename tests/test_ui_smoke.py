@@ -854,6 +854,9 @@ def test_settings_about_check_updates_flows(
         assert dlg._check_updates_btn.winfo_exists()
         assert dlg._check_updates_btn.cget("text") == "Проверить обновления"
         assert dlg._check_updates_btn.pack_info()["side"] == "right"
+        assert dlg._version_history_btn.winfo_exists()
+        assert dlg._version_history_btn.cget("text") == "История версий"
+        assert dlg._version_history_btn.winfo_rootx() < dlg._check_updates_btn.winfo_rootx()
 
         assert cfg.check_updates_on_startup is True
         assert dlg._check_updates_startup_cb.pack_info()["side"] == "right"
@@ -986,6 +989,52 @@ def test_settings_about_check_updates_flows(
         upd_dlg._open_releases_btn.invoke()
         assert opened_urls == ["https://github.com/KozlovEvgeny/just-photo-copier/releases"]
         upd_dlg._close()
+
+        # 4) Version history button opens VersionHistoryDialog showing releases <= current_version
+        hist_res = UpdateCheckResult(
+            current_version="0.7.1",
+            latest=newer_res.newer_releases[0],
+            newer_releases=newer_res.newer_releases,
+            releases_url="https://github.com/KozlovEvgeny/just-photo-copier/releases",
+            all_releases=[
+                newer_res.newer_releases[0],
+                ReleaseInfo(
+                    tag="v0.7.1",
+                    version="0.7.1",
+                    name="v0.7.1",
+                    body="### Fixes\n\n- Folder **fix** with `path`",
+                    html_url="https://github.com/KozlovEvgeny/just-photo-copier/releases/tag/v0.7.1",
+                    published_at="2026-12-20T17:04:28Z",
+                ),
+                ReleaseInfo(
+                    tag="v0.7.0",
+                    version="0.7.0",
+                    name="v0.7.0",
+                    body="- Initial help window",
+                    html_url="https://github.com/KozlovEvgeny/just-photo-copier/releases/tag/v0.7.0",
+                    published_at="2026-12-20T14:00:00Z",
+                ),
+            ],
+        )
+        monkeypatch.setattr(settings_mod, "check_for_updates", lambda **_kw: hist_res)
+        dlg._on_version_history_clicked()
+        deadline = time.monotonic() + 2.0
+        while dlg._history_dialog is None and time.monotonic() < deadline:
+            root.update()
+            time.sleep(0.02)
+        hist_dlg = dlg._history_dialog
+        assert hist_dlg is not None and hist_dlg.winfo_exists()
+        hist_dlg.update()
+
+        assert hist_dlg.title() == "История версий"
+        assert not hist_dlg._update_now_btn.winfo_ismapped()
+        hist_dump = hist_dlg._changelog_text.get("1.0", "end")
+        assert "0.7.1" in hist_dump
+        assert "Folder fix with path" in hist_dump
+        assert "0.7.0" in hist_dump
+        assert "Initial help window" in hist_dump
+        assert "0.8.0" not in hist_dump
+        hist_dlg._close()
         dlg._close()
     finally:
         history.close()
@@ -1203,3 +1252,323 @@ def test_update_available_dialog_install_and_restart_flows(
         assert not dlg.winfo_exists()
     finally:
         root.destroy()
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")),
+    reason="No display server available",
+)
+def test_duplicate_cards_display_recorded_db_dest_instead_of_template(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+    from types import SimpleNamespace
+    from just_photo_copier.history import compute_quick_hash
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    src_dir = tmp_path / "CARD" / "DCIM"
+    src_dir.mkdir(parents=True)
+    p1 = src_dir / "IMG_3001.JPG"
+    p2 = src_dir / "IMG_3002.JPG"
+    Image.new("RGB", (80, 60), color=(30, 80, 140)).save(p1)
+    Image.new("RGB", (80, 60), color=(140, 80, 30)).save(p2)
+
+    dest_root = tmp_path / "PICTURES"
+    other_root = tmp_path / "OLD_ARCHIVE"
+    recorded_p1 = dest_root / "2026" / "OldSubfolder" / "Renamed_From_DB.JPG"
+
+    cfg = AppConfig.load()
+    cfg.photo_dest_dir = str(dest_root)
+    cfg.photo_subfolder_template = "CurrentTemplate/{YYYY}"
+    cfg.photo_filename_template = "Current_{orig}"
+    cfg.save()
+    set_locale(cfg.language)
+
+    history = HistoryDB()
+    qhash1 = compute_quick_hash(p1)
+    history.record_import(
+        quick_hash=qhash1,
+        full_hash="fh3001",
+        file_size=p1.stat().st_size,
+        orig_name=p1.name,
+        taken_at="2026-12-21T10:00:00",
+        dest_path=str(recorded_p1),
+    )
+
+    exiftool = ExifToolSession()
+    thumbs = ThumbnailService(exiftool)
+    win = MainWindow(
+        config=cfg,
+        history=history,
+        exiftool=exiftool,
+        thumbs=thumbs,
+        initial_folder=str(tmp_path / "CARD"),
+    )
+
+    try:
+        deadline = time.monotonic() + 5.0
+        while len(win._cards) < 2 and time.monotonic() < deadline:
+            win.update()
+            time.sleep(0.02)
+
+        by_name = {it.filename: it for it in win._all_items}
+        c1 = win._cards[by_name["IMG_3001.JPG"].uid]
+        c2 = win._cards[by_name["IMG_3002.JPG"].uid]
+
+        # Duplicate card displays actual recorded DB subfolder & filename (not CurrentTemplate / Current_)
+        assert c1.subfolder_lbl.cget("text") == "2026/OldSubfolder/"
+        assert c1.new_name_lbl.cget("text") == "→ Renamed_From_DB.JPG"
+
+        # Focusing duplicate shows recorded full path in bottom bar
+        win._on_card_click(by_name["IMG_3001.JPG"], SimpleNamespace(state=0))
+        assert win._dest_preview_var.get() == f"→ {recorded_p1}"
+
+        # Non-duplicate card still shows current template preview
+        assert c2.subfolder_lbl.cget("text").startswith("CurrentTemplate/")
+        assert c2.new_name_lbl.cget("text") == "→ Current_IMG_3002.JPG"
+
+        # When photo_dest_dir points elsewhere, duplicate outside base_dir shows full parent directory
+        cfg.photo_dest_dir = str(other_root)
+        win._refresh_card_new_names()
+        assert c1.subfolder_lbl.cget("text") == f"{recorded_p1.parent}/"
+
+        # Marking second card downloaded updates its card immediately to computed template DB dest
+        cfg.photo_dest_dir = str(dest_root)
+        win._refresh_card_new_names()
+        win._on_card_click(by_name["IMG_3002.JPG"], SimpleNamespace(state=0))
+        win._apply_mark_downloaded([by_name["IMG_3002.JPG"]])
+        assert c2.item.is_duplicate is True
+        assert c2.subfolder_lbl.cget("text").startswith("CurrentTemplate/")
+        assert c2.new_name_lbl.cget("text") == "→ Current_IMG_3002.JPG"
+    finally:
+        win._on_close()
+        exiftool.close()
+        history.close()
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")),
+    reason="No display server available",
+)
+def test_toolbar_split_unmark_and_card_context_menu(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    src_dir = tmp_path / "CARD" / "DCIM"
+    src_dir.mkdir(parents=True)
+    for name, color in (("IMG_4001.JPG", (20, 60, 120)), ("IMG_4002.JPG", (120, 60, 20))):
+        Image.new("RGB", (80, 60), color=color).save(src_dir / name)
+
+    cfg = AppConfig.load()
+    cfg.photo_dest_dir = str(tmp_path / "PICTURES")
+    cfg.language = "ru"
+    cfg.save()
+    set_locale("ru")
+
+    history = HistoryDB()
+    exiftool = ExifToolSession()
+    thumbs = ThumbnailService(exiftool)
+    win = MainWindow(
+        config=cfg,
+        history=history,
+        exiftool=exiftool,
+        thumbs=thumbs,
+        initial_folder=str(tmp_path / "CARD"),
+    )
+
+    try:
+        deadline = time.monotonic() + 5.0
+        while len(win._cards) < 2 and time.monotonic() < deadline:
+            win.update()
+            time.sleep(0.02)
+        win.update()
+
+        # 1) Verify toolbar geometry:
+        #    - left selection row 1 vs Errors button below it on left
+        #    - right action buttons order: Mark -> Unmark -> Import
+        #    - Re-import checkbox below right buttons and right-aligned
+        assert win._mark_dup_btn.cget("text") == "Отметить скачанными"
+        assert win._unmark_dup_btn.cget("text") == "Снять отметку"
+        assert (
+            win._mark_dup_btn.winfo_rootx()
+            < win._unmark_dup_btn.winfo_rootx()
+            < win._import_btn.winfo_rootx()
+        )
+        assert win._select_errors_btn.winfo_rooty() > win._mark_dup_btn.winfo_rooty() - 5
+        # Errors button sits strictly under selection buttons on the left
+        assert win._select_errors_btn.winfo_rootx() < win._mark_dup_btn.winfo_rootx()
+        assert win._reimport_chk.winfo_rooty() > win._import_btn.winfo_rooty()
+
+        by_name = {it.filename: it for it in win._all_items}
+        item1 = by_name["IMG_4001.JPG"]
+        item2 = by_name["IMG_4002.JPG"]
+
+        # 2) Right-click context menu on unselected card 2 -> Mark as downloaded
+        win._set_selection_mode("none")
+        assert str(win._unmark_dup_btn.cget("state")) == "disabled"
+        win.update()
+
+        monkeypatch.setattr(window_mod.messagebox, "askyesno", lambda *_a, **_kw: True)
+        monkeypatch.setattr(
+            window_mod.tk.Menu,
+            "tk_popup",
+            lambda self_menu, *_a: None,
+        )
+        ev = SimpleNamespace(
+            x_root=win.winfo_rootx() + 100,
+            y_root=win.winfo_rooty() + 100,
+        )
+        win._on_card_context_menu(item2, ev)  # type: ignore[arg-type]
+        menu = win._card_context_menu
+        assert menu.entrycget(0, "label") == "Отметить скачанным"
+        assert menu.entrycget(1, "label") == "Снять отметку"
+        assert str(menu.entrycget(0, "state")) == "normal"
+        assert str(menu.entrycget(1, "state")) == "disabled"
+
+        menu.invoke(0)
+        assert item2.is_duplicate is True
+        assert history.count() == 1
+
+        # 3) Right-click context menu on duplicate card 2 -> Unmark removes DB record
+        win._on_card_context_menu(item2, ev)  # type: ignore[arg-type]
+        assert str(menu.entrycget(1, "state")) == "normal"
+        menu.invoke(1)
+        assert item2.is_duplicate is False
+        assert item2.duplicate_dest == ""
+        assert history.count() == 0
+
+        # 4) Toolbar button Unmark works on selected duplicate items
+        win._apply_mark_downloaded([item1])
+        assert item1.is_duplicate is True
+        assert history.count() == 1
+        item1.selected = True
+        win._update_counters()
+        assert str(win._unmark_dup_btn.cget("state")) == "normal"
+        win._on_unmark_downloaded_clicked()
+        assert item1.is_duplicate is False
+        assert item1.duplicate_dest == ""
+        assert history.count() == 0
+        assert str(win._unmark_dup_btn.cget("state")) == "disabled"
+    finally:
+        win._on_close()
+        exiftool.close()
+        history.close()
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")),
+    reason="No display server available",
+)
+def test_missing_destination_badge_and_selection_button(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+    from just_photo_copier.history import compute_quick_hash
+    from just_photo_copier.ui.theme import PALETTE
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    src_dir = tmp_path / "CARD" / "DCIM"
+    src_dir.mkdir(parents=True)
+    p_present = src_dir / "IMG_5001.JPG"
+    p_missing = src_dir / "IMG_5002.JPG"
+    Image.new("RGB", (80, 60), color=(40, 120, 40)).save(p_present)
+    Image.new("RGB", (80, 60), color=(120, 40, 40)).save(p_missing)
+
+    dest_present = tmp_path / "PICTURES" / "2026" / "IMG_5001.JPG"
+    dest_present.parent.mkdir(parents=True)
+    dest_present.write_bytes(p_present.read_bytes())
+    dest_missing = tmp_path / "PICTURES" / "2026" / "IMG_5002_deleted.JPG"  # intentionally absent
+
+    cfg = AppConfig.load()
+    cfg.photo_dest_dir = str(tmp_path / "PICTURES")
+    cfg.language = "ru"
+    cfg.save()
+    set_locale("ru")
+
+    history = HistoryDB()
+    history.record_import(
+        quick_hash=compute_quick_hash(p_present),
+        full_hash="fh5001",
+        file_size=p_present.stat().st_size,
+        orig_name=p_present.name,
+        taken_at="2026-12-21T10:00:00",
+        dest_path=str(dest_present),
+    )
+    history.record_import(
+        quick_hash=compute_quick_hash(p_missing),
+        full_hash="fh5002",
+        file_size=p_missing.stat().st_size,
+        orig_name=p_missing.name,
+        taken_at="2026-12-21T10:01:00",
+        dest_path=str(dest_missing),
+    )
+
+    exiftool = ExifToolSession()
+    thumbs = ThumbnailService(exiftool)
+    win = MainWindow(
+        config=cfg,
+        history=history,
+        exiftool=exiftool,
+        thumbs=thumbs,
+        initial_folder=str(tmp_path / "CARD"),
+    )
+
+    try:
+        deadline = time.monotonic() + 5.0
+        while len(win._cards) < 2 and time.monotonic() < deadline:
+            win.update()
+            time.sleep(0.02)
+        win.update()
+
+        by_name = {it.filename: it for it in win._all_items}
+        c_present = win._cards[by_name["IMG_5001.JPG"].uid]
+        c_missing = win._cards[by_name["IMG_5002.JPG"].uid]
+
+        # Present file has Downloaded badge only (no Missing warning badge)
+        assert c_present.dup_badge.winfo_ismapped() == 1
+        assert c_present.missing_badge.winfo_ismapped() == 0
+
+        # Missing file has BOTH Downloaded (bottom-right) and yellow Missing warning badge (bottom-left)
+        assert c_missing.dup_badge.winfo_ismapped() == 1
+        assert c_missing.missing_badge.winfo_ismapped() == 1
+        assert c_missing.missing_badge.cget("text") == "Отсутствует"
+        assert c_missing.missing_badge.cget("background") == PALETTE["badge_warn"]
+        assert c_missing.missing_badge.place_info()["anchor"] == "sw"
+        assert c_missing.missing_badge.winfo_rootx() < c_missing.dup_badge.winfo_rootx()
+
+        # Toolbar Missing button sits next to Errors button and shows count
+        assert win._select_missing_btn.winfo_rootx() > win._select_errors_btn.winfo_rootx()
+        assert win._select_missing_btn.cget("text") == "Отсутствующие (1)"
+        assert str(win._select_missing_btn.cget("state")) == "normal"
+
+        # Clicking Missing selects only missing items (even if filter was switched to "new")
+        win._filter_var.set("new")
+        win._apply_filters()
+        win._select_missing_btn.invoke()
+        assert win._filter_var.get() == "all"
+        assert by_name["IMG_5001.JPG"].selected is False
+        assert by_name["IMG_5002.JPG"].selected is True
+
+        # Unmarking clears yellow badge and disables Missing button
+        win._apply_unmark_downloaded([by_name["IMG_5002.JPG"]])
+        win.update()
+        c_missing = win._cards[by_name["IMG_5002.JPG"].uid]
+        assert c_missing.missing_badge.winfo_ismapped() == 0
+        assert str(win._select_missing_btn.cget("state")) == "disabled"
+        assert win._select_missing_btn.cget("text") == "Отсутствующие"
+    finally:
+        win._on_close()
+        exiftool.close()
+        history.close()

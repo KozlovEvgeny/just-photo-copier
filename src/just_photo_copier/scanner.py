@@ -14,7 +14,7 @@ from typing import Callable
 from .history import HistoryDB, compute_quick_hash
 from .i18n import tr
 from .metadata import ExifToolSession, extract_orig_number, shorten_camera_name
-from .models import MediaItem, MediaSource, MediaType, SourceType, classify_extension
+from .models import MediaItem, MediaSource, MediaType, SourceType, check_dest_missing, classify_extension
 from .platform_utils import is_windows_hidden_or_system
 from .wpd import scan_wpd_device
 
@@ -295,6 +295,7 @@ def _scan_gphoto2(
                 orig_number=extract_orig_number(Path(filename).stem),
                 is_duplicate=dup_dest is not None,
                 duplicate_dest=dup_dest or "",
+                dest_missing=check_dest_missing(dup_dest) if dup_dest else False,
                 selected=dup_dest is None,
             )
         )
@@ -442,6 +443,7 @@ def _scan_wpd(
                 orig_number=extract_orig_number(Path(filename).stem),
                 is_duplicate=dup_dest is not None,
                 duplicate_dest=dup_dest or "",
+                dest_missing=check_dest_missing(dup_dest) if dup_dest else False,
                 selected=dup_dest is None,
             )
         )
@@ -580,6 +582,7 @@ def scan_source(
                 quick_hash=qhash,
                 is_duplicate=dup_dest is not None,
                 duplicate_dest=dup_dest or "",
+                dest_missing=check_dest_missing(dup_dest) if dup_dest else False,
                 selected=dup_dest is None,
             )
         )

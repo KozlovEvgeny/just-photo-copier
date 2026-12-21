@@ -8,7 +8,12 @@ from PIL import Image
 from just_photo_copier.config import AppConfig
 from just_photo_copier.devices import format_eta
 from just_photo_copier.history import HistoryDB
-from just_photo_copier.importer import ImportProgress, mark_items_as_imported, run_import
+from just_photo_copier.importer import (
+    ImportProgress,
+    mark_items_as_imported,
+    run_import,
+    unmark_items_as_imported,
+)
 from just_photo_copier.metadata import ExifToolSession
 from just_photo_copier.models import MediaSource, MediaType, SourceType
 from just_photo_copier.scanner import scan_source
@@ -109,9 +114,17 @@ def test_scan_pair_import_and_skip_duplicates(tmp_path: Path) -> None:
 
 def test_mark_items_as_imported(tmp_path: Path) -> None:
     card = tmp_path / "SD_CARD" / "DCIM"
+    dest_dir = tmp_path / "PICTURES"
     _make_jpeg(card / "IMG_0010.JPG", "2026:05:01 10:00:00", (10, 20, 30))
     (card / "IMG_0010.CR3").write_bytes(b"RAWDATA_0010" * 50)
     _make_jpeg(card / "IMG_0011.JPG", "2026:05:01 10:05:00", (40, 50, 60))
+
+    cfg = AppConfig(
+        photo_dest_dir=str(dest_dir),
+        photo_subfolder_template="{YYYY}/{YYYY}-{MM}-{DD}_{label}",
+        photo_filename_template="{orig}_{label}",
+        collision_policy="rename",
+    )
 
     history = HistoryDB(tmp_path / "history.db")
     exiftool = ExifToolSession()
@@ -129,19 +142,101 @@ def test_mark_items_as_imported(tmp_path: Path) -> None:
         # Select only the paired item to mark as already downloaded
         items[0].selected = True
         items[1].selected = False
-        marked = mark_items_as_imported(items, history=history)
+        marked = mark_items_as_imported(
+            items, history=history, config=cfg, custom_label="Trip"
+        )
         assert marked == 2  # CR3 + JPG
         assert items[0].is_duplicate is True
         assert items[0].selected is False
         assert items[1].is_duplicate is False
 
-        # Re-scanning sees the marked pair as already downloaded
+        # No physical copy happened
+        assert not dest_dir.exists()
+
+        expected_jpg = dest_dir / "2026" / "2026-05-01_Trip" / "IMG_0010_Trip.JPG"
+        expected_cr3 = dest_dir / "2026" / "2026-05-01_Trip" / "IMG_0010_Trip.CR3"
+        recorded_dests = {
+            row[0]: row[1]
+            for row in history._conn.execute("SELECT orig_name, dest_path FROM imported_files").fetchall()
+        }
+        assert recorded_dests == {
+            "IMG_0010.JPG": str(expected_jpg),
+            "IMG_0010.CR3": str(expected_cr3),
+        }
+
+        # Collision rules apply cleanly without creating files: existing target yields _1
+        expected_colliding = dest_dir / "2026" / "2026-05-01_Trip" / "IMG_0011_Trip.JPG"
+        expected_colliding.parent.mkdir(parents=True, exist_ok=True)
+        expected_colliding.write_bytes(b"already-there")
+        items[1].selected = True
+        marked2 = mark_items_as_imported(
+            [items[1]], history=history, config=cfg, custom_label="Trip"
+        )
+        assert marked2 == 1
+        expected_renamed = dest_dir / "2026" / "2026-05-01_Trip" / "IMG_0011_Trip_1.JPG"
+        assert items[1].duplicate_dest == str(expected_renamed)
+        assert not expected_renamed.exists()
+
+        # Re-scanning sees the marked pair and second item as already downloaded
         rescan = scan_source(source, exiftool=exiftool, history=history, pair_raw_jpeg=True)
         by_name = {i.stem: i for i in rescan}
         assert by_name["IMG_0010"].is_duplicate is True
+        assert by_name["IMG_0010"].duplicate_dest == str(expected_cr3)
+        assert by_name["IMG_0010"].companion is not None
+        assert by_name["IMG_0010"].companion.duplicate_dest == str(expected_jpg)
         assert by_name["IMG_0010"].selected is False
-        assert by_name["IMG_0011"].is_duplicate is False
-        assert by_name["IMG_0011"].selected is True
+        assert by_name["IMG_0011"].is_duplicate is True
+        assert by_name["IMG_0011"].duplicate_dest == str(expected_renamed)
+        assert by_name["IMG_0011"].selected is False
+        assert history.count() == 3
+
+        # Re-marking with a different label replaces old rows cleanly (count remains 3)
+        by_name["IMG_0011"].selected = True
+        mark_items_as_imported(
+            [by_name["IMG_0011"]], history=history, config=cfg, custom_label="Final"
+        )
+        assert history.count() == 3
+        expected_remarked = dest_dir / "2026" / "2026-05-01_Final" / "IMG_0011_Final.JPG"
+        assert by_name["IMG_0011"].duplicate_dest == str(expected_remarked)
+
+        # Re-importing replaces old row without creating duplicates (count remains 3)
+        by_name["IMG_0011"].selected = True
+        summary = run_import(
+            [by_name["IMG_0011"]],
+            config=cfg,
+            history=history,
+            exiftool=exiftool,
+            force_reimport=True,
+            custom_label="Copy",
+        )
+        assert summary.imported_count == 1
+        assert history.count() == 3
+        expected_copied = dest_dir / "2026" / "2026-05-01_Copy" / "IMG_0011_Copy.JPG"
+        assert by_name["IMG_0011"].duplicate_dest == str(expected_copied)
+        rescan2 = scan_source(source, exiftool=exiftool, history=history, pair_raw_jpeg=True)
+        by_name2 = {i.stem: i for i in rescan2}
+        assert by_name2["IMG_0011"].duplicate_dest == str(expected_copied)
+        # IMG_0011 was copied to disk -> not missing; IMG_0010 was marked without copying -> missing
+        assert by_name2["IMG_0011"].is_missing_dest is False
+        assert by_name2["IMG_0010"].is_missing_dest is True
+
+        # Removing the copied file on disk flips is_missing_dest to True on scan
+        expected_copied.unlink()
+        rescan_deleted = scan_source(source, exiftool=exiftool, history=history, pair_raw_jpeg=True)
+        assert {i.stem: i for i in rescan_deleted}["IMG_0011"].is_missing_dest is True
+
+        # Unmarking clears duplicate state and removes DB rows cleanly (even when require_selected=False)
+        unmarked = unmark_items_as_imported(
+            [by_name2["IMG_0010"], by_name2["IMG_0011"]],
+            history=history,
+            require_selected=False,
+        )
+        assert unmarked == 3
+        assert history.count() == 0
+        assert not by_name2["IMG_0010"].is_duplicate
+        assert by_name2["IMG_0010"].duplicate_dest == ""
+        rescan3 = scan_source(source, exiftool=exiftool, history=history, pair_raw_jpeg=True)
+        assert all(not item.is_duplicate for item in rescan3)
     finally:
         exiftool.close()
         history.close()

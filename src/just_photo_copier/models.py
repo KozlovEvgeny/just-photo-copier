@@ -112,6 +112,7 @@ class MediaItem:
     quick_hash: str = ""
     is_duplicate: bool = False
     duplicate_dest: str = ""
+    dest_missing: bool = False
     copy_failed: bool = False
     copy_error: str = ""
     selected: bool = True
@@ -149,3 +150,34 @@ class MediaItem:
     def copy_error_message(self) -> str:
         parts = [f.copy_error for f in self.all_files if f.copy_failed and f.copy_error]
         return "; ".join(parts)
+
+    @property
+    def is_missing_dest(self) -> bool:
+        return any(f.is_duplicate and f.dest_missing for f in self.all_files)
+
+    @property
+    def missing_dest_paths(self) -> list[str]:
+        return [
+            f.duplicate_dest
+            for f in self.all_files
+            if f.is_duplicate and f.dest_missing and f.duplicate_dest
+        ]
+
+
+def check_dest_missing(dest_path: str) -> bool:
+    """Return True if a recorded destination path does not exist as a file on disk."""
+    cleaned = (dest_path or "").strip()
+    if not cleaned:
+        return False
+    try:
+        return not Path(cleaned).is_file()
+    except OSError:
+        return True
+
+
+def refresh_item_missing_status(item: MediaItem) -> None:
+    """Refresh ``dest_missing`` flags on ``item`` and its companion file."""
+    for f_item in item.all_files:
+        f_item.dest_missing = (
+            check_dest_missing(f_item.duplicate_dest) if f_item.is_duplicate else False
+        )

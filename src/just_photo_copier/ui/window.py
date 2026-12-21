@@ -18,7 +18,13 @@ from ..config import AppConfig
 from ..devices import discover_all_sources, format_bytes, format_eta, mount_block_device
 from ..history import HistoryDB
 from ..i18n import tr
-from ..importer import ImportProgress, ImportSummary, mark_items_as_imported, run_import
+from ..importer import (
+    ImportProgress,
+    ImportSummary,
+    mark_items_as_imported,
+    run_import,
+    unmark_items_as_imported,
+)
 from ..metadata import ExifToolSession
 from ..models import MediaItem, MediaSource, MediaType, SourceType
 from ..platform_utils import open_in_file_manager, set_windows_app_user_model_id
@@ -47,6 +53,8 @@ class _CardRef:
         img_label: tk.Label,
         var: tk.BooleanVar,
         dup_badge: tk.Label,
+        missing_badge: tk.Label,
+        missing_tip: ToolTip,
         err_badge: tk.Label,
         err_tip: ToolTip,
         name_lbl: tk.Label,
@@ -60,6 +68,8 @@ class _CardRef:
         self.img_label = img_label
         self.var = var
         self.dup_badge = dup_badge
+        self.missing_badge = missing_badge
+        self.missing_tip = missing_tip
         self.err_badge = err_badge
         self.err_tip = err_tip
         self.name_lbl = name_lbl
@@ -533,50 +543,83 @@ class MainWindow(tk.Tk):
         help_btn.pack(side="left")
         ToolTip(help_btn, tr("main.help.tip"))
 
-        # Top bar row 2: Selection & import actions
+        # Top bar row 2: Selection controls (left) & import actions (right)
         action_bar = ttk.Frame(main, style="Toolbar.TFrame", padding=(10, 4, 10, 8))
         action_bar.pack(fill="x")
 
-        ttk.Button(action_bar, text=tr("main.action.new"), command=lambda: self._set_selection_mode("new")).pack(side="left", padx=(0, 4))
-        ttk.Button(action_bar, text=tr("main.action.all"), command=lambda: self._set_selection_mode("all")).pack(side="left", padx=(0, 4))
-        ttk.Button(action_bar, text=tr("main.action.none"), command=lambda: self._set_selection_mode("none")).pack(side="left", padx=(0, 4))
+        left_col = ttk.Frame(action_bar, style="Toolbar.TFrame")
+        left_col.pack(side="left", anchor="n")
+        left_row1 = ttk.Frame(left_col, style="Toolbar.TFrame")
+        left_row1.pack(anchor="w")
+        ttk.Button(left_row1, text=tr("main.action.new"), command=lambda: self._set_selection_mode("new")).pack(side="left", padx=(0, 4))
+        ttk.Button(left_row1, text=tr("main.action.all"), command=lambda: self._set_selection_mode("all")).pack(side="left", padx=(0, 4))
+        ttk.Button(left_row1, text=tr("main.action.none"), command=lambda: self._set_selection_mode("none")).pack(side="left")
+
+        left_row2 = ttk.Frame(left_col, style="Toolbar.TFrame")
+        left_row2.pack(anchor="w", pady=(4, 0))
         self._select_errors_btn = ttk.Button(
-            action_bar,
+            left_row2,
             text=tr("main.action.errors"),
             state="disabled",
             command=lambda: self._set_selection_mode("errors"),
         )
-        self._select_errors_btn.pack(side="left", padx=(0, 8))
+        self._select_errors_btn.pack(side="left")
         ToolTip(self._select_errors_btn, tr("main.action.errors_tip"))
 
+        self._select_missing_btn = ttk.Button(
+            left_row2,
+            text=tr("main.action.missing"),
+            state="disabled",
+            command=lambda: self._set_selection_mode("missing"),
+        )
+        self._select_missing_btn.pack(side="left", padx=(4, 0))
+        ToolTip(self._select_missing_btn, tr("main.action.missing_tip"))
+
+        ttk.Frame(action_bar, style="Toolbar.TFrame").pack(side="left", fill="x", expand=True)
+
+        right_col = ttk.Frame(action_bar, style="Toolbar.TFrame")
+        right_col.pack(side="right", anchor="n")
+        right_row1 = ttk.Frame(right_col, style="Toolbar.TFrame")
+        right_row1.pack(fill="x")
+
         self._mark_dup_btn = ttk.Button(
-            action_bar,
+            right_row1,
             text=tr("main.action.mark_downloaded"),
             state="disabled",
             command=self._on_mark_downloaded_clicked,
         )
-        self._mark_dup_btn.pack(side="left")
+        self._mark_dup_btn.pack(side="left", padx=(0, 4))
         ToolTip(self._mark_dup_btn, tr("main.action.mark_downloaded_tip"))
 
-        ttk.Frame(action_bar, style="Toolbar.TFrame").pack(side="left", fill="x", expand=True)
-
-        reimport_chk = ttk.Checkbutton(
-            action_bar,
-            text=tr("main.action.reimport"),
-            variable=self._reimport_var,
-            style="Toolbar.TCheckbutton",
-            command=self._on_reimport_toggled,
+        self._unmark_dup_btn = ttk.Button(
+            right_row1,
+            text=tr("main.action.unmark_downloaded"),
+            state="disabled",
+            command=self._on_unmark_downloaded_clicked,
         )
-        reimport_chk.pack(side="left", padx=(0, 10))
-        ToolTip(reimport_chk, tr("main.action.reimport_tip"))
+        self._unmark_dup_btn.pack(side="left", padx=(0, 6))
+        ToolTip(self._unmark_dup_btn, tr("main.action.unmark_downloaded_tip"))
+
         self._import_btn = ttk.Button(
-            action_bar,
+            right_row1,
             text=tr("main.action.import"),
             style="Accent.TButton",
             state="disabled",
             command=self._on_import_clicked,
         )
         self._import_btn.pack(side="left")
+
+        right_row2 = ttk.Frame(right_col, style="Toolbar.TFrame")
+        right_row2.pack(fill="x", pady=(4, 0))
+        self._reimport_chk = ttk.Checkbutton(
+            right_row2,
+            text=tr("main.action.reimport"),
+            variable=self._reimport_var,
+            style="Toolbar.TCheckbutton",
+            command=self._on_reimport_toggled,
+        )
+        self._reimport_chk.pack(side="right")
+        ToolTip(self._reimport_chk, tr("main.action.reimport_tip"))
 
         ttk.Separator(main, orient="horizontal").pack(fill="x")
 
@@ -1049,7 +1092,41 @@ class MainWindow(tk.Tk):
                 self._thumb_requested.add(uid)
                 self._thumb_pool.submit(self._load_thumb_worker, card.item, gen)
 
+    def _recorded_destination_path(self, item: MediaItem) -> Path | None:
+        """Return recorded destination Path from import history when ``item`` is a duplicate."""
+        if not item.is_duplicate:
+            return None
+        raw = item.duplicate_dest.strip()
+        if not raw:
+            return None
+        return Path(raw)
+
     def _format_card_subfolder(self, item: MediaItem, seq: int) -> str:
+        recorded = self._recorded_destination_path(item)
+        if recorded is not None:
+            parent = recorded.parent
+            parent_str = str(parent)
+            if not parent_str or parent_str == ".":
+                return tr("main.card.no_subfolder")
+            is_video = item.media_type == MediaType.VIDEO
+            base_dir = Path(
+                self.config_obj.effective_video_dest_dir() if is_video else self.config_obj.photo_dest_dir
+            ).expanduser()
+            rel: Path | None = None
+            try:
+                rel = parent.relative_to(base_dir)
+            except ValueError:
+                try:
+                    rel = parent.resolve().relative_to(base_dir.resolve())
+                except ValueError:
+                    rel = None
+            if rel is not None:
+                rel_str = str(rel)
+                if not rel_str or rel_str == ".":
+                    return tr("main.card.no_subfolder")
+                return f"{rel_str}/"
+            return f"{parent_str}/"
+
         is_video = item.media_type == MediaType.VIDEO
         sub_tpl = self.config_obj.video_subfolder_template if is_video else self.config_obj.photo_subfolder_template
         subfolder = build_relative_subfolder(sub_tpl, item, seq=seq)
@@ -1059,18 +1136,26 @@ class MainWindow(tk.Tk):
         return f"{sub_str}/"
 
     def _format_card_new_name(self, item: MediaItem, seq: int) -> tuple[str, bool]:
-        dest = preview_destination(item, self.config_obj, seq=seq)
+        recorded = self._recorded_destination_path(item)
         suffix = f" (+{item.companion.ext})" if item.companion else ""
+        if recorded is not None:
+            changed = recorded.name != item.filename
+            return f"→ {recorded.name}{suffix}", changed
+
+        dest = preview_destination(item, self.config_obj, seq=seq)
         changed = dest.name != item.filename
         return f"→ {dest.name}{suffix}", changed
 
+    def _refresh_card_dest_labels(self, card: _CardRef) -> None:
+        sub_text = self._format_card_subfolder(card.item, card.seq)
+        card.subfolder_lbl.configure(text=sub_text)
+        text, changed = self._format_card_new_name(card.item, card.seq)
+        fg = PALETTE["accent"] if changed else PALETTE["muted"]
+        card.new_name_lbl.configure(text=text, foreground=fg)
+
     def _refresh_card_new_names(self) -> None:
         for card in self._cards.values():
-            sub_text = self._format_card_subfolder(card.item, card.seq)
-            card.subfolder_lbl.configure(text=sub_text)
-            text, changed = self._format_card_new_name(card.item, card.seq)
-            fg = PALETTE["accent"] if changed else PALETTE["muted"]
-            card.new_name_lbl.configure(text=text, foreground=fg)
+            self._refresh_card_dest_labels(card)
 
     def _relayout_cards(self) -> None:
         if not self._visible_items:
@@ -1172,6 +1257,26 @@ class MainWindow(tk.Tk):
         if item.is_duplicate:
             dup_badge.place(relx=1.0, rely=1.0, x=-4, y=-4, anchor="se")
 
+        # Warning badge bottom-left when recorded file is missing on disk
+        missing_badge = tk.Label(
+            thumb_box,
+            text=tr("main.card.missing_badge"),
+            background=PALETTE["badge_warn"],
+            foreground=PALETTE["badge_warn_fg"],
+            font=("Sans", 8, "bold"),
+            padx=5,
+            pady=1,
+        )
+        missing_tip_text = (
+            tr("main.card.missing_tip", path="\n".join(item.missing_dest_paths))
+            if item.missing_dest_paths
+            else ""
+        )
+        missing_tip = ToolTip(missing_badge, missing_tip_text)
+        if item.is_missing_dest:
+            y_off = -25 if item.has_copy_error else -4
+            missing_badge.place(relx=0.0, rely=1.0, x=4, y=y_off, anchor="sw")
+
         # Copy error badge bottom-left
         err_badge = tk.Label(
             thumb_box,
@@ -1235,6 +1340,8 @@ class MainWindow(tk.Tk):
             img_label=img_lbl,
             var=var,
             dup_badge=dup_badge,
+            missing_badge=missing_badge,
+            missing_tip=missing_tip,
             err_badge=err_badge,
             err_tip=err_tip,
             name_lbl=name_lbl,
@@ -1246,9 +1353,33 @@ class MainWindow(tk.Tk):
         def _on_click(event: tk.Event) -> None:
             self._on_card_click(item, event)
 
-        for widget in (frame, thumb_box, img_lbl, name_lbl, meta_lbl, subfolder_lbl, new_name_lbl, type_badge, dup_badge, err_badge):
+        def _on_right_click(event: tk.Event) -> str:
+            return self._on_card_context_menu(item, event)
+
+        for widget in (
+            frame,
+            thumb_box,
+            img_lbl,
+            name_lbl,
+            meta_lbl,
+            subfolder_lbl,
+            new_name_lbl,
+            type_badge,
+            dup_badge,
+            missing_badge,
+            err_badge,
+        ):
             widget.bind("<Button-1>", _on_click, add="+")
+            widget.bind("<Button-3>", _on_right_click, add="+")
+            if sys.platform == "darwin":
+                widget.bind("<Button-2>", _on_right_click, add="+")
+                widget.bind("<Control-Button-1>", _on_right_click, add="+")
             self._bind_mousewheel(widget)
+
+        chk.bind("<Button-3>", _on_right_click, add="+")
+        if sys.platform == "darwin":
+            chk.bind("<Button-2>", _on_right_click, add="+")
+            chk.bind("<Control-Button-1>", _on_right_click, add="+")
 
         return card_ref
 
@@ -1271,12 +1402,26 @@ class MainWindow(tk.Tk):
             card.dup_badge.place(relx=1.0, rely=1.0, x=-4, y=-4, anchor="se")
         else:
             card.dup_badge.place_forget()
+        if item.is_missing_dest:
+            card.missing_tip._text = tr(
+                "main.card.missing_tip",
+                path="\n".join(item.missing_dest_paths) or item.duplicate_dest,
+            )
+            card.missing_badge.configure(
+                background=PALETTE["badge_warn"],
+                foreground=PALETTE["badge_warn_fg"],
+            )
+            y_off = -25 if item.has_copy_error else -4
+            card.missing_badge.place(relx=0.0, rely=1.0, x=4, y=y_off, anchor="sw")
+        else:
+            card.missing_badge.place_forget()
         if item.has_copy_error:
             card.err_tip._text = item.copy_error_message or tr("main.card.copy_error")
             card.err_badge.configure(background=PALETTE["danger"])
             card.err_badge.place(relx=0.0, rely=1.0, x=4, y=-4, anchor="sw")
         else:
             card.err_badge.place_forget()
+        self._refresh_card_dest_labels(card)
 
     def _unmark_thumb_if_same_gen(self, uid: str, gen: int) -> None:
         if gen == self._scan_generation and uid not in self._photo_images:
@@ -1406,6 +1551,18 @@ class MainWindow(tk.Tk):
             self._filter_var.set("errors")
             self._apply_filters()
             return
+        if (
+            mode == "missing"
+            and not any(i.is_missing_dest for i in self._visible_items)
+            and any(i.is_missing_dest for i in self._all_items)
+        ):
+            for item in self._all_items:
+                item.selected = item.is_missing_dest
+            if self._search_var.get():
+                self._search_var.set("")
+            self._filter_var.set("all")
+            self._apply_filters()
+            return
         for item in self._visible_items:
             if mode == "all":
                 item.selected = True
@@ -1415,6 +1572,8 @@ class MainWindow(tk.Tk):
                 item.selected = not item.is_duplicate
             elif mode == "errors":
                 item.selected = item.has_copy_error
+            elif mode == "missing":
+                item.selected = item.is_missing_dest
         self._sync_visible_card_visuals()
         self._update_counters()
 
@@ -1422,6 +1581,7 @@ class MainWindow(tk.Tk):
         total = len(self._all_items)
         new_cnt = sum(1 for i in self._all_items if not i.is_duplicate)
         err_cnt = sum(1 for i in self._all_items if i.has_copy_error)
+        missing_cnt = sum(1 for i in self._all_items if i.is_missing_dest)
         photo_cnt = sum(1 for i in self._all_items if i.media_type != MediaType.VIDEO)
         video_cnt = sum(1 for i in self._all_items if i.media_type == MediaType.VIDEO)
 
@@ -1446,6 +1606,17 @@ class MainWindow(tk.Tk):
                 state="disabled",
             )
 
+        if missing_cnt > 0 and not self._is_busy:
+            self._select_missing_btn.configure(
+                text=tr("main.action.missing_count", count=missing_cnt),
+                state="normal",
+            )
+        else:
+            self._select_missing_btn.configure(
+                text=tr("main.action.missing"),
+                state="disabled",
+            )
+
         selected = [i for i in self._all_items if i.selected]
         sel_cnt = len(selected)
         sel_bytes = sum(i.total_size for i in selected)
@@ -1464,6 +1635,11 @@ class MainWindow(tk.Tk):
             self._import_btn.configure(text=tr("main.action.import"), state="disabled")
             self._mark_dup_btn.configure(state="disabled")
 
+        if any(i.is_duplicate for i in selected) and not self._is_busy:
+            self._unmark_dup_btn.configure(state="normal")
+        else:
+            self._unmark_dup_btn.configure(state="disabled")
+
         self._refresh_focused_preview()
 
     def _refresh_focused_preview(self) -> None:
@@ -1478,6 +1654,8 @@ class MainWindow(tk.Tk):
             parts.append(it.camera_model)
         if it.is_duplicate:
             parts.append(tr("main.card.already_downloaded"))
+        if it.is_missing_dest:
+            parts.append(tr("main.card.missing_status"))
         if it.has_copy_error:
             err_msg = it.copy_error_message
             parts.append(
@@ -1485,7 +1663,8 @@ class MainWindow(tk.Tk):
             )
         self._item_info_var.set(" • ".join(parts))
 
-        dest = preview_destination(it, self.config_obj)
+        recorded = self._recorded_destination_path(it)
+        dest = recorded if recorded is not None else preview_destination(it, self.config_obj)
         suffix = f" (+ {it.companion.ext})" if it.companion else ""
         self._dest_preview_var.set(f"→ {dest}{suffix}")
 
@@ -1505,24 +1684,149 @@ class MainWindow(tk.Tk):
         self.config_obj.skip_duplicates = not self._reimport_var.get()
         self.config_obj.save()
 
+    def _prompt_custom_label_if_needed(self, selected: list[MediaItem]) -> str | None:
+        """Ask for {label} if active photo/video templates require it; return None on cancel."""
+        active_templates: list[str] = []
+        if any(i.media_type != MediaType.VIDEO for i in selected):
+            active_templates.extend(
+                (self.config_obj.photo_subfolder_template, self.config_obj.photo_filename_template)
+            )
+        if any(i.media_type == MediaType.VIDEO for i in selected):
+            active_templates.extend(
+                (self.config_obj.video_subfolder_template, self.config_obj.video_filename_template)
+            )
+        if not template_uses_label(*active_templates):
+            return ""
+
+        dlg = LabelPromptDialog(
+            parent=self,
+            config=self.config_obj,
+            sample_item=selected[0],
+            initial_label=self.config_obj.last_custom_label,
+        )
+        self.wait_window(dlg)
+        if dlg.result is None:
+            return None
+        custom_label = dlg.result
+        self.config_obj.last_custom_label = custom_label
+        if custom_label:
+            self.config_obj.add_custom_label(custom_label)
+        self.config_obj.save()
+        return custom_label
+
+    def _on_card_context_menu(self, item: MediaItem, event: tk.Event) -> str:
+        """Open a theme-aware right-click context menu for thumbnail cards."""
+        self._focused_item = item
+        self._refresh_focused_preview()
+
+        targets = [i for i in self._all_items if i.selected] if item.selected else [item]
+        dups = [i for i in targets if i.is_duplicate]
+
+        menu: tk.Menu | None = getattr(self, "_card_context_menu", None)
+        if menu is None or not menu.winfo_exists():
+            menu = tk.Menu(self, tearoff=0)
+            self._card_context_menu = menu
+
+        menu.delete(0, "end")
+        menu.configure(
+            background=PALETTE["surface"],
+            foreground=PALETTE["text"],
+            activebackground=PALETTE["accent"],
+            activeforeground="#ffffff",
+            disabledforeground=PALETTE["muted"],
+        )
+
+        mark_label = (
+            tr("main.card.menu.mark_one")
+            if len(targets) == 1
+            else tr("main.action.mark_downloaded")
+        )
+        menu.add_command(
+            label=mark_label,
+            state="normal" if (targets and not self._is_busy) else "disabled",
+            command=lambda t=list(targets): self._prompt_and_mark_downloaded(t),
+        )
+        menu.add_command(
+            label=tr("main.action.unmark_downloaded"),
+            state="normal" if (dups and not self._is_busy) else "disabled",
+            command=lambda t=list(dups): self._prompt_and_unmark_downloaded(t),
+        )
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            try:
+                menu.grab_release()
+            except tk.TclError:
+                pass
+        return "break"
+
     def _on_mark_downloaded_clicked(self) -> None:
         if self._is_busy or not self._all_items:
             return
         selected = [i for i in self._all_items if i.selected]
         if not selected:
             return
+        self._prompt_and_mark_downloaded(selected)
+
+    def _prompt_and_mark_downloaded(self, targets: list[MediaItem]) -> None:
+        if self._is_busy or not targets:
+            return
         confirmed = messagebox.askyesno(
             tr("main.mark.confirm_title"),
-            tr("main.mark.confirm_body", count=len(selected)),
+            tr("main.mark.confirm_body", count=len(targets)),
             parent=self,
         )
         if not confirmed:
             return
 
-        self._apply_mark_downloaded(selected)
+        custom_label = self._prompt_custom_label_if_needed(targets)
+        if custom_label is None:
+            return
+        self._apply_mark_downloaded(targets, custom_label=custom_label)
 
-    def _apply_mark_downloaded(self, items_to_mark: list[MediaItem]) -> None:
-        mark_items_as_imported(items_to_mark, history=self.history)
+    def _apply_mark_downloaded(
+        self, items_to_mark: list[MediaItem], *, custom_label: str = ""
+    ) -> None:
+        mark_items_as_imported(
+            items_to_mark,
+            history=self.history,
+            config=self.config_obj,
+            custom_label=custom_label,
+            require_selected=False,
+        )
+        if self._filter_var.get() == "new":
+            self._apply_filters()
+            return
+        for card in self._cards.values():
+            self._sync_card_visual(card)
+        self._update_counters()
+
+    def _on_unmark_downloaded_clicked(self) -> None:
+        if self._is_busy or not self._all_items:
+            return
+        dups = [i for i in self._all_items if i.selected and i.is_duplicate]
+        if not dups:
+            return
+        self._prompt_and_unmark_downloaded(dups)
+
+    def _prompt_and_unmark_downloaded(self, targets: list[MediaItem]) -> None:
+        if self._is_busy or not targets:
+            return
+        confirmed = messagebox.askyesno(
+            tr("main.unmark.confirm_title"),
+            tr("main.unmark.confirm_body", count=len(targets)),
+            parent=self,
+        )
+        if not confirmed:
+            return
+        self._apply_unmark_downloaded(targets)
+
+    def _apply_unmark_downloaded(self, items_to_unmark: list[MediaItem]) -> None:
+        unmark_items_as_imported(
+            items_to_unmark,
+            history=self.history,
+            require_selected=False,
+        )
         if self._filter_var.get() == "new":
             self._apply_filters()
             return
@@ -1548,28 +1852,9 @@ class MainWindow(tk.Tk):
                 return
             force_reimport = True
 
-        custom_label = ""
-        active_templates: list[str] = []
-        if any(i.media_type != MediaType.VIDEO for i in selected):
-            active_templates.extend((self.config_obj.photo_subfolder_template, self.config_obj.photo_filename_template))
-        if any(i.media_type == MediaType.VIDEO for i in selected):
-            active_templates.extend((self.config_obj.video_subfolder_template, self.config_obj.video_filename_template))
-
-        if template_uses_label(*active_templates):
-            dlg = LabelPromptDialog(
-                parent=self,
-                config=self.config_obj,
-                sample_item=selected[0],
-                initial_label=self.config_obj.last_custom_label,
-            )
-            self.wait_window(dlg)
-            if dlg.result is None:
-                return
-            custom_label = dlg.result
-            self.config_obj.last_custom_label = custom_label
-            if custom_label:
-                self.config_obj.add_custom_label(custom_label)
-            self.config_obj.save()
+        custom_label = self._prompt_custom_label_if_needed(selected)
+        if custom_label is None:
+            return
 
         self._is_busy = True
         self.thumbs.pause()
@@ -1787,9 +2072,12 @@ class MainWindow(tk.Tk):
             cur_hist = self.history.count()
             if cur_hist == 0 and prev_hist > 0:
                 for it in self._all_items:
-                    it.is_duplicate = False
-                    it.duplicate_dest = ""
+                    for sub in it.all_files:
+                        sub.is_duplicate = False
+                        sub.duplicate_dest = ""
+                        sub.dest_missing = False
                 self._apply_filters()
+                self._refresh_focused_preview()
             prev_hist = cur_hist
 
             need_rescan = (
