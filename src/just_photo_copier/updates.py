@@ -15,11 +15,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Callable
 
 from . import APP_REPO_URL, __version__
+from .config import default_cache_dir
 
 _VER_NUM_RE = re.compile(r"^[vV]?(\d+(?:\.\d+)*)")
 
@@ -147,13 +150,264 @@ def _github_repo_slug(repo_url: str) -> str:
     return "KozlovEvgeny/just-photo-copier"
 
 
+def candidate_release_zip_urls(release: ReleaseInfo, repo_url: str = APP_REPO_URL) -> list[str]:
+    """Return candidate ZIP download URLs, preferring rate-limit-free tag archives."""
+    urls: list[str] = []
+    tag = release.tag.strip()
+    if tag:
+        slug = _github_repo_slug(repo_url)
+        quoted_tag = urllib.parse.quote(tag, safe="")
+        urls.append(f"https://github.com/{slug}/archive/refs/tags/{quoted_tag}.zip")
+    zipball = release.zipball_url.strip()
+    if zipball and zipball not in urls:
+        urls.append(zipball)
+    return urls
+
+
 def resolve_release_zip_url(release: ReleaseInfo, repo_url: str = APP_REPO_URL) -> str:
-    """Return the GitHub ZIP archive URL for ``release``."""
-    if release.zipball_url.strip():
-        return release.zipball_url.strip()
+    """Return the primary GitHub ZIP archive URL for ``release``."""
+    candidates = candidate_release_zip_urls(release, repo_url=repo_url)
+    if candidates:
+        return candidates[0]
     slug = _github_repo_slug(repo_url)
-    quoted_tag = urllib.parse.quote(release.tag.strip(), safe="")
-    return f"https://github.com/{slug}/archive/refs/tags/{quoted_tag}.zip"
+    return f"https://github.com/{slug}/archive/refs/heads/main.zip"
+
+
+class _AtomHtmlToMarkdown(HTMLParser):
+    """Convert GitHub releases.atom HTML content into concise Markdown."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._out: list[str] = []
+        self._list_stack: list[tuple[str, int]] = []
+        self._link_href: str | None = None
+        self._link_buf: list[str] = []
+        self._in_pre = False
+
+    def _emit(self, text: str) -> None:
+        if self._link_href is not None:
+            self._link_buf.append(text)
+        else:
+            self._out.append(text)
+
+    def _ends_with_newline(self) -> bool:
+        joined = "".join(self._out[-4:])
+        return not joined or joined.endswith("\n")
+
+    def _ensure_newline(self) -> None:
+        if not self._ends_with_newline():
+            self._out.append("\n")
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        if t in ("h1", "h2", "h3", "h4", "h5", "h6"):
+            self._ensure_newline()
+            self._emit("### ")
+        elif t == "ul":
+            self._ensure_newline()
+            self._list_stack.append(("ul", 0))
+        elif t == "ol":
+            self._ensure_newline()
+            self._list_stack.append(("ol", 0))
+        elif t == "li":
+            self._ensure_newline()
+            indent = "  " * max(0, len(self._list_stack) - 1)
+            if self._list_stack and self._list_stack[-1][0] == "ol":
+                kind, num = self._list_stack[-1]
+                num += 1
+                self._list_stack[-1] = (kind, num)
+                self._emit(f"{indent}{num}. ")
+            else:
+                self._emit(f"{indent}- ")
+        elif t in ("strong", "b"):
+            self._emit("**")
+        elif t == "pre":
+            self._in_pre = True
+            self._ensure_newline()
+        elif t == "code" and not self._in_pre:
+            self._emit("`")
+        elif t == "br":
+            self._emit("\n")
+        elif t == "p":
+            self._ensure_newline()
+        elif t == "a":
+            attr_map = dict(attrs)
+            href = (attr_map.get("href") or "").strip()
+            if href:
+                self._link_href = href
+                self._link_buf = []
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t in ("h1", "h2", "h3", "h4", "h5", "h6", "p", "li"):
+            self._ensure_newline()
+            if t != "li":
+                self._emit("\n")
+        elif t in ("ul", "ol"):
+            if self._list_stack:
+                self._list_stack.pop()
+            self._ensure_newline()
+        elif t in ("strong", "b"):
+            self._emit("**")
+        elif t == "pre":
+            self._in_pre = False
+            self._ensure_newline()
+        elif t == "code" and not self._in_pre:
+            self._emit("`")
+        elif t == "a" and self._link_href is not None:
+            href = self._link_href
+            label = "".join(self._link_buf).strip()
+            self._link_href = None
+            self._link_buf = []
+            if label and href.startswith(("http://", "https://")):
+                self._emit(f"[{label}]({href})")
+            elif label:
+                self._emit(label)
+
+    def handle_data(self, data: str) -> None:
+        # Collapse newlines emitted by HTML formatting inside block tags without losing inline spaces.
+        if not self._in_pre:
+            text = data.replace("\r\n", "\n")
+            if text == "\n" and self._ends_with_newline():
+                return
+            if "\n" in text:
+                text = " ".join(part for part in text.splitlines() if part.strip())
+                if not text:
+                    return
+                if data.startswith(" "):
+                    text = " " + text
+                if data.endswith(" "):
+                    text = text + " "
+        else:
+            text = data
+        self._emit(text)
+
+    def markdown(self) -> str:
+        raw = "".join(self._out)
+        lines = [line.rstrip() for line in raw.splitlines()]
+        cleaned: list[str] = []
+        prev_blank = False
+        for line in lines:
+            if not line:
+                if cleaned and not prev_blank:
+                    cleaned.append("")
+                prev_blank = True
+            else:
+                cleaned.append(line)
+                prev_blank = False
+        return "\n".join(cleaned).strip()
+
+
+def _atom_html_to_markdown(html_content: str) -> str:
+    parser = _AtomHtmlToMarkdown()
+    parser.feed(html_content or "")
+    parser.close()
+    return parser.markdown()
+
+
+def parse_github_releases_atom(
+    xml_bytes: bytes,
+    *,
+    current_version: str,
+    repo_url: str = APP_REPO_URL,
+) -> UpdateCheckResult:
+    """Parse GitHub ``releases.atom`` XML feed into an ``UpdateCheckResult``."""
+    ns = {"atom": "http://www.w3.org/2005/Atom"}
+    root = ET.fromstring(xml_bytes)
+    base_releases_url = f"{repo_url.rstrip('/')}/releases"
+    raw_items: list[dict[str, object]] = []
+
+    for entry in root.findall("atom:entry", ns):
+        link_el = entry.find("atom:link[@rel='alternate']", ns)
+        if link_el is None:
+            link_el = entry.find("atom:link", ns)
+        html_url = str(link_el.attrib.get("href", "") if link_el is not None else "").strip()
+        tag = ""
+        if "/releases/tag/" in html_url:
+            tag = urllib.parse.unquote(html_url.rsplit("/releases/tag/", 1)[-1].split("?", 1)[0]).strip()
+        if not tag:
+            id_el = entry.find("atom:id", ns)
+            if id_el is not None and id_el.text:
+                tag = id_el.text.rstrip("/").rsplit("/", 1)[-1].strip()
+        if not tag:
+            continue
+
+        title_el = entry.find("atom:title", ns)
+        name = (title_el.text or tag).strip() if title_el is not None else tag
+        upd_el = entry.find("atom:updated", ns)
+        published_at = (upd_el.text or "").strip() if upd_el is not None else ""
+        content_el = entry.find("atom:content", ns)
+        raw_html = "".join(content_el.itertext()) if content_el is not None else ""
+        body = _atom_html_to_markdown(raw_html)
+        raw_items.append({
+            "tag_name": tag,
+            "name": name,
+            "body": body,
+            "html_url": html_url or base_releases_url,
+            "published_at": published_at,
+            "draft": False,
+            "prerelease": False,
+        })
+
+    return parse_github_releases(raw_items, current_version=current_version, repo_url=repo_url)
+
+
+def _releases_cache_path(slug: str) -> Path:
+    safe = slug.replace("/", "_").replace("\\", "_")
+    return default_cache_dir() / f"releases_api_{safe}.json"
+
+
+def _read_releases_cache(slug: str) -> tuple[str, list[object]] | None:
+    path = _releases_cache_path(slug)
+    try:
+        if not path.is_file():
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return None
+        etag = str(data.get("etag") or "").strip()
+        items = data.get("items")
+        if etag and isinstance(items, list):
+            return etag, items
+    except (OSError, json.JSONDecodeError, ValueError):
+        pass
+    return None
+
+
+def _write_releases_cache(slug: str, etag: str, items: object) -> None:
+    if not etag or not isinstance(items, list):
+        return
+    path = _releases_cache_path(slug)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(
+            json.dumps({"etag": etag, "items": items}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        tmp.replace(path)
+    except OSError:
+        pass
+
+
+def _fetch_releases_atom(
+    slug: str,
+    *,
+    current_version: str,
+    repo_url: str,
+    timeout: float,
+) -> UpdateCheckResult:
+    atom_url = f"https://github.com/{slug}/releases.atom"
+    req = urllib.request.Request(
+        atom_url,
+        headers={
+            "Accept": "application/atom+xml, application/xml, text/xml",
+            "User-Agent": f"Just-Photo-Copier/{current_version}",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        xml_bytes = resp.read()
+    return parse_github_releases_atom(xml_bytes, current_version=current_version, repo_url=repo_url)
 
 
 def parse_github_releases(
@@ -231,20 +485,38 @@ def check_for_updates(
     repo_url: str = APP_REPO_URL,
     timeout: float = 10.0,
 ) -> UpdateCheckResult:
-    """Query GitHub Releases API and return newer releases (with changelogs), if any."""
+    """Query GitHub Releases (with ETag cache & Atom feed fallback on rate limits)."""
     slug = _github_repo_slug(repo_url)
     api_url = f"https://api.github.com/repos/{slug}/releases?per_page=50"
-    req = urllib.request.Request(
-        api_url,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": f"Just-Photo-Copier/{current_version}",
-        },
-    )
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": f"Just-Photo-Copier/{current_version}",
+    }
+    cached = _read_releases_cache(slug)
+    if cached is not None:
+        headers["If-None-Match"] = cached[0]
+
+    req = urllib.request.Request(api_url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw_bytes = resp.read()
+            resp_headers = getattr(resp, "headers", None)
+            resp_etag = str(resp_headers.get("ETag") or "").strip() if resp_headers else ""
     except urllib.error.HTTPError as exc:
+        if exc.code == 304 and cached is not None:
+            return parse_github_releases(cached[1], current_version=current_version, repo_url=repo_url)
+        if exc.code in (403, 429, 500, 502, 503, 504):
+            try:
+                return _fetch_releases_atom(
+                    slug,
+                    current_version=current_version,
+                    repo_url=repo_url,
+                    timeout=timeout,
+                )
+            except Exception as atom_exc:
+                raise RuntimeError(
+                    f"GitHub API HTTP {exc.code}: {exc.reason} (Atom fallback failed: {atom_exc})"
+                ) from atom_exc
         raise RuntimeError(f"GitHub API HTTP {exc.code}: {exc.reason}") from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise RuntimeError(str(exc)) from exc
@@ -253,6 +525,9 @@ def check_for_updates(
         parsed = json.loads(raw_bytes.decode("utf-8", errors="replace"))
     except json.JSONDecodeError as exc:
         raise RuntimeError(f"Invalid response from GitHub API: {exc}") from exc
+
+    if resp_etag and isinstance(parsed, list):
+        _write_releases_cache(slug, resp_etag, parsed)
 
     return parse_github_releases(parsed, current_version=current_version, repo_url=repo_url)
 
@@ -478,18 +753,29 @@ def install_release_update(
     keep_staging = False
 
     try:
-        zip_url = resolve_release_zip_url(release, repo_url=repo_url)
-        download_release_zip(
-            zip_url,
-            zip_path,
-            current_version=current_version,
-            progress_cb=(
-                (lambda done, total: progress_cb("download", done, total))
-                if progress_cb is not None
-                else None
-            ),
-            cancel_event=cancel_event,
-        )
+        zip_urls = candidate_release_zip_urls(release, repo_url=repo_url)
+        last_err: Exception | None = None
+        for zip_url in zip_urls:
+            try:
+                download_release_zip(
+                    zip_url,
+                    zip_path,
+                    current_version=current_version,
+                    progress_cb=(
+                        (lambda done, total: progress_cb("download", done, total))
+                        if progress_cb is not None
+                        else None
+                    ),
+                    cancel_event=cancel_event,
+                )
+                last_err = None
+                break
+            except UpdateCancelledError:
+                raise
+            except Exception as exc:
+                last_err = exc
+        if last_err is not None:
+            raise last_err
         if cancel_event is not None and cancel_event.is_set():
             raise UpdateCancelledError("Update cancelled")
         if progress_cb is not None:

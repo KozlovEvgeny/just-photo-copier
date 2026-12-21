@@ -19,12 +19,14 @@ from just_photo_copier.updates import (
     UpdateCancelledError,
     UpdateCheckResult,
     UpdatePreconditionError,
+    candidate_release_zip_urls,
     check_for_updates,
     ensure_can_self_update,
     extract_release_archive,
     install_release_update,
     is_newer_version,
     parse_github_releases,
+    parse_github_releases_atom,
     parse_version,
     relaunch_application,
     resolve_release_zip_url,
@@ -192,8 +194,12 @@ def test_resolve_release_zip_url() -> None:
     )
     assert (
         resolve_release_zip_url(r_with_zip)
-        == "https://api.github.com/repos/KozlovEvgeny/just-photo-copier/zipball/v0.8.0"
+        == "https://github.com/KozlovEvgeny/just-photo-copier/archive/refs/tags/v0.8.0.zip"
     )
+    assert candidate_release_zip_urls(r_with_zip) == [
+        "https://github.com/KozlovEvgeny/just-photo-copier/archive/refs/tags/v0.8.0.zip",
+        "https://api.github.com/repos/KozlovEvgeny/just-photo-copier/zipball/v0.8.0",
+    ]
 
     r_fallback = ReleaseInfo(
         tag="v0.8.0",
@@ -401,3 +407,97 @@ def test_relaunch_application_normal_and_deferred(
     payload = json.loads(cmd1[3])
     assert payload["staging"] == str(stage_dir)
     assert len(payload["moves"]) == 1
+
+
+def test_check_for_updates_falls_back_to_atom_on_403_and_uses_etag_304(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    atom_xml = b"""<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v0.8.0</id>
+    <updated>2026-12-21T18:12:05Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/KozlovEvgeny/just-photo-copier/releases/tag/v0.8.0"/>
+    <title>v0.8.0 &#x2014; Auto Update</title>
+    <content type="html">&lt;h3&gt;What&#39;s New&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Updater&lt;/strong&gt;:
+&lt;ul&gt;
+&lt;li&gt;Uses &lt;code&gt;releases.atom&lt;/code&gt; on 403.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;</content>
+  </entry>
+</feed>"""
+
+    class _Resp(BytesIO):
+        def __init__(self, data: bytes, headers: dict[str, str] | None = None) -> None:
+            super().__init__(data)
+            self.headers = headers or {}
+
+        def __enter__(self) -> _Resp:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            self.close()
+
+    # 1) API HTTP 403 -> transparent fallback to releases.atom
+    seen_403: list[str] = []
+
+    def _api_403_then_atom(req: object, timeout: float = 10.0) -> _Resp:
+        url = getattr(req, "full_url", str(req))
+        seen_403.append(url)
+        if "api.github.com" in url:
+            raise urllib.error.HTTPError(url, 403, "rate limit exceeded", {}, None)
+        return _Resp(atom_xml)
+
+    monkeypatch.setattr("just_photo_copier.updates.urllib.request.urlopen", _api_403_then_atom)
+    res_atom = check_for_updates(current_version="0.7.3")
+    assert seen_403 == [
+        "https://api.github.com/repos/KozlovEvgeny/just-photo-copier/releases?per_page=50",
+        "https://github.com/KozlovEvgeny/just-photo-copier/releases.atom",
+    ]
+    assert res_atom.has_update is True
+    assert res_atom.latest is not None
+    assert res_atom.latest.version == "0.8.0"
+    assert "### What's New" in res_atom.latest.body
+    assert "- **Updater**:" in res_atom.latest.body
+    assert "  - Uses `releases.atom` on 403." in res_atom.latest.body
+
+    # 2) Direct ETag caching -> 200 stores ETag, next call sends If-None-Match and handles 304
+    api_payload = json.dumps([
+        {
+            "tag_name": "v0.8.1",
+            "name": "v0.8.1",
+            "body": "Patch",
+            "html_url": "https://github.com/KozlovEvgeny/just-photo-copier/releases/tag/v0.8.1",
+            "published_at": "2026-12-22T10:00:00Z",
+            "draft": False,
+            "prerelease": False,
+        }
+    ]).encode("utf-8")
+
+    call_num = 0
+    seen_etags: list[str | None] = []
+
+    def _etag_urlopen(req: object, timeout: float = 10.0) -> _Resp:
+        nonlocal call_num
+        call_num += 1
+        seen_etags.append(req.get_header("If-none-match"))  # type: ignore[attr-defined]
+        if call_num == 1:
+            return _Resp(api_payload, headers={"ETag": '"etag-v1"'})
+        raise urllib.error.HTTPError(
+            getattr(req, "full_url", ""), 304, "Not Modified", {}, None
+        )
+
+    monkeypatch.setattr("just_photo_copier.updates.urllib.request.urlopen", _etag_urlopen)
+    res1 = check_for_updates(current_version="0.8.0")
+    res2 = check_for_updates(current_version="0.8.0")
+    assert seen_etags == [None, '"etag-v1"']
+    assert res1.latest is not None and res1.latest.version == "0.8.1"
+    assert res2.latest is not None and res2.latest.version == "0.8.1"
+
+    parsed_direct = parse_github_releases_atom(atom_xml, current_version="0.7.3")
+    assert parsed_direct.latest is not None and parsed_direct.latest.version == "0.8.0"
