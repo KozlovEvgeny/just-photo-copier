@@ -134,6 +134,7 @@ class AppConfig:
     recent_folders: list[str] = field(default_factory=list)
     window_width: int = 1180
     window_height: int = 760
+    sidebar_width: int = 275
     settings_width: int = 820
     settings_height: int = 710
     settings_x: int | None = None
@@ -177,6 +178,7 @@ class AppConfig:
         for int_key, min_val in (
             ("window_width", 320),
             ("window_height", 240),
+            ("sidebar_width", 180),
             ("settings_width", 640),
             ("settings_height", 520),
             ("help_width", 680),

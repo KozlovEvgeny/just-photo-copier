@@ -1572,3 +1572,88 @@ def test_missing_destination_badge_and_selection_button(
         win._on_close()
         exiftool.close()
         history.close()
+
+
+def test_sidebar_photo_prefix_wraplength_and_sash_persistence(tmp_path: Path, monkeypatch) -> None:
+    """Photo destination label gets 'Photos:/Фото:' prefix, wraps dynamically, and sash width persists."""
+    import time
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    photo_dir = tmp_path / "Data" / "Photos" / "Fresh"
+    video_dir = tmp_path / "Data" / "Photos" / "Fresh" / "fresh video"
+    photo_dir.mkdir(parents=True)
+    video_dir.mkdir(parents=True)
+
+    cfg = AppConfig(
+        photo_dest_dir=str(photo_dir),
+        video_dest_dir=str(video_dir),
+        separate_video_dir=True,
+        language="ru",
+        check_updates_on_startup=False,
+    )
+    cfg.save()
+    set_locale("ru")
+
+    history = HistoryDB(tmp_path / "history.db")
+    exiftool = ExifToolSession()
+    thumbs = ThumbnailService(exiftool=exiftool, cache_dir=tmp_path / "thumbs")
+    win = MainWindow(config=cfg, history=history, exiftool=exiftool, thumbs=thumbs)
+    try:
+        # Wait until initial layout & sash arm complete
+        deadline = time.monotonic() + 2.0
+        while not win._sash_ready and time.monotonic() < deadline:
+            win.update()
+            time.sleep(0.02)
+        win.update()
+
+        summary = win._dest_summary_var.get()
+        assert summary.startswith(f"Фото: {photo_dir}\nВидео: {video_dir}")
+
+        # Verify without separate video folder the Фото: prefix stays present
+        cfg.separate_video_dir = False
+        win._update_dest_summary()
+        assert win._dest_summary_var.get() == f"Фото: {photo_dir}"
+        cfg.separate_video_dir = True
+        win._update_dest_summary()
+
+        initial_wrap = int(win._sum_dest_lbl.cget("wraplength"))
+        # Drag/move sash wider to 440px and verify wraplength grows dynamically and sash persists
+        win._paned.sashpos(0, 440)
+        win.update()
+        win.update_idletasks()
+        wider_wrap = int(win._sum_dest_lbl.cget("wraplength"))
+        assert wider_wrap > initial_wrap + 100
+        assert wider_wrap >= 380
+
+        win._on_close()
+        assert cfg.sidebar_width == 440
+
+        reloaded = AppConfig.load()
+        assert reloaded.sidebar_width == 440
+    finally:
+        if not win._closing:
+            win._on_close()
+        exiftool.close()
+        history.close()
+
+    # Reopening MainWindow restores saved sidebar_width
+    history2 = HistoryDB(tmp_path / "history.db")
+    exiftool2 = ExifToolSession()
+    thumbs2 = ThumbnailService(exiftool=exiftool2, cache_dir=tmp_path / "thumbs")
+    win2 = MainWindow(config=reloaded, history=history2, exiftool=exiftool2, thumbs=thumbs2)
+    try:
+        deadline = time.monotonic() + 2.0
+        while not win2._sash_ready and time.monotonic() < deadline:
+            win2.update()
+            time.sleep(0.02)
+        win2.update()
+        assert abs(win2._paned.sashpos(0) - 440) <= 2
+        assert int(win2._sum_dest_lbl.cget("wraplength")) >= 380
+    finally:
+        if not win2._closing:
+            win2._on_close()
+        exiftool2.close()
+        history2.close()
+        set_locale("en")

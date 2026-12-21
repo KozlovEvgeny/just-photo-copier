@@ -349,6 +349,10 @@ class MainWindow(tk.Tk):
         self._help_dlg: HelpDialog | None = None
         self._update_dlg: UpdateAvailableDialog | None = None
         self._startup_update_after_id: str | None = None
+        self._sash_ready = False
+        self._sash_restored = False
+        self._sash_save_after_id: str | None = None
+        self._no_devices_lbl: ttk.Label | None = None
 
         self._sources: list[MediaSource] = []
         self._last_source_sig: list[tuple[str, bool]] = []
@@ -393,16 +397,132 @@ class MainWindow(tk.Tk):
     # ------------------------------------------------------------------ UI Layout
 
     def _build_ui(self) -> None:
-        paned = ttk.PanedWindow(self, orient="horizontal")
-        paned.pack(fill="both", expand=True)
+        self._paned = ttk.PanedWindow(self, orient="horizontal")
+        self._paned.pack(fill="both", expand=True)
 
-        sidebar = self._build_sidebar(paned)
-        main_area = self._build_main_area(paned)
-        paned.add(sidebar, weight=0)
-        paned.add(main_area, weight=1)
+        self._sidebar = self._build_sidebar(self._paned)
+        main_area = self._build_main_area(self._paned)
+        self._paned.add(self._sidebar, weight=0)
+        self._paned.add(main_area, weight=1)
+
+        self._paned.bind("<Configure>", self._on_paned_configure, add="+")
+        self._paned.bind(
+            "<ButtonRelease-1>",
+            lambda _e: self._schedule_save_sidebar_width(delay_ms=20),
+            add="+",
+        )
+        self._sidebar.bind("<Configure>", self._on_sidebar_configure, add="+")
+
+    def _on_paned_configure(self, event: tk.Event) -> None:
+        if self._closing or not self.winfo_exists() or event.widget is not self._paned:
+            return
+        if not self._sash_restored and event.width > 360:
+            self._sash_restored = True
+            self.after_idle(self._restore_sidebar_width)
+
+    def _clamped_sidebar_width(self, requested: int, *, total_width: int) -> int:
+        if total_width >= 480:
+            return max(180, min(int(requested), total_width - 280))
+        return max(180, int(requested))
+
+    def _restore_sidebar_width(self) -> None:
+        if self._closing or not self.winfo_exists():
+            return
+        try:
+            paned_w = self._paned.winfo_width()
+            if paned_w <= 360:
+                self._sash_restored = False
+                return
+            target = self._clamped_sidebar_width(
+                self.config_obj.sidebar_width,
+                total_width=paned_w,
+            )
+            self._paned.sashpos(0, target)
+            self._update_sidebar_wraplengths(sidebar_width=target)
+        except tk.TclError:
+            pass
+        finally:
+            if not self._closing and self.winfo_exists() and self._sash_restored:
+                self.after(120, self._arm_sash_tracking)
+
+    def _arm_sash_tracking(self) -> None:
+        if not self._closing and self.winfo_exists():
+            self._sash_ready = True
+            self._update_sidebar_wraplengths()
+
+    def _on_sidebar_configure(self, event: tk.Event) -> None:
+        self._update_sidebar_wraplengths(sidebar_width=getattr(event, "width", None))
+        if self._sash_ready:
+            self._schedule_save_sidebar_width()
+
+    def _update_sidebar_wraplengths(self, sidebar_width: int | None = None) -> None:
+        if hasattr(self, "_sum_dest_lbl") and self._sum_dest_lbl.winfo_exists():
+            lbl_w = self._sum_dest_lbl.winfo_width()
+            if lbl_w > 20:
+                dest_wrap = max(120, lbl_w - 4)
+            else:
+                sb_w = sidebar_width if sidebar_width and sidebar_width > 40 else self.config_obj.sidebar_width
+                dest_wrap = max(120, sb_w - 44)
+            try:
+                if int(self._sum_dest_lbl.cget("wraplength")) != dest_wrap:
+                    self._sum_dest_lbl.configure(wraplength=dest_wrap)
+            except (tk.TclError, ValueError):
+                pass
+        if self._no_devices_lbl is not None and self._no_devices_lbl.winfo_exists():
+            dev_w = self._devices_container.winfo_width()
+            if dev_w > 20:
+                dev_wrap = max(120, dev_w - 4)
+            else:
+                sb_w = sidebar_width if sidebar_width and sidebar_width > 40 else self.config_obj.sidebar_width
+                dev_wrap = max(120, sb_w - 24)
+            try:
+                if int(self._no_devices_lbl.cget("wraplength")) != dev_wrap:
+                    self._no_devices_lbl.configure(wraplength=dev_wrap)
+            except (tk.TclError, ValueError):
+                pass
+
+    def _current_sidebar_width(self) -> int | None:
+        try:
+            if self._paned.winfo_exists() and self._paned.winfo_width() > 360:
+                sash = int(self._paned.sashpos(0))
+                if sash >= 180:
+                    return sash
+            if self._sidebar.winfo_exists():
+                sb_w = int(self._sidebar.winfo_width())
+                if sb_w >= 180:
+                    return sb_w
+        except (tk.TclError, ValueError):
+            pass
+        return None
+
+    def _schedule_save_sidebar_width(self, delay_ms: int = 250) -> None:
+        if not self._sash_ready or self._closing or not self.winfo_exists():
+            return
+        if self._sash_save_after_id is not None:
+            try:
+                self.after_cancel(self._sash_save_after_id)
+            except tk.TclError:
+                pass
+        try:
+            self._sash_save_after_id = self.after(delay_ms, self._save_sidebar_width)
+        except tk.TclError:
+            self._sash_save_after_id = None
+
+    def _save_sidebar_width(self) -> None:
+        self._sash_save_after_id = None
+        if self._closing or not self.winfo_exists():
+            return
+        cur = self._current_sidebar_width()
+        if cur is not None and cur != self.config_obj.sidebar_width:
+            self.config_obj.sidebar_width = cur
+            self.config_obj.save()
 
     def _build_sidebar(self, parent: tk.Misc) -> ttk.Frame:
-        sb = ttk.Frame(parent, style="Sidebar.TFrame", width=275, padding=10)
+        initial_w = self._clamped_sidebar_width(
+            self.config_obj.sidebar_width,
+            total_width=self.config_obj.window_width,
+        )
+        sb = ttk.Frame(parent, style="Sidebar.TFrame", width=initial_w, padding=10)
         sb.pack_propagate(False)
 
         # Header
@@ -417,6 +537,7 @@ class MainWindow(tk.Tk):
         ttk.Label(sb, text=tr("main.sidebar.devices_hdr"), style="Section.TLabel").pack(anchor="w", pady=(4, 4))
         self._devices_container = ttk.Frame(sb, style="Sidebar.TFrame")
         self._devices_container.pack(fill="x", pady=(0, 8))
+        self._devices_container.bind("<Configure>", lambda _e: self._update_sidebar_wraplengths(), add="+")
 
         # Folders
         ttk.Label(sb, text=tr("main.sidebar.folders_hdr"), style="Section.TLabel").pack(anchor="w", pady=(6, 4))
@@ -469,10 +590,11 @@ class MainWindow(tk.Tk):
             foreground=PALETTE["text"],
             font=("Sans", 9),
             anchor="w",
-            wraplength=235,
+            wraplength=max(120, initial_w - 44),
             justify="left",
         )
         self._sum_dest_lbl.pack(fill="x")
+        self._sum_dest_lbl.bind("<Configure>", lambda _e: self._update_sidebar_wraplengths(), add="+")
         self._dest_tip = ToolTip(self._dest_card, "")
 
         self._choose_dest_btn = ttk.Button(
@@ -778,18 +900,22 @@ class MainWindow(tk.Tk):
     def _apply_sources(self, found: list[MediaSource]) -> None:
         self._sources = found
         self._last_source_sig = [(s.id, s.is_mounted) for s in found]
+        self._no_devices_lbl = None
         for w in self._devices_container.winfo_children():
             w.destroy()
 
         if not found:
-            ttk.Label(
+            dev_w = self._devices_container.winfo_width()
+            wrap_w = max(120, dev_w - 4) if dev_w > 20 else max(120, self.config_obj.sidebar_width - 24)
+            self._no_devices_lbl = ttk.Label(
                 self._devices_container,
                 text=tr("main.devices.none"),
                 style="Sidebar.TLabel",
                 foreground=PALETTE["muted"],
                 font=("Sans", 9),
-                wraplength=235,
-            ).pack(anchor="w", pady=4)
+                wraplength=wrap_w,
+            )
+            self._no_devices_lbl.pack(fill="x", anchor="w", pady=4)
             return
 
         for src in found:
@@ -1670,11 +1796,12 @@ class MainWindow(tk.Tk):
 
     def _update_dest_summary(self) -> None:
         photo_dir = self.config_obj.photo_dest_dir
+        photo_line = f"{tr('settings.dest.photo')} {photo_dir}"
         if self.config_obj.separate_video_dir and self.config_obj.video_dest_dir.strip():
             video_dir = self.config_obj.effective_video_dest_dir()
-            text = f"{photo_dir}\n{tr('settings.dest.video')} {video_dir}"
+            text = f"{photo_line}\n{tr('settings.dest.video')} {video_dir}"
         else:
-            text = photo_dir
+            text = photo_line
         self._dest_summary_var.set(text)
         self._dest_tip._text = text
 
@@ -2123,14 +2250,27 @@ class MainWindow(tk.Tk):
             except tk.TclError:
                 pass
             self._startup_update_after_id = None
+        if self._sash_save_after_id is not None:
+            try:
+                self.after_cancel(self._sash_save_after_id)
+            except tk.TclError:
+                pass
+            self._sash_save_after_id = None
         self.thumbs.pause()
         if self._help_dlg is not None and self._help_dlg.winfo_exists():
             self._help_dlg.save_geometry()
+        cfg_changed = False
+        cur_sash = self._current_sidebar_width()
+        if cur_sash is not None and cur_sash != self.config_obj.sidebar_width:
+            self.config_obj.sidebar_width = cur_sash
+            cfg_changed = True
         w = self.winfo_width()
         h = self.winfo_height()
-        if w > 300 and h > 300:
+        if w > 300 and h > 300 and (w != self.config_obj.window_width or h != self.config_obj.window_height):
             self.config_obj.window_width = w
             self.config_obj.window_height = h
+            cfg_changed = True
+        if cfg_changed:
             self.config_obj.save()
 
         if self._scan_cancel:

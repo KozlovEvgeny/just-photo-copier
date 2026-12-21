@@ -28,7 +28,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "Basic workflow:\n"
                 "• Connect a memory card, camera, or phone (or click Choose folder to import on the left).\n"
                 "• Review scanned thumbnails and use New / All / Clear or click cards to choose files.\n"
-                "• Check the Destination Folder shown on the left (or click Choose destination folder / Settings to customize paths and templates).\n"
+                "• Check the Destination Folder shown on the left with explicit Photos: / Videos: paths (drag the panel divider to widen it—text wrapping adjusts and layout is remembered; click Choose destination folder or Settings to customize paths).\n"
                 "• Click Import — files are copied atomically, checked for integrity, and recorded in history."
             ),
         ),
@@ -127,7 +127,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Interface language: supports English (default), Français, Deutsch, Italiano, Español, and Русский. "
                 "Built-in Help always opens in the active interface language.\n"
                 "• Export / Import / Reset settings: save settings to JSON, transfer them to another computer, or restore "
-                "defaults without wiping your imported files history database.\n"
+                "defaults without wiping your imported files history database (window size and sidebar divider position are also saved automatically).\n"
                 "• Check for updates & Version history: click Version history to browse release changelogs up to the installed version, "
                 "or Check for updates (top-right of About) to check GitHub Releases manually, or keep Check for updates on startup enabled below it (enabled by default). When a newer release exists, "
                 "a changelog window displays release history with Update Now (downloads and installs the release archive automatically "
@@ -147,7 +147,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "Étapes de base :\n"
                 "• Connectez une carte mémoire, un appareil photo ou un téléphone (ou cliquez sur Choisir le dossier à importer).\n"
                 "• Parcourez les vignettes et utilisez Nouveaux / Tous / Aucun ou cliquez sur les cartes.\n"
-                "• Vérifiez le dossier cible affiché à gauche (ou cliquez sur Choisir le dossier cible / Paramètres).\n"
+                "• Vérifiez le dossier cible affiché à gauche avec les préfixes Photos : / Vidéos : (déplacez le séparateur pour ajuster la largeur — le retour à la ligne s’adapte et la position est mémorisée).\n"
                 "• Cliquez sur Importer : les fichiers sont copiés atomiquement, vérifiés et enregistrés dans l’historique."
             ),
         ),
@@ -236,7 +236,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Langue de l’interface : English (par défaut), Français, Deutsch, Italiano, Español, Русский. "
                 "Cette aide s’affiche toujours dans la langue active de la session.\n"
                 "• Exporter / Importer / Réinitialiser les paramètres : sauvegarde et restauration JSON sans effacer "
-                "la base SQLite de l’historique des fichiers importés.\n"
+                "la base SQLite de l’historique des fichiers importés (la largeur du panneau latéral et les dimensions des fenêtres sont mémorisées).\n"
                 "• Mises à jour & historique : cliquez sur « Historique des versions » pour consulter les notes jusqu’à la version actuelle, "
                 "ou sur « Vérifier les mises à jour » (à droite dans À propos) et laissez l’option « Vérifier les mises à jour au démarrage » activée juste en dessous (activée par défaut). Lorsqu’une nouvelle "
                 "version est disponible, la fenêtre d’historique permet d’installer automatiquement la mise à jour via « Mettre à jour maintenant » "
@@ -254,7 +254,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "Grundablauf:\n"
                 "• Speicherkarte, Kamera oder Smartphone anschließen (oder links Importordner wählen klicken).\n"
                 "• Vorschaukarten prüfen und über Neu / Alle / Keine oder per Klick auswählen.\n"
-                "• Links den Zielordner prüfen (oder über Zielordner wählen / Einstellungen anpassen).\n"
+                "• Links den Zielordner mit den Präfixen Fotos: / Videos: prüfen (die Trennlinie lässt sich verschieben — Zeilenumbruch und Breite werden automatisch gespeichert).\n"
                 "• Auf Importieren klicken: Dateien werden atomar kopiert, geprüft und im Verlauf gespeichert."
             ),
         ),
@@ -340,7 +340,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Helles / Dunkles Design: jederzeit über die obere Leiste oder in den Einstellungen umschaltbar.\n"
                 "• Sprache: English (Standard), Français, Deutsch, Italiano, Español, Русский. Die integrierte Hilfe "
                 "öffnet sich immer in der aktuell laufenden Oberflächensprache.\n"
-                "• Export / Import / Zurücksetzen: sichert Einstellungen als JSON ohne den Importverlauf zu löschen.\n"
+                "• Export / Import / Zurücksetzen: sichert Einstellungen als JSON ohne den Importverlauf zu löschen (Fenstergrößen und Trennlinienposition werden gespeichert).\n"
                 "• Updates & Versionsverlauf: Klicken Sie auf „Versionsverlauf“, um die Änderungen bis zur aktuellen Version anzuzeigen, "
                 "oder auf „Nach Updates suchen“ (oben rechts unter Über) bzw. lassen Sie „Beim Start nach Updates suchen“ darunter aktiviert (standardmäßig aktiv). Bei einer neueren Version "
                 "lädt „Jetzt aktualisieren“ das Release-Archiv herunter, ersetzt Programmdateien sicher (Einstellungen, Verlauf, Cache, .venv und ungesicherte Git-Änderungen bleiben geschützt) und bietet den Neustart an."
@@ -357,7 +357,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "Flusso di base:\n"
                 "• Collega una scheda SD, fotocamera o smartphone (oppure clicca Scegli cartella da importare a sinistra).\n"
                 "• Controlla le miniature e seleziona i file con Nuovi / Tutti / Nessuno o cliccando le schede.\n"
-                "• Controlla la cartella di destinazione a sinistra (o clicca Scegli cartella di destinazione / Impostazioni).\n"
+                "• Controlla la cartella di destinazione a sinistra con i prefissi Foto: / Video: (puoi trascinare il divisore: il testo si adatta e la posizione viene salvata).\n"
                 "• Clicca Importa: i file vengono copiati in modo atomico, verificati e salvati nella cronologia."
             ),
         ),
@@ -439,7 +439,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Tema chiaro / scuro: modificabile dalla barra superiore o dalle impostazioni.\n"
                 "• Lingua: English (predefinita), Français, Deutsch, Italiano, Español, Русский. Questa guida si apre "
                 "sempre nella lingua attiva.\n"
-                "• Esporta / Importa / Ripristina impostazioni: gestisce il file JSON senza cancellare la cronologia SQLite.\n"
+                "• Esporta / Importa / Ripristina impostazioni: gestisce il file JSON senza cancellare la cronologia SQLite (dimensioni delle finestre e posizione del divisore vengono memorizzate).\n"
                 "• Aggiornamenti & cronologia: fai clic su «Cronologia versioni» per consultare le novità fino alla versione attuale, "
                 "oppure su «Verifica aggiornamenti» (in alto a destra in Informazioni) o mantieni attiva l’opzione «Verifica aggiornamenti all’avvio» subito sotto (attiva per impostazione predefinita). "
                 "Con «Aggiorna ora» l’app scarica e installa l’archivio della nuova release preservando configurazione, cronologia, cache, .venv e modifiche Git locali, poi propone il riavvio."
@@ -456,7 +456,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "Flujo básico:\n"
                 "• Conecta una tarjeta, cámara o teléfono (o pulsa Elegir carpeta a importar a la izquierda).\n"
                 "• Revisa las miniaturas y selecciona archivos con Nuevos / Todos / Ninguno o haciendo clic.\n"
-                "• Comprueba la carpeta de destino a la izquierda (o pulsa Elegir carpeta de destino / Ajustes).\n"
+                "• Comprueba la carpeta de destino a la izquierda con los prefijos Fotos: / Vídeos: (puedes mover el divisor: el ajuste de línea se adapta y la posición se guarda).\n"
                 "• Pulsa Importar: los archivos se copian de forma atómica, se verifican y se guardan en el historial."
             ),
         ),
@@ -539,7 +539,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Idioma: English (predeterminado), Français, Deutsch, Italiano, Español, Русский. Esta guía se abre "
                 "siempre en el idioma activo de la sesión.\n"
                 "• Exportar / Importar / Restablecer ajustes: respalda o restaura la configuración JSON sin borrar la "
-                "base de datos de archivos ya importados.\n"
+                "base de datos de archivos ya importados (el tamaño de las ventanas y la posición del divisor también se recuerdan).\n"
                 "• Actualizaciones e historial: haz clic en «Historial de versiones» para ver los cambios hasta la versión actual, "
                 "o en «Buscar actualizaciones» (arriba a la derecha en Acerca de) o mantén activa la opción «Buscar actualizaciones al iniciar» debajo (activada por defecto). Si hay una versión nueva, "
                 "«Actualizar ahora» descarga e instala el archivo de la versión manteniendo ajustes, historial, caché, .venv y cambios Git sin confirmar, y ofrece reiniciar la aplicación."
@@ -556,7 +556,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "Базовый порядок работы:\n"
                 "• Подключите карту памяти, камеру или телефон по USB (или нажмите «Выбрать папку для импорта» слева).\n"
                 "• Отметьте нужные файлы с помощью кнопок Новые / Все / Снять или кликом по карточкам.\n"
-                "• Проверьте корневую папку назначения слева (или нажмите «Выбрать папку назначения», чтобы открыть вкладку папок и шаблонов).\n"
+                "• Проверьте папки назначения слева с явными префиксами Фото: / Видео: (перетащите разделитель панелей — перенос строк подстраивается под ширину, а позиция разделителя запоминается; или нажмите «Выбрать папку назначения»).\n"
                 "• Нажмите Импортировать — файлы копируются атомарно, проходят проверку целостности и заносятся в историю."
             ),
         ),
@@ -652,7 +652,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Язык интерфейса: English (по умолчанию), Français, Deutsch, Italiano, Español, Русский. "
                 "Встроенная справка всегда открывается на языке текущего интерфейса.\n"
                 "• Экспорт / Импорт / Сброс настроек: сохранение и восстановление конфигурации в JSON (база уже "
-                "импортированных файлов при этом не затрагивается).\n"
+                "импортированных файлов при этом не затрагивается; размеры окон и позиция разделителя панелей сохраняются автоматически).\n"
                 "• История версий и обновления: кнопка «История версий» открывает список изменений до текущей установленной версии; "
                 "кнопка «Проверить обновления» справа проверяет новые релизы на GitHub вручную, "
                 "а чекбокс «Проверять обновления при запуске» под ней (включён по умолчанию) запускает проверку при старте. "
