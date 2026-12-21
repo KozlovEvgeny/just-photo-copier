@@ -3,18 +3,31 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import threading
 import urllib.error
+import zipfile
 from io import BytesIO
+from pathlib import Path
 
 import pytest
 
 from just_photo_copier.updates import (
+    AppliedUpdateResult,
     ReleaseInfo,
+    UpdateCancelledError,
     UpdateCheckResult,
+    UpdatePreconditionError,
     check_for_updates,
+    ensure_can_self_update,
+    extract_release_archive,
+    install_release_update,
     is_newer_version,
     parse_github_releases,
     parse_version,
+    relaunch_application,
+    resolve_release_zip_url,
 )
 
 
@@ -156,3 +169,235 @@ def test_check_for_updates_mocked_http_and_error(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr("just_photo_copier.updates.urllib.request.urlopen", _raise_http_error)
     with pytest.raises(RuntimeError, match="offline"):
         check_for_updates(current_version="0.7.1")
+
+
+def _build_release_zip_bytes(top_dir: str, files: dict[str, bytes]) -> bytes:
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for rel_path, content in files.items():
+            arcname = f"{top_dir}/{rel_path}" if top_dir else rel_path
+            zf.writestr(arcname, content)
+    return buf.getvalue()
+
+
+def test_resolve_release_zip_url() -> None:
+    r_with_zip = ReleaseInfo(
+        tag="v0.8.0",
+        version="0.8.0",
+        name="v0.8.0",
+        body="",
+        html_url="https://github.com/KozlovEvgeny/just-photo-copier/releases/tag/v0.8.0",
+        published_at="",
+        zipball_url="https://api.github.com/repos/KozlovEvgeny/just-photo-copier/zipball/v0.8.0",
+    )
+    assert (
+        resolve_release_zip_url(r_with_zip)
+        == "https://api.github.com/repos/KozlovEvgeny/just-photo-copier/zipball/v0.8.0"
+    )
+
+    r_fallback = ReleaseInfo(
+        tag="v0.8.0",
+        version="0.8.0",
+        name="v0.8.0",
+        body="",
+        html_url="",
+        published_at="",
+    )
+    assert (
+        resolve_release_zip_url(r_fallback, "https://github.com/KozlovEvgeny/just-photo-copier")
+        == "https://github.com/KozlovEvgeny/just-photo-copier/archive/refs/tags/v0.8.0.zip"
+    )
+
+
+def test_extract_release_archive_rejects_zipslip(tmp_path: Path) -> None:
+    bad_zip = tmp_path / "bad.zip"
+    with zipfile.ZipFile(bad_zip, "w") as zf:
+        zf.writestr("../escape.txt", b"boom")
+
+    with pytest.raises(ValueError, match="Unsafe archive entry path"):
+        extract_release_archive(bad_zip, tmp_path / "stage")
+
+
+def test_install_release_update_applies_files_and_preserves_venv_and_ico(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app_root = tmp_path / "app"
+    pkg_dir = app_root / "src" / "just_photo_copier"
+    (pkg_dir / "ui").mkdir(parents=True)
+    (pkg_dir / "__init__.py").write_text('__version__ = "0.7.3"\n', encoding="utf-8")
+    (pkg_dir / "stale_removed.py").write_text("# old module\n", encoding="utf-8")
+    (pkg_dir / "ui" / "camera-photo.ico").write_bytes(b"ICO-USER")
+    (app_root / ".venv" / "bin").mkdir(parents=True)
+    (app_root / ".venv" / "marker.txt").write_text("keep-venv", encoding="utf-8")
+    (app_root / "README.md").write_text("old readme\n", encoding="utf-8")
+
+    zip_bytes = _build_release_zip_bytes(
+        "KozlovEvgeny-just-photo-copier-deadbeef",
+        {
+            "src/just_photo_copier/__init__.py": b'__version__ = "0.8.0"\n',
+            "src/just_photo_copier/main.py": b"def main(): return 0\n",
+            "src/just_photo_copier/ui/dialogs.py": b"# updated\n",
+            "README.md": b"new readme\n",
+            "run.sh": b"#!/usr/bin/env bash\necho ok\n",
+        },
+    )
+
+    class _StreamResp(BytesIO):
+        def __init__(self, data: bytes) -> None:
+            super().__init__(data)
+            self.headers = {"Content-Length": str(len(data))}
+
+        def __enter__(self) -> _StreamResp:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            self.close()
+
+    monkeypatch.setattr(
+        "just_photo_copier.updates.urllib.request.urlopen",
+        lambda _req, timeout=30.0: _StreamResp(zip_bytes),
+    )
+
+    events: list[tuple[str, int, int]] = []
+    rel = ReleaseInfo(
+        tag="v0.8.0",
+        version="0.8.0",
+        name="v0.8.0",
+        body="New stuff",
+        html_url="https://github.com/KozlovEvgeny/just-photo-copier/releases/tag/v0.8.0",
+        published_at="2026-12-25T10:00:00Z",
+        zipball_url="https://example.invalid/zipball/v0.8.0",
+    )
+
+    applied = install_release_update(
+        rel,
+        app_root=app_root,
+        progress_cb=lambda st, d, t: events.append((st, d, t)),
+    )
+    assert applied.version == "0.8.0"
+    assert applied.app_root == app_root.resolve()
+    assert applied.pending_moves == []
+    assert any(st == "download" and d == len(zip_bytes) and t == len(zip_bytes) for st, d, t in events)
+    assert ("install", 0, 0) in events
+
+    assert '__version__ = "0.8.0"' in (pkg_dir / "__init__.py").read_text(encoding="utf-8")
+    assert (pkg_dir / "main.py").is_file()
+    assert (app_root / "README.md").read_text(encoding="utf-8") == "new readme\n"
+    assert not (pkg_dir / "stale_removed.py").exists()
+    assert (app_root / ".venv" / "marker.txt").read_text(encoding="utf-8") == "keep-venv"
+    assert (pkg_dir / "ui" / "camera-photo.ico").read_bytes() == b"ICO-USER"
+    if os.name == "posix":
+        assert (app_root / "run.sh").stat().st_mode & 0o100
+
+
+def test_install_release_update_blocks_dirty_git_repo(tmp_path: Path) -> None:
+    app_root = tmp_path / "dirty_repo"
+    (app_root / "src" / "just_photo_copier").mkdir(parents=True)
+    (app_root / "src" / "just_photo_copier" / "__init__.py").write_text('__version__ = "0.7.3"\n')
+    subprocess.run(["git", "init"], cwd=app_root, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.com"],
+        cwd=app_root,
+        check=True,
+    )
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=app_root, check=True)
+    subprocess.run(["git", "add", "."], cwd=app_root, check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=app_root, check=True, stdout=subprocess.DEVNULL)
+
+    # Clean repo passes precondition check
+    assert ensure_can_self_update(app_root) == app_root.resolve()
+
+    # Uncommitted edit triggers dirty_git precondition error
+    (app_root / "src" / "just_photo_copier" / "__init__.py").write_text('__version__ = "0.7.4-dev"\n')
+    with pytest.raises(UpdatePreconditionError) as exc_info:
+        ensure_can_self_update(app_root)
+    assert exc_info.value.code == "dirty_git"
+
+
+def test_install_release_update_cancellation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app_root = tmp_path / "cancel_app"
+    (app_root / "src" / "just_photo_copier").mkdir(parents=True)
+    (app_root / "src" / "just_photo_copier" / "__init__.py").write_text('__version__ = "0.7.3"\n')
+
+    cancel_ev = threading.Event()
+    payload = _build_release_zip_bytes(
+        "repo-v0.8.0",
+        {"src/just_photo_copier/__init__.py": b'__version__ = "0.8.0"\n'},
+    )
+
+    class _SlowResp(BytesIO):
+        def __init__(self, data: bytes) -> None:
+            super().__init__(data)
+            self.headers = {"Content-Length": str(len(data))}
+
+        def read(self, size: int = -1) -> bytes:
+            cancel_ev.set()
+            return super().read(size)
+
+        def __enter__(self) -> _SlowResp:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            self.close()
+
+    monkeypatch.setattr(
+        "just_photo_copier.updates.urllib.request.urlopen",
+        lambda _req, timeout=30.0: _SlowResp(payload),
+    )
+
+    rel = ReleaseInfo(
+        tag="v0.8.0",
+        version="0.8.0",
+        name="v0.8.0",
+        body="",
+        html_url="",
+        published_at="",
+    )
+    with pytest.raises(UpdateCancelledError):
+        install_release_update(rel, app_root=app_root, cancel_event=cancel_ev)
+    assert '__version__ = "0.7.3"' in (app_root / "src" / "just_photo_copier" / "__init__.py").read_text()
+
+
+def test_relaunch_application_normal_and_deferred(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app_root = tmp_path / "relaunch_app"
+    (app_root / "src").mkdir(parents=True)
+    launched: list[tuple[list[str], dict[str, object]]] = []
+
+    def _fake_popen(cmd: list[str], **kwargs: object) -> object:
+        launched.append((cmd, kwargs))
+        return object()
+
+    monkeypatch.setattr("just_photo_copier.updates.subprocess.Popen", _fake_popen)
+
+    res_normal = AppliedUpdateResult(
+        version="0.8.0",
+        app_root=app_root,
+        pending_moves=[],
+        staging_dir=None,
+    )
+    relaunch_application(res_normal)
+    assert len(launched) == 1
+    cmd0, kw0 = launched[0]
+    assert cmd0[1:3] == ["-m", "just_photo_copier.main"]
+    assert kw0["cwd"] == str(app_root)
+    assert str(app_root / "src") in kw0["env"]["PYTHONPATH"]  # type: ignore[index]
+
+    stage_dir = tmp_path / "stage"
+    stage_dir.mkdir()
+    res_deferred = AppliedUpdateResult(
+        version="0.8.0",
+        app_root=app_root,
+        pending_moves=[(stage_dir / "a.py", app_root / "src" / "a.py")],
+        staging_dir=stage_dir,
+    )
+    relaunch_application(res_deferred)
+    assert len(launched) == 2
+    cmd1, _kw1 = launched[1]
+    assert cmd1[1] == "-c"
+    payload = json.loads(cmd1[3])
+    assert payload["staging"] == str(stage_dir)
+    assert len(payload["moves"]) == 1

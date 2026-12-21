@@ -126,9 +126,11 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "Built-in Help always opens in the active interface language.\n"
                 "• Export / Import / Reset settings: save settings to JSON, transfer them to another computer, or restore "
                 "defaults without wiping your imported files history database.\n"
-                "• Check for updates: click Check for updates (top-right of About) to check GitHub Releases manually, "
+                "• Check for updates & auto-update: click Check for updates (top-right of About) to check GitHub Releases manually, "
                 "or keep Check for updates on startup enabled below it (enabled by default). When a newer release exists, "
-                "a changelog window displays release history with a button to open the GitHub Releases page.\n"
+                "a changelog window displays release history with Update Now (downloads and installs the release archive automatically "
+                "while preserving settings, import history, thumbnail cache, and .venv, and blocks overwriting dirty Git checkouts) "
+                "plus a button to open the GitHub Releases page.\n"
                 "• Open folder: click Open folder at the bottom-right to open the destination directory in your file manager."
             ),
         ),
@@ -232,9 +234,10 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "Cette aide s’affiche toujours dans la langue active de la session.\n"
                 "• Exporter / Importer / Réinitialiser les paramètres : sauvegarde et restauration JSON sans effacer "
                 "la base SQLite de l’historique des fichiers importés.\n"
-                "• Mises à jour : cliquez sur « Vérifier les mises à jour » (à droite dans À propos) ou laissez l’option "
+                "• Mises à jour & mise à jour automatique : cliquez sur « Vérifier les mises à jour » (à droite dans À propos) ou laissez l’option "
                 "« Vérifier les mises à jour au démarrage » activée juste en dessous (activée par défaut). Lorsqu’une nouvelle "
-                "version est disponible, une fenêtre affiche l’historique des changements et un lien vers les versions sur GitHub."
+                "version est disponible, la fenêtre d’historique permet d’installer automatiquement la mise à jour via « Mettre à jour maintenant » "
+                "(en préservant paramètres, historique, cache et .venv, avec protection contre l’écrasement d’un dépôt Git modifié) ou d’ouvrir GitHub."
             ),
         ),
     ],
@@ -334,9 +337,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Sprache: English (Standard), Français, Deutsch, Italiano, Español, Русский. Die integrierte Hilfe "
                 "öffnet sich immer in der aktuell laufenden Oberflächensprache.\n"
                 "• Export / Import / Zurücksetzen: sichert Einstellungen als JSON ohne den Importverlauf zu löschen.\n"
-                "• Updates prüfen: Klicken Sie auf „Nach Updates suchen“ (oben rechts unter Über) oder lassen Sie "
+                "• Updates prüfen & automatisch installieren: Klicken Sie auf „Nach Updates suchen“ (oben rechts unter Über) oder lassen Sie "
                 "„Beim Start nach Updates suchen“ darunter aktiviert (standardmäßig aktiv). Bei einer neueren Version "
-                "erscheint ein Fenster mit dem Änderungsprotokoll und einem Link zur GitHub-Releases-Seite."
+                "lädt „Jetzt aktualisieren“ das Release-Archiv herunter, ersetzt Programmdateien sicher (Einstellungen, Verlauf, Cache, .venv und ungesicherte Git-Änderungen bleiben geschützt) und bietet den Neustart an."
             ),
         ),
     ],
@@ -432,9 +435,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Lingua: English (predefinita), Français, Deutsch, Italiano, Español, Русский. Questa guida si apre "
                 "sempre nella lingua attiva.\n"
                 "• Esporta / Importa / Ripristina impostazioni: gestisce il file JSON senza cancellare la cronologia SQLite.\n"
-                "• Aggiornamenti: fai clic su «Verifica aggiornamenti» (in alto a destra in Informazioni) o mantieni attiva "
+                "• Aggiornamenti automatici: fai clic su «Verifica aggiornamenti» (in alto a destra in Informazioni) o mantieni attiva "
                 "l’opzione «Verifica aggiornamenti all’avvio» subito sotto (attiva per impostazione predefinita). "
-                "Se è disponibile una nuova versione, si apre la finestra con la cronologia delle novità e il collegamento alle release su GitHub."
+                "Con «Aggiorna ora» l’app scarica e installa l’archivio della nuova release preservando configurazione, cronologia, cache, .venv e modifiche Git locali, poi propone il riavvio."
             ),
         ),
     ],
@@ -531,9 +534,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "siempre en el idioma activo de la sesión.\n"
                 "• Exportar / Importar / Restablecer ajustes: respalda o restaura la configuración JSON sin borrar la "
                 "base de datos de archivos ya importados.\n"
-                "• Buscar actualizaciones: haz clic en «Buscar actualizaciones» (arriba a la derecha en Acerca de) o mantén activa "
-                "la opción «Buscar actualizaciones al iniciar» debajo (activada por defecto). Si hay una versión más reciente, "
-                "se abrirá una ventana con el historial de cambios y un botón para ir a la página de versiones en GitHub."
+                "• Buscar e instalar actualizaciones: haz clic en «Buscar actualizaciones» (arriba a la derecha en Acerca de) o mantén activa "
+                "la opción «Buscar actualizaciones al iniciar» debajo (activada por defecto). Si hay una versión nueva, "
+                "«Actualizar ahora» descarga e instala el archivo de la versión manteniendo ajustes, historial, caché, .venv y cambios Git sin confirmar, y ofrece reiniciar la aplicación."
             ),
         ),
     ],
@@ -642,9 +645,10 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "Встроенная справка всегда открывается на языке текущего интерфейса.\n"
                 "• Экспорт / Импорт / Сброс настроек: сохранение и восстановление конфигурации в JSON (база уже "
                 "импортированных файлов при этом не затрагивается).\n"
-                "• Проверка обновлений: кнопка «Проверить обновления» справа от версии проверяет релизы на GitHub вручную, "
-                "а чекбокс «Проверять обновления при запуске» под ней (включён по умолчанию) запускает проверку при старте программы. "
-                "При выходе новой версии открывается окно с историей изменений и кнопкой перехода на страницу релизов.\n"
+                "• Проверка и установка обновлений: кнопка «Проверить обновления» справа от версии проверяет релизы на GitHub вручную, "
+                "а чекбокс «Проверять обновления при запуске» под ней (включён по умолчанию) запускает проверку при старте. "
+                "При наличии обновления в окне с историей изменений доступна кнопка «Обновить сейчас» (скачивает архив релиза без Git, "
+                "сохраняет настройки, историю импорта, кэш, .venv и защищает от перезаписи незакоммиченные правки в Git) и кнопка перехода на страницу релизов.\n"
                 "• Открыть папку: кнопка в правом нижнем углу сразу открывает папку назначения в проводнике."
             ),
         ),

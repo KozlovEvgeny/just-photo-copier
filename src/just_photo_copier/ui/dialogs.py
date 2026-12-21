@@ -2,14 +2,25 @@
 
 from __future__ import annotations
 
+import queue
 import re
+import threading
 import tkinter as tk
 import webbrowser
 from tkinter import ttk
-from typing import Literal
+from typing import Callable, Literal
 
+from .. import APP_REPO_URL, __version__
+from ..devices import format_bytes
 from ..i18n import get_locale, tr_for
-from ..updates import UpdateCheckResult
+from ..updates import (
+    AppliedUpdateResult,
+    UpdateCancelledError,
+    UpdateCheckResult,
+    UpdatePreconditionError,
+    install_release_update,
+    relaunch_application,
+)
 from .theme import PALETTE, apply_windows_titlebar_theme
 
 _DialogKind = Literal["info", "warning", "error", "question"]
@@ -296,10 +307,18 @@ class UpdateAvailableDialog(tk.Toplevel):
         result: UpdateCheckResult,
         *,
         lang: str | None = None,
+        on_restart_requested: Callable[[Callable[[], None]], None] | None = None,
     ) -> None:
         super().__init__(parent)
         self._result = result
         loc = _resolve_lang(parent, lang)
+        self._loc = loc
+        self._on_restart_requested = on_restart_requested
+        self._installing = False
+        self._install_stage = ""
+        self._install_poll_after_id: str | None = None
+        self._install_cancel: threading.Event | None = None
+        self._install_queue: queue.SimpleQueue[tuple[str, object]] = queue.SimpleQueue()
         self._restore_grab_target: tk.Misc | None = None
         if parent is not None:
             try:
@@ -343,8 +362,22 @@ class UpdateAvailableDialog(tk.Toplevel):
         ).pack(anchor="w", pady=(8, 4))
 
         text_wrap = ttk.Frame(outer)
+        self._text_wrap = text_wrap
         btn_row = ttk.Frame(outer)
         btn_row.pack(side="bottom", fill="x", pady=(12, 0))
+        self._progress_wrap = ttk.Frame(outer)
+        self._update_status_var = tk.StringVar(value="")
+        ttk.Label(
+            self._progress_wrap,
+            textvariable=self._update_status_var,
+            style="Muted.TLabel",
+        ).pack(anchor="w", pady=(0, 4))
+        self._update_progress = ttk.Progressbar(
+            self._progress_wrap,
+            mode="determinate",
+            maximum=100,
+        )
+        self._update_progress.pack(fill="x")
         text_wrap.pack(fill="both", expand=True)
         self._changelog_text = tk.Text(
             text_wrap,
@@ -369,23 +402,32 @@ class UpdateAvailableDialog(tk.Toplevel):
         self._changelog_text.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
 
+        self._update_now_btn = ttk.Button(
+            btn_row,
+            text=tr_for(loc, "settings.updates.update_now_btn"),
+            style="Accent.TButton",
+            command=self._on_update_now_clicked,
+        )
+        if result.latest is None:
+            self._update_now_btn.configure(state="disabled")
+        self._update_now_btn.pack(side="left")
+
         self._open_releases_btn = ttk.Button(
             btn_row,
             text=tr_for(loc, "settings.updates.open_releases_btn"),
-            style="Accent.TButton",
             command=self._open_releases,
         )
-        self._open_releases_btn.pack(side="left")
+        self._open_releases_btn.pack(side="left", padx=(8, 0))
 
         self._close_btn = ttk.Button(
             btn_row,
             text=tr_for(loc, "common.close"),
-            command=self._close,
+            command=self._on_close_or_cancel,
         )
         self._close_btn.pack(side="right")
 
-        self.protocol("WM_DELETE_WINDOW", self._close)
-        self.bind("<Escape>", lambda _e: self._close())
+        self.protocol("WM_DELETE_WINDOW", self._on_close_or_cancel)
+        self.bind("<Escape>", lambda _e: self._on_close_or_cancel())
 
         _center_toplevel(self, parent, min_w=680, min_h=500)
         self._grab_after_id: str | None = self.after(20, self._safe_grab)
@@ -496,17 +538,224 @@ class UpdateAvailableDialog(tk.Toplevel):
     def _open_releases(self) -> None:
         webbrowser.open(self._result.releases_url)
 
+    def _on_update_now_clicked(self) -> None:
+        """Download and install the latest GitHub release archive in a background thread."""
+        if self._installing or self._result.latest is None:
+            return
+        release = self._result.latest
+        rel_ver = release.version or release.tag.lstrip("vV")
+        self._installing = True
+        self._install_stage = "download"
+        cancel_ev = threading.Event()
+        self._install_cancel = cancel_ev
+        self._install_queue = queue.SimpleQueue()
+
+        self._update_now_btn.configure(state="disabled")
+        self._open_releases_btn.configure(state="disabled")
+        self._close_btn.configure(text=tr_for(self._loc, "common.cancel"), state="normal")
+        self._update_status_var.set(
+            tr_for(self._loc, "settings.updates.downloading", version=rel_ver, done=format_bytes(0))
+        )
+        self._update_progress.configure(mode="indeterminate", value=0)
+        self._update_progress.start(12)
+        if not self._progress_wrap.winfo_ismapped():
+            self._progress_wrap.pack(side="bottom", fill="x", pady=(10, 0), before=self._text_wrap)
+
+        q = self._install_queue
+
+        def worker() -> None:
+            try:
+                applied = install_release_update(
+                    release,
+                    repo_url=APP_REPO_URL,
+                    current_version=__version__,
+                    progress_cb=lambda st, d, t: q.put(("progress", (st, d, t))),
+                    cancel_event=cancel_ev,
+                )
+                q.put(("done", applied))
+            except UpdateCancelledError:
+                q.put(("cancelled", None))
+            except UpdatePreconditionError as exc:
+                q.put(("precondition", (exc.code, exc.detail)))
+            except Exception as exc:
+                q.put(("error", str(exc) or type(exc).__name__))
+
+        threading.Thread(target=worker, daemon=True, name="self-update").start()
+        self._install_poll_after_id = self.after(30, self._poll_install_queue)
+
+    def _poll_install_queue(self) -> None:
+        self._install_poll_after_id = None
+        if not self.winfo_exists():
+            return
+        latest_progress: tuple[str, int, int] | None = None
+        terminal_event: tuple[str, object] | None = None
+        while True:
+            try:
+                kind, payload = self._install_queue.get_nowait()
+            except queue.Empty:
+                break
+            if kind == "progress":
+                latest_progress = payload  # type: ignore[assignment]
+            else:
+                terminal_event = (kind, payload)
+                break
+
+        if latest_progress is not None:
+            self._apply_install_progress(*latest_progress)
+
+        if terminal_event is not None:
+            self._finish_install_event(*terminal_event)
+            return
+
+        if self._installing:
+            self._install_poll_after_id = self.after(30, self._poll_install_queue)
+
+    def _apply_install_progress(self, stage: str, done: int, total: int) -> None:
+        self._install_stage = stage
+        rel_ver = (
+            self._result.latest.version or self._result.latest.tag.lstrip("vV")
+            if self._result.latest
+            else self._result.current_version
+        )
+        if stage == "install":
+            self._close_btn.configure(state="disabled")
+            self._update_status_var.set(tr_for(self._loc, "settings.updates.installing"))
+            self._update_progress.configure(mode="indeterminate")
+            self._update_progress.start(12)
+            return
+
+        if total > 0:
+            pct = max(0, min(100, int(done * 100 / total)))
+            self._update_progress.stop()
+            self._update_progress.configure(mode="determinate", value=pct)
+            self._update_status_var.set(
+                tr_for(
+                    self._loc,
+                    "settings.updates.downloading_pct",
+                    version=rel_ver,
+                    pct=pct,
+                    done=format_bytes(done),
+                    total=format_bytes(total),
+                )
+            )
+        else:
+            self._update_status_var.set(
+                tr_for(
+                    self._loc,
+                    "settings.updates.downloading",
+                    version=rel_ver,
+                    done=format_bytes(done),
+                )
+            )
+
+    def _reset_install_ui(self) -> None:
+        self._installing = False
+        self._install_stage = ""
+        self._install_cancel = None
+        self._update_progress.stop()
+        if self._progress_wrap.winfo_ismapped():
+            self._progress_wrap.pack_forget()
+        self._update_now_btn.configure(
+            state="normal" if self._result.latest is not None else "disabled"
+        )
+        self._open_releases_btn.configure(state="normal")
+        self._close_btn.configure(text=tr_for(self._loc, "common.close"), state="normal")
+
+    def _finish_install_event(self, kind: str, payload: object) -> None:
+        self._reset_install_ui()
+        if kind == "cancelled":
+            return
+        if kind == "precondition":
+            code, detail = payload  # type: ignore[misc]
+            err_text = self._format_precondition_error(str(code), str(detail))
+            messagebox.showerror(
+                tr_for(self._loc, "settings.updates.failed_title"),
+                err_text,
+                parent=self,
+                lang=self._loc,
+            )
+            return
+        if kind == "error":
+            messagebox.showerror(
+                tr_for(self._loc, "settings.updates.failed_title"),
+                str(payload),
+                parent=self,
+                lang=self._loc,
+            )
+            return
+        if kind == "done":
+            applied = payload
+            assert isinstance(applied, AppliedUpdateResult)
+            restart_now = messagebox.askyesno(
+                tr_for(self._loc, "settings.updates.success_title"),
+                tr_for(self._loc, "settings.updates.success_body", version=applied.version),
+                parent=self,
+                lang=self._loc,
+            )
+            if restart_now:
+                self._trigger_restart(applied)
+            else:
+                self._close()
+
+    def _format_precondition_error(self, code: str, detail: str) -> str:
+        if code == "dirty_git":
+            return tr_for(self._loc, "settings.updates.err_dirty_git")
+        if code == "not_writable":
+            return tr_for(self._loc, "settings.updates.err_not_writable", path=detail)
+        if code == "not_standalone":
+            return tr_for(self._loc, "settings.updates.err_not_standalone")
+        return detail or code
+
+    def _trigger_restart(self, applied: AppliedUpdateResult) -> None:
+        def _do_relaunch() -> None:
+            relaunch_application(applied)
+
+        if self._on_restart_requested is not None:
+            self._close()
+            self._on_restart_requested(_do_relaunch)
+            return
+
+        cur: tk.Misc | None = self.master
+        while cur is not None:
+            restart_cb = getattr(cur, "restart_after_update", None)
+            if callable(restart_cb):
+                self._close()
+                restart_cb(_do_relaunch)
+                return
+            cur = getattr(cur, "master", None)
+
+        _do_relaunch()
+        self._close()
+
+    def _on_close_or_cancel(self) -> None:
+        if self._installing:
+            if self._install_stage == "install":
+                return
+            if self._install_cancel is not None:
+                self._install_cancel.set()
+            return
+        self._close()
+
     def _safe_grab(self) -> None:
         self._grab_after_id = None
         if not self.winfo_exists():
             return
         try:
             self.grab_set()
-            self._open_releases_btn.focus_set()
+            focus_btn = self._update_now_btn if self._result.latest is not None else self._open_releases_btn
+            focus_btn.focus_set()
         except tk.TclError:
             pass
 
     def _close(self) -> None:
+        if self._install_poll_after_id is not None:
+            try:
+                self.after_cancel(self._install_poll_after_id)
+            except tk.TclError:
+                pass
+            self._install_poll_after_id = None
+        if self._install_cancel is not None:
+            self._install_cancel.set()
         if self._grab_after_id is not None:
             try:
                 self.after_cancel(self._grab_after_id)

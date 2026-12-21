@@ -1083,3 +1083,123 @@ def test_main_window_startup_update_check(
         win2._on_close()
         exif2.close()
         history2.close()
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")),
+    reason="No display server available",
+)
+def test_update_available_dialog_install_and_restart_flows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+    import tkinter as tk
+    from just_photo_copier.ui import dialogs as dialogs_mod
+    from just_photo_copier.ui.dialogs import UpdateAvailableDialog
+    from just_photo_copier.updates import (
+        AppliedUpdateResult,
+        ReleaseInfo,
+        UpdateCheckResult,
+        UpdatePreconditionError,
+    )
+
+    set_locale("ru")
+    root = tk.Tk()
+    root.geometry("400x300+10+10")
+    root.update()
+
+    try:
+        res = UpdateCheckResult(
+            current_version="0.7.3",
+            latest=ReleaseInfo(
+                tag="v0.8.0",
+                version="0.8.0",
+                name="v0.8.0",
+                body="### Changes\n\n- Self update",
+                html_url="https://github.com/KozlovEvgeny/just-photo-copier/releases/tag/v0.8.0",
+                published_at="2026-12-26T10:00:00Z",
+            ),
+            newer_releases=[
+                ReleaseInfo(
+                    tag="v0.8.0",
+                    version="0.8.0",
+                    name="v0.8.0",
+                    body="### Changes\n\n- Self update",
+                    html_url="https://github.com/KozlovEvgeny/just-photo-copier/releases/tag/v0.8.0",
+                    published_at="2026-12-26T10:00:00Z",
+                )
+            ],
+            releases_url="https://github.com/KozlovEvgeny/just-photo-copier/releases",
+        )
+
+        # 1) Dirty Git precondition error displays localized error message and restores buttons
+        restarted: list[str] = []
+        dlg = UpdateAvailableDialog(
+            root,
+            res,
+            lang="ru",
+            on_restart_requested=lambda fn: (fn(), restarted.append("done")),
+        )
+        dlg.update()
+        assert dlg._update_now_btn.cget("text") == "Обновить сейчас"
+
+        errors: list[tuple[str, str]] = []
+        monkeypatch.setattr(
+            dialogs_mod.messagebox,
+            "showerror",
+            lambda title, body, **_kw: errors.append((title, body)) or "ok",
+        )
+
+        def _fail_dirty(*_a: object, **_kw: object) -> AppliedUpdateResult:
+            raise UpdatePreconditionError("dirty_git", str(tmp_path))
+
+        monkeypatch.setattr(dialogs_mod, "install_release_update", _fail_dirty)
+        dlg._update_now_btn.invoke()
+        deadline = time.monotonic() + 2.0
+        while not errors and time.monotonic() < deadline:
+            root.update()
+            time.sleep(0.02)
+        assert len(errors) == 1
+        assert "Git" in errors[0][1]
+        assert str(dlg._update_now_btn.cget("state")) == "normal"
+        assert str(dlg._open_releases_btn.cget("state")) == "normal"
+
+        # 2) Successful install prompts restart and relaunches cleanly
+        prompts: list[tuple[str, str]] = []
+        relaunched: list[AppliedUpdateResult] = []
+        monkeypatch.setattr(
+            dialogs_mod.messagebox,
+            "askyesno",
+            lambda title, body, **_kw: prompts.append((title, body)) or True,
+        )
+        monkeypatch.setattr(
+            dialogs_mod,
+            "relaunch_application",
+            lambda applied: relaunched.append(applied),
+        )
+
+        def _ok_install(*_a: object, progress_cb=None, **_kw: object) -> AppliedUpdateResult:
+            if progress_cb is not None:
+                progress_cb("download", 512, 1024)
+                progress_cb("install", 0, 0)
+            return AppliedUpdateResult(
+                version="0.8.0",
+                app_root=tmp_path,
+                pending_moves=[],
+                staging_dir=None,
+            )
+
+        monkeypatch.setattr(dialogs_mod, "install_release_update", _ok_install)
+        dlg._update_now_btn.invoke()
+        deadline = time.monotonic() + 2.0
+        while not restarted and time.monotonic() < deadline:
+            root.update()
+            time.sleep(0.02)
+        assert len(prompts) == 1
+        assert "0.8.0" in prompts[0][1]
+        assert len(relaunched) == 1
+        assert relaunched[0].version == "0.8.0"
+        assert restarted == ["done"]
+        assert not dlg.winfo_exists()
+    finally:
+        root.destroy()

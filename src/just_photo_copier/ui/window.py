@@ -1822,6 +1822,11 @@ class MainWindow(tk.Tk):
         if not open_in_file_manager(dest):
             messagebox.showinfo(tr("main.dest.info_title"), str(dest), parent=self)
 
+    def restart_after_update(self, relaunch_fn: Callable[[], None]) -> None:
+        """Close the current window cleanly and start the updated application instance."""
+        self._on_close()
+        relaunch_fn()
+
     def _on_close(self) -> None:
         self._closing = True
         if self._startup_update_after_id is not None:

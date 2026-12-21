@@ -86,7 +86,7 @@ What `install.ps1` / `install.bat` does on Windows:
 - **Windows**: double-click `run.bat` or use the Start Menu / Desktop shortcut
 
 ### Built-in Updates & Help
-- **Update notifications**: By default, Just Photo Copier checks GitHub Releases automatically on startup and opens a release changelog window with a link to download new releases if a newer version is available. You can also click **Check for updates** or toggle **Check for updates on startup** under **Settings → About**.
+- **In-app update notifications & installation**: By default, Just Photo Copier checks GitHub Releases automatically on startup and opens a release changelog window if a newer version is available. Click **Update Now** to download and apply the new GitHub release ZIP archive directly (works even without `git`; preserves `config.json`, `history.db`, thumbnail cache, and `.venv`, protects dirty `.git` checkouts from accidental overwrite, and prompts to restart), or open the Releases page manually. You can also click **Check for updates** or toggle **Check for updates on startup** under **Settings → About**.
 - **Built-in Help**: Click **Help** (or press `F1`) anytime to open the user guide in your active interface language.
 
 ### Uninstall Desktop Integration
