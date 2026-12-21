@@ -74,6 +74,12 @@ def test_export_import_and_reset_settings_preserves_history(tmp_path: Path, monk
             theme="dark",
             language="de",
             last_custom_label="Trip",
+            window_width=1320,
+            window_height=810,
+            window_x=75,
+            window_y=45,
+            window_maximized=True,
+            sidebar_width=340,
             settings_width=950,
             settings_height=740,
             settings_x=110,
@@ -101,6 +107,8 @@ def test_export_import_and_reset_settings_preserves_history(tmp_path: Path, monk
         assert cfg.theme == "light"
         assert cfg.language == "en"
         assert cfg.settings_x is None and cfg.help_x is None
+        assert cfg.window_x is None and cfg.window_y is None and cfg.window_maximized is False
+        assert cfg.sidebar_width == 275
         assert cfg.custom_label_history == []
         assert cfg.recent_folders == []
         assert history.count() == 1
@@ -124,11 +132,15 @@ def test_export_import_and_reset_settings_preserves_history(tmp_path: Path, monk
         assert cfg.collision_policy == "overwrite"
         assert cfg.theme == "dark"
         assert cfg.language == "de"
+        assert (cfg.window_width, cfg.window_height, cfg.window_x, cfg.window_y) == (1320, 810, 75, 45)
+        assert cfg.window_maximized is True
+        assert cfg.sidebar_width == 340
         assert (cfg.settings_width, cfg.settings_height, cfg.settings_x, cfg.settings_y) == (950, 740, 110, 90)
         assert (cfg.help_width, cfg.help_height, cfg.help_x, cfg.help_y) == (920, 680, 160, 120)
         assert cfg.custom_label_history == ["Trip"]
         # Bogus minimized coordinates (-32000) are discarded cleanly
-        parsed_bad = AppConfig._from_raw_dict({"settings_x": -32000, "help_y": -32000, "settings_width": 100})
+        parsed_bad = AppConfig._from_raw_dict({"window_x": -32000, "settings_x": -32000, "help_y": -32000, "settings_width": 100})
+        assert parsed_bad.window_x is None
         assert parsed_bad.settings_x is None
         assert parsed_bad.help_y is None
         assert parsed_bad.settings_width == 640

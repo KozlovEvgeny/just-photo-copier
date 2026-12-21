@@ -134,6 +134,9 @@ class AppConfig:
     recent_folders: list[str] = field(default_factory=list)
     window_width: int = 1180
     window_height: int = 760
+    window_x: int | None = None
+    window_y: int | None = None
+    window_maximized: bool = False
     sidebar_width: int = 275
     settings_width: int = 820
     settings_height: int = 710
@@ -172,6 +175,7 @@ class AppConfig:
             "check_updates_on_startup",
             "scan_camera_folders_only",
             "ignore_system_and_hidden_dirs",
+            "window_maximized",
         ):
             merged[bool_key] = bool(merged.get(bool_key, defaults[bool_key]))
 
@@ -190,7 +194,7 @@ class AppConfig:
                 parsed = int(defaults[int_key])
             merged[int_key] = max(min_val, parsed)
 
-        for pos_key in ("settings_x", "settings_y", "help_x", "help_y"):
+        for pos_key in ("window_x", "window_y", "settings_x", "settings_y", "help_x", "help_y"):
             raw_pos = merged.get(pos_key)
             if raw_pos is None or isinstance(raw_pos, bool):
                 merged[pos_key] = None

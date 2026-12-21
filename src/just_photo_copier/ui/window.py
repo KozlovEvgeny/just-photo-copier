@@ -35,7 +35,17 @@ from ..updates import UpdateCheckResult, check_for_updates
 from .dialogs import UpdateAvailableDialog, messagebox
 from .help_dialog import HelpDialog
 from .settings_dialog import SettingsDialog
-from .theme import PALETTE, ToolTip, apply_theme, apply_windows_titlebar_theme, load_app_icons, load_windows_icon_path
+from .theme import (
+    PALETTE,
+    ToolTip,
+    WindowGeometryTracker,
+    apply_saved_window_geometry,
+    apply_theme,
+    apply_window_maximized,
+    apply_windows_titlebar_theme,
+    load_app_icons,
+    load_windows_icon_path,
+)
 
 _CARD_WIDTH = 182
 _THUMB_W = 168
@@ -317,8 +327,16 @@ class MainWindow(tk.Tk):
             set_windows_app_user_model_id()
         super().__init__(className="just-photo-copier")
         self.title(APP_NAME)
-        self.geometry(f"{config.window_width}x{config.window_height}")
         self.minsize(920, 600)
+        apply_saved_window_geometry(
+            self,
+            width=config.window_width,
+            height=config.window_height,
+            x=config.window_x,
+            y=config.window_y,
+            min_width=920,
+            min_height=600,
+        )
         apply_theme(self, config.theme)
         self._app_icons = load_app_icons()
         win_ico_applied = False
@@ -372,6 +390,20 @@ class MainWindow(tk.Tk):
         self._reimport_var = tk.BooleanVar(value=not config.skip_duplicates)
 
         self._build_ui()
+        self._geom_tracker = WindowGeometryTracker(
+            self,
+            read_saved=lambda: (
+                self.config_obj.window_width,
+                self.config_obj.window_height,
+                self.config_obj.window_x,
+                self.config_obj.window_y,
+            ),
+            write_saved=self._save_window_geometry,
+            read_maximized=lambda: self.config_obj.window_maximized,
+            write_maximized=self._save_window_maximized,
+        )
+        if config.window_maximized:
+            self.after_idle(self._restore_window_maximized)
         self._refresh_sources()
         self._update_dest_summary()
 
@@ -412,6 +444,22 @@ class MainWindow(tk.Tk):
             add="+",
         )
         self._sidebar.bind("<Configure>", self._on_sidebar_configure, add="+")
+
+    def _restore_window_maximized(self) -> None:
+        if not self._closing and self.winfo_exists():
+            apply_window_maximized(self)
+
+    def _save_window_geometry(self, w: int, h: int, x: int, y: int) -> None:
+        self.config_obj.window_width = max(920, int(w))
+        self.config_obj.window_height = max(600, int(h))
+        self.config_obj.window_x = x
+        self.config_obj.window_y = y
+        self.config_obj.window_maximized = False
+        self.config_obj.save()
+
+    def _save_window_maximized(self, maximized: bool) -> None:
+        self.config_obj.window_maximized = bool(maximized)
+        self.config_obj.save()
 
     def _on_paned_configure(self, event: tk.Event) -> None:
         if self._closing or not self.winfo_exists() or event.widget is not self._paned:
@@ -2259,18 +2307,13 @@ class MainWindow(tk.Tk):
         self.thumbs.pause()
         if self._help_dlg is not None and self._help_dlg.winfo_exists():
             self._help_dlg.save_geometry()
-        cfg_changed = False
+        sash_changed = False
         cur_sash = self._current_sidebar_width()
         if cur_sash is not None and cur_sash != self.config_obj.sidebar_width:
             self.config_obj.sidebar_width = cur_sash
-            cfg_changed = True
-        w = self.winfo_width()
-        h = self.winfo_height()
-        if w > 300 and h > 300 and (w != self.config_obj.window_width or h != self.config_obj.window_height):
-            self.config_obj.window_width = w
-            self.config_obj.window_height = h
-            cfg_changed = True
-        if cfg_changed:
+            sash_changed = True
+        geom_saved = self._geom_tracker.save_now()
+        if sash_changed and not geom_saved:
             self.config_obj.save()
 
         if self._scan_cancel:

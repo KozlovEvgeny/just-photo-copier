@@ -687,6 +687,33 @@ def parse_geometry_string(geom: str) -> tuple[int, int, int, int] | None:
     return w, h, x, y
 
 
+def is_window_maximized(win: tk.Toplevel | tk.Tk) -> bool:
+    """Return True when a window is maximized across Windows, macOS, and X11."""
+    try:
+        if win.state() == "zoomed":
+            return True
+    except tk.TclError:
+        return False
+    try:
+        return bool(int(win.attributes("-zoomed")))
+    except (tk.TclError, TypeError, ValueError):
+        return False
+
+
+def apply_window_maximized(win: tk.Toplevel | tk.Tk) -> None:
+    """Maximize a Tk window safely across Windows, macOS, and X11."""
+    try:
+        if sys.platform in ("win32", "darwin"):
+            win.state("zoomed")
+            return
+        win.attributes("-zoomed", True)
+    except tk.TclError:
+        try:
+            win.state("zoomed")
+        except tk.TclError:
+            pass
+
+
 def apply_saved_window_geometry(
     win: tk.Toplevel | tk.Tk,
     *,
@@ -700,19 +727,23 @@ def apply_saved_window_geometry(
     """Restore saved window size and (when on-screen) position."""
     w = max(min_width, int(width))
     h = max(min_height, int(height))
-    if x is not None and y is not None:
-        try:
-            vw = max(int(win.winfo_screenwidth()), int(win.winfo_vrootwidth()))
-            vh = max(int(win.winfo_screenheight()), int(win.winfo_vrootheight()))
+    try:
+        vw = max(int(win.winfo_screenwidth()), int(win.winfo_vrootwidth()))
+        vh = max(int(win.winfo_screenheight()), int(win.winfo_vrootheight()))
+        if x is not None and y is not None:
             min_x = -vw + 80
             max_x = max(0, vw - 80)
-            min_y = 0
+            min_y = -20
             max_y = max(0, vh - 60)
             if min_x <= x <= max_x and min_y <= y <= max_y:
                 win.geometry(f"{w}x{h}+{x}+{y}")
                 return
-        except tk.TclError:
-            pass
+        elif vw > min_width and vh > min_height and (w >= vw - 8 or h >= vh - 70):
+            # Guard against legacy configs that saved maximized dimensions without coordinates.
+            w = min(w, max(min_width, vw - 40))
+            h = min(h, max(min_height, vh - 90))
+    except tk.TclError:
+        pass
     win.geometry(f"{w}x{h}")
 
 
@@ -725,11 +756,15 @@ class WindowGeometryTracker:
         *,
         read_saved: Callable[[], tuple[int, int, int | None, int | None]],
         write_saved: Callable[[int, int, int, int], None],
+        read_maximized: Callable[[], bool] | None = None,
+        write_maximized: Callable[[bool], None] | None = None,
         debounce_ms: int = 250,
     ) -> None:
         self._win = win
         self._read_saved = read_saved
         self._write_saved = write_saved
+        self._read_maximized = read_maximized
+        self._write_maximized = write_maximized
         self._debounce_ms = debounce_ms
         self._after_id: str | None = None
         self._ready = False
@@ -757,7 +792,7 @@ class WindowGeometryTracker:
             self._after_id = None
 
     def save_now(self) -> bool:
-        """Persist current normal window geometry if changed. Returns True if written."""
+        """Persist current window geometry or maximized state if changed. Returns True if written."""
         if self._after_id is not None:
             try:
                 self._win.after_cancel(self._after_id)
@@ -765,15 +800,38 @@ class WindowGeometryTracker:
                 pass
             self._after_id = None
         try:
-            if not self._win.winfo_exists() or self._win.state() != "normal":
+            if not self._win.winfo_exists():
                 return False
+            st = self._win.state()
+            if st in ("iconic", "withdrawn"):
+                return False
+            maximized = is_window_maximized(self._win)
+        except tk.TclError:
+            return False
+
+        if maximized:
+            if self._write_maximized is not None and (
+                self._read_maximized is None or not self._read_maximized()
+            ):
+                self._write_maximized(True)
+                return True
+            return False
+
+        if st != "normal":
+            return False
+        try:
             parsed = parse_geometry_string(self._win.geometry())
         except tk.TclError:
             return False
         if parsed is None:
             return False
         w, h, x, y = parsed
-        if self._read_saved() == (w, h, x, y):
+        geom_changed = self._read_saved() != (w, h, x, y)
+        was_max = bool(self._read_maximized()) if self._read_maximized is not None else False
+        if not geom_changed and not was_max:
             return False
-        self._write_saved(w, h, x, y)
+        if self._write_maximized is not None and was_max:
+            self._write_maximized(False)
+        if geom_changed:
+            self._write_saved(w, h, x, y)
         return True

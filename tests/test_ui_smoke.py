@@ -1657,3 +1657,104 @@ def test_sidebar_photo_prefix_wraplength_and_sash_persistence(tmp_path: Path, mo
         exiftool2.close()
         history2.close()
         set_locale("en")
+
+
+def test_main_window_geometry_position_and_maximized_persistence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MainWindow remembers size & position cleanly and preserves normal bounds when closed maximized."""
+    import time
+    from just_photo_copier.ui import theme as theme_mod
+    from just_photo_copier.ui import window as window_mod
+    from just_photo_copier.ui.theme import parse_geometry_string
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    cfg = AppConfig(photo_dest_dir=str(tmp_path), check_updates_on_startup=False)
+    cfg.save()
+
+    # 1) Normal window move + resize is persisted (size + x/y) and restored on next launch
+    history1 = HistoryDB(tmp_path / "history.db")
+    exiftool1 = ExifToolSession()
+    thumbs1 = ThumbnailService(exiftool=exiftool1, cache_dir=tmp_path / "thumbs")
+    win1 = MainWindow(config=cfg, history=history1, exiftool=exiftool1, thumbs=thumbs1)
+    try:
+        win1.update()
+        win1.geometry("1040x680+110+75")
+        win1.update()
+        win1._on_close()
+
+        assert (cfg.window_width, cfg.window_height, cfg.window_x, cfg.window_y) == (1040, 680, 110, 75)
+        assert cfg.window_maximized is False
+    finally:
+        if not win1._closing:
+            win1._on_close()
+        exiftool1.close()
+        history1.close()
+
+    reloaded = AppConfig.load()
+    assert (reloaded.window_width, reloaded.window_height, reloaded.window_x, reloaded.window_y) == (
+        1040,
+        680,
+        110,
+        75,
+    )
+
+    # 2) Maximizing preserves normal geometry, sets window_maximized=True, and restores maximized on reopen
+    history2 = HistoryDB(tmp_path / "history.db")
+    exiftool2 = ExifToolSession()
+    thumbs2 = ThumbnailService(exiftool=exiftool2, cache_dir=tmp_path / "thumbs")
+    win2 = MainWindow(config=reloaded, history=history2, exiftool=exiftool2, thumbs=thumbs2)
+    try:
+        win2.update()
+        assert parse_geometry_string(win2.geometry()) == (1040, 680, 110, 75)
+
+        # Simulate maximized window (e.g. Windows state()=="zoomed" with maximized size on screen)
+        monkeypatch.setattr(theme_mod, "is_window_maximized", lambda w: w is win2)
+        win2.geometry("1920x1017+0+0")
+        win2.update()
+        win2._on_close()
+
+        # Normal window dimensions & position MUST NOT be overwritten by maximized bounds
+        assert (reloaded.window_width, reloaded.window_height, reloaded.window_x, reloaded.window_y) == (
+            1040,
+            680,
+            110,
+            75,
+        )
+        assert reloaded.window_maximized is True
+    finally:
+        if not win2._closing:
+            win2._on_close()
+        exiftool2.close()
+        history2.close()
+
+    reloaded2 = AppConfig.load()
+    assert reloaded2.window_maximized is True
+    assert (reloaded2.window_width, reloaded2.window_height, reloaded2.window_x, reloaded2.window_y) == (
+        1040,
+        680,
+        110,
+        75,
+    )
+
+    # 3) Next startup restores normal bounds first and then invokes apply_window_maximized
+    maximized_calls: list[MainWindow] = []
+    monkeypatch.setattr(window_mod, "apply_window_maximized", lambda w: maximized_calls.append(w))
+    history3 = HistoryDB(tmp_path / "history.db")
+    exiftool3 = ExifToolSession()
+    thumbs3 = ThumbnailService(exiftool=exiftool3, cache_dir=tmp_path / "thumbs")
+    win3 = MainWindow(config=reloaded2, history=history3, exiftool=exiftool3, thumbs=thumbs3)
+    try:
+        deadline = time.monotonic() + 2.0
+        while not maximized_calls and time.monotonic() < deadline:
+            win3.update()
+            time.sleep(0.02)
+        assert maximized_calls == [win3]
+        assert parse_geometry_string(win3.geometry()) == (1040, 680, 110, 75)
+    finally:
+        if not win3._closing:
+            win3._on_close()
+        exiftool3.close()
+        history3.close()
