@@ -61,7 +61,7 @@ install.bat
 *(Or from PowerShell: `powershell -ExecutionPolicy Bypass -File install.ps1 -Yes`, or from Git Bash: `./install.sh`.)*
 
 What `install.ps1` / `install.bat` does on Windows:
-1. Checks for an up-to-date Python 3.11+ (with Tkinter) and `exiftool` (`PATH`, `C:\Program Files\exiftool`, `%LOCALAPPDATA%\Programs\ExifTool`, or `C:\exiftool`); offers to install missing tools via `winget`.
+1. Checks for an up-to-date Python 3.11+ (with Tkinter) and `exiftool` (`PATH`, `C:\Program Files\exiftool`, `%LOCALAPPDATA%\Programs\ExifTool`, or `C:\exiftool`); if either is missing, offers to download and install the **latest stable Python** directly from <https://www.python.org/> (per-user, with `tcl/tk`, `pip`, and `PATH` enabled) and the **latest stable ExifTool** directly from <https://exiftool.org/> into `%LOCALAPPDATA%\Programs\ExifTool`, deleting temporary downloaded installer/archive files once setup finishes.
 2. Creates `.venv`, installs `Pillow>=10.0`, and writes a `.pth` file pointing to `src\`.
 3. Converts `camera-photo.png` into `camera-photo.ico` and creates **Start Menu** and **Desktop** shortcuts (`Just Photo Copier.lnk`) launching windowless via `pythonw.exe`.
 

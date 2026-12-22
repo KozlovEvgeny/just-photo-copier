@@ -169,3 +169,32 @@ def test_install_ps1_native_helpers_do_not_leak_stdout() -> None:
 
     assert "$null = & $Block 2>&1" in quiet_match.group("body")
     assert "return [int]$LASTEXITCODE" in quiet_match.group("body")
+
+
+def test_install_ps1_downloads_latest_python_and_exiftool_and_cleans_up() -> None:
+    """Windows installer offers latest stable Python & ExifTool downloads and removes temp files."""
+    ps1 = (REPO_ROOT / "install.ps1").read_text(encoding="utf-8")
+
+    # Queries python.org dynamically (not a hardcoded Python 3.12 pin) with Tcl/Tk and PATH enabled
+    assert "function Get-LatestPythonInstaller" in ps1
+    assert "https://www.python.org/downloads/windows/" in ps1
+    assert "Latest Python 3 Release - Python" in ps1
+    assert '"Include_tcltk=1"' in ps1
+    assert '"PrependPath=1"' in ps1
+    assert '"InstallAllUsers=0"' in ps1
+
+    # Queries exiftool.org dynamically, verifies ZIP magic header, installs exiftool.exe + exiftool_files
+    assert "function Get-LatestExifToolArchive" in ps1
+    assert "https://exiftool.org/" in ps1
+    assert "https://exiftool.org/ver.txt" in ps1
+    assert 'Download-InstallerFile -Url $info.Url -OutFile $zipPath -UserAgent "curl/8.0"' in ps1
+    assert "0x50" in ps1 and "0x4B" in ps1
+    assert "exiftool_files" in ps1
+    assert 'Join-Path $targetDir "exiftool.exe"' in ps1
+
+    # Prompts interactively for both missing components and always removes downloaded staging directory
+    assert "Download and install the latest stable Python from python.org?" in ps1
+    assert "Download and install the latest stable ExifTool from exiftool.org?" in ps1
+    assert "$tempWorkDir = Join-Path $env:TEMP" in ps1
+    assert "} finally {" in ps1
+    assert "Remove-Item -Recurse -Force $tempWorkDir" in ps1

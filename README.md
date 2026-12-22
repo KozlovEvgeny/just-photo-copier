@@ -67,7 +67,7 @@ Run the installer script for your OS to verify/install the minimum required depe
 
 - **Linux**: `./install.sh` (updates `Exec=`/`Icon=` in `just-photo-copier.desktop` and registers it in `$HOME/.local/share/applications/` with `MimeType=x-content/image-dcf`).
 - **macOS**: `./install.sh` (installs missing dependencies via Homebrew if available and creates `~/Applications/Just Photo Copier.app`).
-- **Windows**: `install.bat` or `powershell -ExecutionPolicy Bypass -File install.ps1` (installs missing tools via `winget` if available, configures `.venv`, generates `.ico`, and creates Start Menu & Desktop shortcuts; also works from Git Bash via `./install.sh`).
+- **Windows**: `install.bat` or `powershell -ExecutionPolicy Bypass -File install.ps1` (offers to download and install the latest stable Python from python.org and ExifTool from exiftool.org when missing, cleans up temporary downloaded files automatically, configures `.venv`, generates `.ico`, and creates Start Menu & Desktop shortcuts; also works from Git Bash via `./install.sh`).
 
 Pass `--yes` (`-Yes` on PowerShell) for unattended installation.
 
