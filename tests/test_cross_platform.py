@@ -664,4 +664,68 @@ def test_windows_app_user_model_id_and_ico_generation(tmp_path: Path, monkeypatc
         assert im.format == "ICO"
 
 
+def test_windows_dpi_awareness_and_linux_xft_detection(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+    import types
+    from just_photo_copier import platform_utils
+
+    # Non-Windows returns False / None
+    monkeypatch.setattr(platform_utils, "_WINDOWS_DPI_AWARE_APPLIED", False)
+    monkeypatch.setattr(platform_utils.sys, "platform", "linux")
+    assert platform_utils.enable_windows_dpi_awareness() is False
+    assert platform_utils.get_windows_system_dpi() is None
+
+    # Linux Xft.dpi detection via xrdb and env fallback
+    monkeypatch.setattr(platform_utils.shutil, "which", lambda _cmd: "/usr/bin/xrdb")
+    monkeypatch.setattr(
+        platform_utils.subprocess,
+        "run",
+        lambda *_a, **_kw: subprocess.CompletedProcess(
+            args=["xrdb", "-query"],
+            returncode=0,
+            stdout="*customization:\t-color\nXft.dpi:\t144\n",
+            stderr="",
+        ),
+    )
+    assert platform_utils.detect_linux_xft_dpi() == 144.0
+
+    monkeypatch.setattr(platform_utils.shutil, "which", lambda _cmd: None)
+    monkeypatch.setenv("GDK_SCALE", "2")
+    monkeypatch.delenv("QT_SCALE_FACTOR", raising=False)
+    assert platform_utils.detect_linux_xft_dpi() == 192.0
+
+    # Windows DPI awareness calls shcore.SetProcessDpiAwareness(1) and reads GetDpiForSystem()
+    calls: list[int] = []
+    fake_ctypes = types.SimpleNamespace(
+        windll=types.SimpleNamespace(
+            shcore=types.SimpleNamespace(
+                SetProcessDpiAwareness=lambda level: calls.append(level) or 0
+            ),
+            user32=types.SimpleNamespace(
+                GetDpiForSystem=lambda: 120,
+                SetProcessDPIAware=lambda: 1,
+            ),
+        )
+    )
+    monkeypatch.setattr(platform_utils.sys, "platform", "win32")
+    monkeypatch.setitem(__import__("sys").modules, "ctypes", fake_ctypes)
+    assert platform_utils.enable_windows_dpi_awareness() is True
+    assert calls == [1]
+    assert platform_utils.get_windows_system_dpi() == 120.0
+
+    # Legacy fallback when shcore is unavailable
+    legacy_calls: list[str] = []
+    monkeypatch.setattr(platform_utils, "_WINDOWS_DPI_AWARE_APPLIED", False)
+    fake_ctypes_legacy = types.SimpleNamespace(
+        windll=types.SimpleNamespace(
+            user32=types.SimpleNamespace(
+                SetProcessDPIAware=lambda: legacy_calls.append("legacy") or 1
+            ),
+        )
+    )
+    monkeypatch.setitem(__import__("sys").modules, "ctypes", fake_ctypes_legacy)
+    assert platform_utils.enable_windows_dpi_awareness() is True
+    assert legacy_calls == ["legacy"]
+
+
 

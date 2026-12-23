@@ -14,6 +14,7 @@ from .theme import (
     WindowGeometryTracker,
     apply_saved_window_geometry,
     apply_windows_titlebar_theme,
+    scale_px,
 )
 
 
@@ -37,6 +38,8 @@ class HelpDialog(tk.Toplevel):
         self._restore_grab_target: tk.Misc | None = None
 
         self.title(tr_for(self._lang, "help.title", app_name=APP_NAME))
+        min_w = scale_px(680)
+        min_h = scale_px(460)
         if config is not None:
             apply_saved_window_geometry(
                 self,
@@ -44,12 +47,14 @@ class HelpDialog(tk.Toplevel):
                 height=config.help_height,
                 x=config.help_x,
                 y=config.help_y,
-                min_width=680,
-                min_height=460,
+                min_width=min_w,
+                min_height=min_h,
+                default_width=880,
+                default_height=640,
             )
         else:
-            self.geometry("880x640")
-        self.minsize(680, 460)
+            self.geometry(f"{scale_px(880)}x{scale_px(640)}")
+        self.minsize(min_w, min_h)
         self.configure(background=PALETTE["bg"])
         try:
             self.transient(parent)
@@ -128,7 +133,7 @@ class HelpDialog(tk.Toplevel):
         paned.pack(fill="both", expand=True)
 
         # Left TOC sidebar
-        self._sidebar = ttk.Frame(paned, style="Sidebar.TFrame", width=245, padding=(10, 10))
+        self._sidebar = ttk.Frame(paned, style="Sidebar.TFrame", width=scale_px(245), padding=(10, 10))
         self._sidebar.pack_propagate(False)
         ttk.Label(
             self._sidebar,
@@ -142,7 +147,7 @@ class HelpDialog(tk.Toplevel):
                 text=sec.title,
                 anchor="w",
                 justify="left",
-                wraplength=215,
+                wraplength=scale_px(215),
                 relief="flat",
                 borderwidth=0,
                 highlightthickness=0,

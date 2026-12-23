@@ -71,6 +71,51 @@ DARK_PALETTE: dict[str, str] = {
     "danger_active": "#dc2626",
 }
 
+from ..platform_utils import detect_linux_xft_dpi, get_windows_system_dpi
+
+_UI_SCALE: float = 1.0
+
+
+def get_ui_scale() -> float:
+    """Return the active UI pixel scale factor (>= 1.0)."""
+    return _UI_SCALE
+
+
+def scale_px(value: int | float, minimum: int = 1) -> int:
+    """Scale a baseline 96-DPI pixel measurement by the active UI scale factor."""
+    return max(minimum, int(round(value * _UI_SCALE)))
+
+
+def configure_hidpi(root: tk.Misc) -> float:
+    """Configure Tk DPI scaling on Windows/Linux and compute the active pixel scale factor."""
+    global _UI_SCALE
+    if sys.platform == "darwin":
+        _UI_SCALE = 1.0
+        return _UI_SCALE
+
+    dpi: float | None = None
+    if sys.platform == "win32":
+        dpi = get_windows_system_dpi()
+        if dpi is None:
+            try:
+                dpi = float(root.winfo_fpixels("1i"))
+            except tk.TclError:
+                dpi = 96.0
+    elif sys.platform.startswith("linux"):
+        dpi = detect_linux_xft_dpi()
+
+    if dpi is not None and dpi > 96.0:
+        clamped_dpi = max(96.0, min(384.0, float(dpi)))
+        try:
+            root.tk.call("tk", "scaling", clamped_dpi / 72.0)
+        except tk.TclError:
+            pass
+        _UI_SCALE = max(1.0, min(3.0, round(clamped_dpi / 96.0, 2)))
+    else:
+        _UI_SCALE = 1.0
+    return _UI_SCALE
+
+
 THEMES: dict[str, dict[str, str]] = {
     "light": LIGHT_PALETTE,
     "dark": DARK_PALETTE,
@@ -121,6 +166,8 @@ def apply_theme(root: tk.Misc, theme_name: str = "light") -> None:
     chosen = THEMES[resolved_name]
     PALETTE.clear()
     PALETTE.update(chosen)
+    if isinstance(root, tk.Tk):
+        configure_hidpi(root)
     apply_windows_titlebar_theme(root, resolved_name)
     install_text_clipboard_support(root)
 
@@ -185,6 +232,7 @@ def apply_theme(root: tk.Misc, theme_name: str = "light") -> None:
         foreground=PALETTE["text"],
         arrowcolor=PALETTE["text"],
         bordercolor=PALETTE["border"],
+        arrowsize=scale_px(14),
     )
     style.map(
         "TCombobox",
@@ -198,7 +246,7 @@ def apply_theme(root: tk.Misc, theme_name: str = "light") -> None:
         background=PALETTE["control_bg"],
         foreground=PALETTE["text"],
         bordercolor=PALETTE["border"],
-        padding=(10, 5),
+        padding=(scale_px(10), scale_px(5)),
     )
     style.map(
         "TButton",
@@ -211,7 +259,7 @@ def apply_theme(root: tk.Misc, theme_name: str = "light") -> None:
         background=PALETTE["accent"],
         foreground="#ffffff",
         font=("Sans", 10, "bold"),
-        padding=(14, 6),
+        padding=(scale_px(14), scale_px(6)),
         borderwidth=0,
     )
     style.map(
@@ -224,19 +272,35 @@ def apply_theme(root: tk.Misc, theme_name: str = "light") -> None:
         "Danger.TButton",
         background=PALETTE["danger"],
         foreground="#ffffff",
-        padding=(10, 5),
+        padding=(scale_px(10), scale_px(5)),
         borderwidth=0,
     )
     style.map("Danger.TButton", background=[("active", PALETTE["danger_active"])])
 
-    style.configure("Tag.TButton", font=("Monospace", 9, "bold"), padding=(6, 3))
+    style.configure("Tag.TButton", font=("Monospace", 9, "bold"), padding=(scale_px(6), scale_px(3)))
 
-    style.configure("TCheckbutton", background=PALETTE["bg"], foreground=PALETTE["text"])
+    style.configure(
+        "TCheckbutton",
+        background=PALETTE["bg"],
+        foreground=PALETTE["text"],
+        indicatorsize=scale_px(12),
+    )
     style.map("TCheckbutton", background=[("active", PALETTE["bg"])])
-    style.configure("Toolbar.TCheckbutton", background=PALETTE["surface"], foreground=PALETTE["text"])
+    style.configure(
+        "Toolbar.TCheckbutton",
+        background=PALETTE["surface"],
+        foreground=PALETTE["text"],
+        indicatorsize=scale_px(12),
+    )
     style.map("Toolbar.TCheckbutton", background=[("active", PALETTE["surface"])])
 
-    style.configure("Sidebar.TRadiobutton", background=PALETTE["sidebar"], foreground=PALETTE["text"], padding=(4, 3))
+    style.configure(
+        "Sidebar.TRadiobutton",
+        background=PALETTE["sidebar"],
+        foreground=PALETTE["text"],
+        padding=(scale_px(4), scale_px(3)),
+        indicatorsize=scale_px(12),
+    )
     style.map("Sidebar.TRadiobutton", background=[("active", PALETTE["sidebar"])])
 
     style.configure("TNotebook", background=PALETTE["bg"], bordercolor=PALETTE["border"])
@@ -244,7 +308,7 @@ def apply_theme(root: tk.Misc, theme_name: str = "light") -> None:
         "TNotebook.Tab",
         background=PALETTE["sidebar"],
         foreground=PALETTE["muted"],
-        padding=(12, 6),
+        padding=(scale_px(12), scale_px(6)),
     )
     style.map(
         "TNotebook.Tab",
@@ -258,6 +322,8 @@ def apply_theme(root: tk.Misc, theme_name: str = "light") -> None:
         troughcolor=PALETTE["bg"],
         arrowcolor=PALETTE["text"],
         bordercolor=PALETTE["border"],
+        arrowsize=scale_px(14),
+        width=scale_px(14),
     )
     style.configure(
         "TProgressbar",
@@ -278,6 +344,7 @@ class ToolTip:
         widget.bind("<Enter>", self._schedule, add="+")
         widget.bind("<Leave>", self._hide, add="+")
         widget.bind("<ButtonPress>", self._hide, add="+")
+        widget.bind("<Destroy>", self._hide, add="+")
 
     def _schedule(self, _event: tk.Event) -> None:
         self._cancel()
@@ -291,8 +358,8 @@ class ToolTip:
     def _show(self) -> None:
         if self._tip_win is not None or not self._text:
             return
-        x = self._widget.winfo_rootx() + 12
-        y = self._widget.winfo_rooty() + self._widget.winfo_height() + 4
+        x = self._widget.winfo_rootx() + scale_px(12)
+        y = self._widget.winfo_rooty() + self._widget.winfo_height() + scale_px(4)
         win = tk.Toplevel(self._widget)
         win.wm_overrideredirect(True)
         win.wm_geometry(f"+{x}+{y}")
@@ -303,11 +370,11 @@ class ToolTip:
             foreground="#f9fafb",
             relief="solid",
             borderwidth=1,
-            padx=8,
-            pady=4,
+            padx=scale_px(8),
+            pady=scale_px(4),
             font=("Sans", 9),
             justify="left",
-            wraplength=320,
+            wraplength=scale_px(320),
         )
         lbl.pack()
         self._tip_win = win
@@ -723,6 +790,8 @@ def apply_saved_window_geometry(
     y: int | None,
     min_width: int,
     min_height: int,
+    default_width: int | None = None,
+    default_height: int | None = None,
 ) -> None:
     """Restore saved window size and (when on-screen) position."""
     w = max(min_width, int(width))
@@ -730,18 +799,28 @@ def apply_saved_window_geometry(
     try:
         vw = max(int(win.winfo_screenwidth()), int(win.winfo_vrootwidth()))
         vh = max(int(win.winfo_screenheight()), int(win.winfo_vrootheight()))
+        if (
+            x is None
+            and y is None
+            and default_width is not None
+            and default_height is not None
+            and (int(width), int(height)) == (default_width, default_height)
+            and _UI_SCALE > 1.0
+        ):
+            w = max(min_width, scale_px(default_width))
+            h = max(min_height, scale_px(default_height))
         if x is not None and y is not None:
-            min_x = -vw + 80
-            max_x = max(0, vw - 80)
-            min_y = -20
-            max_y = max(0, vh - 60)
+            min_x = -vw + scale_px(80)
+            max_x = max(0, vw - scale_px(80))
+            min_y = -scale_px(20)
+            max_y = max(0, vh - scale_px(60))
             if min_x <= x <= max_x and min_y <= y <= max_y:
                 win.geometry(f"{w}x{h}+{x}+{y}")
                 return
-        elif vw > min_width and vh > min_height and (w >= vw - 8 or h >= vh - 70):
-            # Guard against legacy configs that saved maximized dimensions without coordinates.
-            w = min(w, max(min_width, vw - 40))
-            h = min(h, max(min_height, vh - 90))
+        elif vw > min_width and vh > min_height and (w >= vw - scale_px(8) or h >= vh - scale_px(70)):
+            # Clamp oversized/scaled default or legacy dimensions so bottom bars stay above taskbar.
+            w = min(w, max(min_width, vw - scale_px(40)))
+            h = min(h, max(min_height, vh - scale_px(90)))
     except tk.TclError:
         pass
     win.geometry(f"{w}x{h}")

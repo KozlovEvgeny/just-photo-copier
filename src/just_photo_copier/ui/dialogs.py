@@ -21,7 +21,7 @@ from ..updates import (
     install_release_update,
     relaunch_application,
 )
-from .theme import PALETTE, apply_windows_titlebar_theme
+from .theme import PALETTE, apply_saved_window_geometry, apply_windows_titlebar_theme, scale_px
 
 _DialogKind = Literal["info", "warning", "error", "question"]
 
@@ -90,17 +90,32 @@ class ThemedMessageDialog(tk.Toplevel):
         body_row.pack(fill="both", expand=True)
 
         badge_color, glyph = self._badge_style(kind)
+        icon_sz = scale_px(36)
+        icon_pad = scale_px(2)
         self._icon_canvas = tk.Canvas(
             body_row,
-            width=36,
-            height=36,
+            width=icon_sz,
+            height=icon_sz,
             background=PALETTE["bg"],
             highlightthickness=0,
             bd=0,
         )
-        self._icon_canvas.create_oval(2, 2, 34, 34, fill=badge_color, outline=badge_color)
-        self._icon_canvas.create_text(18, 18, text=glyph, fill="#ffffff", font=("Sans", 15, "bold"))
-        self._icon_canvas.pack(side="left", anchor="n", padx=(0, 14))
+        self._icon_canvas.create_oval(
+            icon_pad,
+            icon_pad,
+            icon_sz - icon_pad,
+            icon_sz - icon_pad,
+            fill=badge_color,
+            outline=badge_color,
+        )
+        self._icon_canvas.create_text(
+            icon_sz // 2,
+            icon_sz // 2,
+            text=glyph,
+            fill="#ffffff",
+            font=("Sans", 15, "bold"),
+        )
+        self._icon_canvas.pack(side="left", anchor="n", padx=(0, scale_px(14)))
 
         lines = message.splitlines()
         self._msg_widget: tk.Widget
@@ -133,7 +148,7 @@ class ThemedMessageDialog(tk.Toplevel):
             lbl = ttk.Label(
                 body_row,
                 text=message,
-                wraplength=400,
+                wraplength=scale_px(400),
                 justify="left",
                 font=("Sans", 10),
             )
@@ -341,8 +356,20 @@ class UpdateAvailableDialog(tk.Toplevel):
         )
         self.title(tr_for(loc, title_key))
         self.configure(background=PALETTE["bg"])
-        self.minsize(560, 380)
-        self.geometry("680x500")
+        upd_min_w = scale_px(560)
+        upd_min_h = scale_px(380)
+        self.minsize(upd_min_w, upd_min_h)
+        apply_saved_window_geometry(
+            self,
+            width=680,
+            height=500,
+            x=None,
+            y=None,
+            min_width=upd_min_w,
+            min_height=upd_min_h,
+            default_width=680,
+            default_height=500,
+        )
         apply_windows_titlebar_theme(self)
 
         outer = ttk.Frame(self, padding=(16, 14))
@@ -366,7 +393,7 @@ class UpdateAvailableDialog(tk.Toplevel):
             outer,
             text=header_text,
             font=("Sans", 11, "bold"),
-            wraplength=630,
+            wraplength=scale_px(630),
             justify="left",
         ).pack(anchor="w")
 

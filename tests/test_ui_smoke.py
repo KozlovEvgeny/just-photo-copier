@@ -1758,3 +1758,147 @@ def test_main_window_geometry_position_and_maximized_persistence(
             win3._on_close()
         exiftool3.close()
         history3.close()
+
+
+def test_hidpi_scaling_scales_main_window_cards_and_dialogs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HiDPI detection (e.g. 144 DPI -> 1.5x) scales cards, thumbs, sidebar, and dialogs cleanly."""
+    from PIL import Image
+    from just_photo_copier.ui import theme as theme_mod
+    from just_photo_copier.ui.help_dialog import HelpDialog
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setattr(theme_mod, "detect_linux_xft_dpi", lambda: 144.0)
+
+    src_dir = tmp_path / "SRC"
+    src_dir.mkdir()
+    Image.new("RGB", (640, 480), color=(30, 120, 210)).save(src_dir / "IMG_9001.JPG")
+
+    cfg = AppConfig(photo_dest_dir=str(tmp_path / "DST"), check_updates_on_startup=False)
+    history = HistoryDB(tmp_path / "history.db")
+    exiftool = ExifToolSession()
+    thumbs = ThumbnailService(exiftool=exiftool, cache_dir=tmp_path / "thumbs")
+    win = MainWindow(
+        config=cfg,
+        history=history,
+        exiftool=exiftool,
+        thumbs=thumbs,
+        initial_folder=str(src_dir),
+    )
+    try:
+        assert theme_mod.get_ui_scale() == 1.5
+        assert win._card_width == 273
+        assert win._card_height == 345
+        assert win._thumb_w == 252
+        assert win._thumb_h == 183
+        assert win._desired_sidebar_width() == 412 or win._desired_sidebar_width() == 413
+
+        import time
+
+        deadline = time.monotonic() + 5.0
+        while len(win._cards) < 1 and time.monotonic() < deadline:
+            win.update()
+            time.sleep(0.02)
+        win.update()
+
+        card = next(iter(win._cards.values()))
+        assert int(card.frame.cget("width")) == win._card_width
+        assert int(card.frame.cget("height")) == win._card_height
+
+        # HelpDialog TOC sidebar scales proportionally as well
+        hd = HelpDialog(parent=win, config=cfg)
+        try:
+            hd.update()
+            assert hd._sidebar.cget("width") == theme_mod.scale_px(245)
+        finally:
+            hd._close()
+
+        # Verify macOS always uses 1.0 logical scaling
+        monkeypatch.setattr(theme_mod.sys, "platform", "darwin")
+        assert theme_mod.configure_hidpi(win) == 1.0
+    finally:
+        if not win._closing:
+            win._on_close()
+        exiftool.close()
+        history.close()
+        theme_mod._UI_SCALE = 1.0
+
+
+def test_virtualized_viewport_loads_only_visible_cards_for_large_lists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Large lists (2,100+ items) create only viewport+buffer cards and load/evict on scroll."""
+    import time
+    from datetime import datetime
+    from just_photo_copier.models import MediaItem, MediaSource, MediaType, SourceType
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    cfg = AppConfig(photo_dest_dir=str(tmp_path), check_updates_on_startup=False)
+    history = HistoryDB(tmp_path / "history.db")
+    exiftool = ExifToolSession(exiftool_bin="")
+    thumbs = ThumbnailService(exiftool=exiftool, cache_dir=tmp_path / "thumbs")
+    win = MainWindow(config=cfg, history=history, exiftool=exiftool, thumbs=thumbs)
+    try:
+        win.update()
+        total_items = 2100
+        dt = datetime(2026, 7, 15, 12, 0, 0)
+        items = [
+            MediaItem(
+                uid=str(tmp_path / f"IMG_{idx:04d}.JPG"),
+                filename=f"IMG_{idx:04d}.JPG",
+                stem=f"IMG_{idx:04d}",
+                ext=".JPG",
+                media_type=MediaType.PHOTO,
+                size=1024,
+                mtime=1700000000.0,
+                taken_at=dt,
+                path=tmp_path / f"IMG_{idx:04d}.JPG",
+            )
+            for idx in range(total_items)
+        ]
+        win._active_source = MediaSource(
+            id="folder:test",
+            name="Test",
+            subtitle=str(tmp_path),
+            source_type=SourceType.FOLDER,
+            path=tmp_path,
+        )
+        win._all_items = items
+        win._apply_filters()
+
+        deadline = time.monotonic() + 2.0
+        while (win._viewport_after_id is not None or len(win._cards) < 16) and time.monotonic() < deadline:
+            win.update()
+            time.sleep(0.01)
+        win.update()
+
+        # Viewport virtualization keeps live widgets bounded instead of creating 2,100*11 HWNDs
+        assert 16 <= len(win._cards) <= 120
+        assert items[0].uid in win._cards
+        assert items[-1].uid not in win._cards
+
+        # Select All applies across all 2,100 items even before distant cards are materialized
+        win._set_selection_mode("all")
+        assert all(it.selected for it in items)
+
+        # Scroll far down (~80%): distant top cards are evicted and deep cards materialize selected
+        win._canvas.yview_moveto(0.8)
+        win._schedule_viewport_cards(delay_ms=1)
+        deadline = time.monotonic() + 2.0
+        while (win._viewport_after_id is not None or win._scroll_sync_after_id is not None) and time.monotonic() < deadline:
+            win.update()
+            time.sleep(0.01)
+        win.update()
+
+        assert len(win._cards) <= 120
+        assert items[0].uid not in win._cards
+        assert any(card.seq > 1400 and card.var.get() is True for card in win._cards.values())
+    finally:
+        if not win._closing:
+            win._on_close()
+        exiftool.close()
+        history.close()

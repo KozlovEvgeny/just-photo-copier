@@ -43,6 +43,7 @@ from .theme import (
     apply_saved_window_geometry,
     apply_theme,
     apply_windows_titlebar_theme,
+    scale_px,
 )
 
 
@@ -70,16 +71,20 @@ class SettingsDialog(tk.Toplevel):
         self._session_lang = get_locale()
         self.title(tr("settings.title"))
         self.configure(background=PALETTE["bg"])
+        min_w = scale_px(640)
+        min_h = scale_px(520)
         apply_saved_window_geometry(
             self,
             width=config.settings_width,
             height=config.settings_height,
             x=config.settings_x,
             y=config.settings_y,
-            min_width=640,
-            min_height=520,
+            min_width=min_w,
+            min_height=min_h,
+            default_width=820,
+            default_height=710,
         )
-        self.minsize(640, 520)
+        self.minsize(min_w, min_h)
         apply_windows_titlebar_theme(self)
         self.transient(parent)
         self._grab_after_id: str | None = self.after(20, self._safe_grab)
@@ -485,9 +490,9 @@ class SettingsDialog(tk.Toplevel):
         apply_windows_titlebar_theme(popup)
         self._tag_popup = popup
 
-        x = anchor_widget.winfo_rootx() - 320
-        y = anchor_widget.winfo_rooty() + anchor_widget.winfo_height() + 4
-        popup.geometry(f"410x380+{max(10, x)}+{max(10, y)}")
+        x = anchor_widget.winfo_rootx() - scale_px(320)
+        y = anchor_widget.winfo_rooty() + anchor_widget.winfo_height() + scale_px(4)
+        popup.geometry(f"{scale_px(410)}x{scale_px(380)}+{max(10, x)}+{max(10, y)}")
 
         header = ttk.Label(
             popup,
@@ -688,7 +693,7 @@ class SettingsDialog(tk.Toplevel):
         ttk.Label(
             header_lf,
             text=tr("settings.about.tagline"),
-            wraplength=640,
+            wraplength=scale_px(640),
             justify="left",
         ).pack(anchor="w", pady=(2, 8))
 

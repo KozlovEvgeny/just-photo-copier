@@ -54,7 +54,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Pairing (RAW+JPG): matching RAW and JPEG files with the same stem appear as a single RAW+JPG card "
                 "and are copied and renamed together.\n"
                 "• Filters & Search: narrow cards by All files, New only, Copy errors, Photos & RAW, Videos, "
-                "or filter live by filename, camera model, or date.\n\n"
+                "or filter live by filename, camera model, or date. Large folders (thousands of files) use viewport-virtualized card loading so scrolling stays fast.\n\n"
                 "Selection shortcuts:\n"
                 "• Single click: selects only the clicked card and sets the range anchor.\n"
                 "• Checkbox or Spacebar: toggles the focused card without clearing selection.\n"
@@ -123,7 +123,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "7. Appearance, Languages & Settings Backup",
             (
                 "Under Settings → About you can customize and back up the app:\n"
-                "• Light / Dark theme: switch anytime using the toolbar button or in Settings → About.\n"
+                "• Light / Dark theme & HiDPI: switch themes anytime from the toolbar or Settings → About; on Windows and Linux HiDPI displays, fonts, cards, and thumbnails scale crisply to your screen DPI.\n"
                 "• Interface language: supports English (default), Français, Deutsch, Italiano, Español, and Русский. "
                 "Built-in Help always opens in the active interface language.\n"
                 "• Export / Import / Reset settings: save settings to JSON, transfer them to another computer, or restore "
@@ -171,7 +171,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             (
                 "• Paires RAW+JPG : les fichiers RAW et JPEG portant le même nom sont regroupés sur une carte unique.\n"
                 "• Filtres et recherche : filtrez par Tous les fichiers, Nouveaux uniquement, Erreurs de copie, "
-                "Photos et RAW, Vidéos ou par recherche instantanée.\n\n"
+                "Photos et RAW, Vidéos ou par recherche instantanée. Les grands dossiers chargent uniquement les cartes visibles pour rester fluides.\n\n"
                 "Raccourcis de sélection :\n"
                 "• Clic simple : sélectionne uniquement la carte cliquée et définit l’ancre de plage.\n"
                 "• Case à cocher ou Espace : bascule l’élément actif sans effacer les autres.\n"
@@ -232,7 +232,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "7. Thème, langues et sauvegarde des paramètres",
             (
                 "Dans Paramètres → À propos :\n"
-                "• Thème clair / sombre : sélectionnable à tout moment depuis la barre supérieure ou les paramètres.\n"
+                "• Thème clair / sombre et HiDPI : sélectionnable à tout moment depuis la barre supérieure ou les paramètres ; l’interface s’adapte nettement à la mise à l’échelle DPI sous Windows et Linux.\n"
                 "• Langue de l’interface : English (par défaut), Français, Deutsch, Italiano, Español, Русский. "
                 "Cette aide s’affiche toujours dans la langue active de la session.\n"
                 "• Exporter / Importer / Réinitialiser les paramètres : sauvegarde et restauration JSON sans effacer "
@@ -276,7 +276,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "3. Ansicht, Filter & Mehrfachauswahl",
             (
                 "• RAW+JPG-Paare: zusammengehörige RAW- und JPEG-Dateien werden gemeinsam als eine Karte verwaltet.\n"
-                "• Filter & Suche: Alle Dateien, Nur neue, Kopierfehler, Fotos & RAW, Videos sowie Live-Suche.\n\n"
+                "• Filter & Suche: Alle Dateien, Nur neue, Kopierfehler, Fotos & RAW, Videos sowie Live-Suche. Große Ordner laden Karten nur für den sichtbaren Bereich und bleiben flüssig.\n\n"
                 "Auswahl-Tastenkürzel:\n"
                 "• Einzelklick: wählt nur diese Datei und setzt den Bereichsanker.\n"
                 "• Kontrollkästchen oder Leertaste: schaltet das fokussierte Element um.\n"
@@ -337,7 +337,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "7. Design, Sprachen & Einstellungen sichern",
             (
                 "Unter Einstellungen → Über:\n"
-                "• Helles / Dunkles Design: jederzeit über die obere Leiste oder in den Einstellungen umschaltbar.\n"
+                "• Helles / Dunkles Design & HiDPI: jederzeit über die obere Leiste oder in den Einstellungen umschaltbar; unter Windows und Linux skaliert die Oberfläche scharf mit der DPI-Einstellung.\n"
                 "• Sprache: English (Standard), Français, Deutsch, Italiano, Español, Русский. Die integrierte Hilfe "
                 "öffnet sich immer in der aktuell laufenden Oberflächensprache.\n"
                 "• Export / Import / Zurücksetzen: sichert Einstellungen als JSON ohne den Importverlauf zu löschen (Fenstergröße, Position, Vollbildstatus und Trennlinienposition werden gespeichert).\n"
@@ -379,7 +379,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "3. Esplorazione, filtri e selezione multipla",
             (
                 "• Coppie RAW+JPG: i file RAW e JPEG con lo stesso nome sono raggruppati e rinominati insieme.\n"
-                "• Filtri e ricerca: Tutti i file, Solo nuovi, Errori di copia, Foto e RAW, Video e ricerca istantanea.\n\n"
+                "• Filtri e ricerca: Tutti i file, Solo nuovi, Errori di copia, Foto e RAW, Video e ricerca istantanea. Le cartelle con migliaia di file caricano le schede su richiesta nell’area visibile.\n\n"
                 "Scorciatoie di selezione:\n"
                 "• Clic singolo: seleziona solo il file cliccato e imposta l’ancora dell’intervallo.\n"
                 "• Casella o Spazio: attiva/disattiva l’elemento focalizzato.\n"
@@ -436,7 +436,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "7. Tema, lingua e backup impostazioni",
             (
                 "In Impostazioni → Informazioni:\n"
-                "• Tema chiaro / scuro: modificabile dalla barra superiore o dalle impostazioni.\n"
+                "• Tema chiaro / scuro e HiDPI: modificabile dalla barra superiore o dalle impostazioni; su schermi HiDPI Windows e Linux testi, schede e miniature si adattano con nitidezza.\n"
                 "• Lingua: English (predefinita), Français, Deutsch, Italiano, Español, Русский. Questa guida si apre "
                 "sempre nella lingua attiva.\n"
                 "• Esporta / Importa / Ripristina impostazioni: gestisce il file JSON senza cancellare la cronologia SQLite (dimensioni, posizione, stato ingrandito e posizione del divisore vengono memorizzati).\n"
@@ -478,7 +478,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "3. Exploración, filtros y selección múltiple",
             (
                 "• Parejas RAW+JPG: los pares RAW y JPEG con el mismo nombre se muestran en una sola tarjeta.\n"
-                "• Filtros y búsqueda: Todos los archivos, Solo nuevos, Errores de copia, Fotos y RAW, Vídeos y búsqueda.\n\n"
+                "• Filtros y búsqueda: Todos los archivos, Solo nuevos, Errores de copia, Fotos y RAW, Vídeos y búsqueda. Las carpetas grandes cargan solo las tarjetas visibles para mantener fluidez.\n\n"
                 "Atajos de selección:\n"
                 "• Clic normal: selecciona solo esa tarjeta y fija el punto de inicio del rango.\n"
                 "• Casilla o Barra espaciadora: alterna el elemento enfocado.\n"
@@ -535,7 +535,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "7. Apariencia, idioma y copia de ajustes",
             (
                 "En Ajustes → Acerca de:\n"
-                "• Tema claro / oscuro: cámbialo en la barra superior o desde Ajustes.\n"
+                "• Tema claro / oscuro y HiDPI: cámbialo en la barra superior o desde Ajustes; en pantallas HiDPI de Windows y Linux la interfaz escala con nitidez al DPI del sistema.\n"
                 "• Idioma: English (predeterminado), Français, Deutsch, Italiano, Español, Русский. Esta guía se abre "
                 "siempre en el idioma activo de la sesión.\n"
                 "• Exportar / Importar / Restablecer ajustes: respalda o restaura la configuración JSON sin borrar la "
@@ -582,7 +582,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Пары RAW+JPG: совпадающие по имени RAW и JPEG объединяются в одну карточку RAW+JPG, копируются и "
                 "переименовываются согласованно.\n"
                 "• Фильтры и поиск: Все файлы, Только новые, С ошибкой, Фото и RAW, Видео, а также быстрый поиск по "
-                "имени файла, камере или дате.\n\n"
+                "имени файла, камере или дате. Для больших папок с тысячами файлов карточки подгружаются по мере прокрутки только для видимой области.\n\n"
                 "Управление выделением:\n"
                 "• Обычный клик: выбирает только нажатый файл и ставит опорную точку диапазона.\n"
                 "• Чекбокс на карточке или Пробел: переключает активный файл, не сбрасывая остальное выделение.\n"
@@ -648,7 +648,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "7. Тема, язык и резервная копия настроек",
             (
                 "Дополнительные параметры находятся на вкладке Настройки → О программе:\n"
-                "• Светлая / Тёмная тема: переключается кнопкой на верхней панели или в настройках.\n"
+                "• Светлая / Тёмная тема и HiDPI: переключается кнопкой на верхней панели или в настройках; на экранах высокого разрешения Windows и Linux интерфейс и миниатюры масштабируются чётко без размытия.\n"
                 "• Язык интерфейса: English (по умолчанию), Français, Deutsch, Italiano, Español, Русский. "
                 "Встроенная справка всегда открывается на языке текущего интерфейса.\n"
                 "• Экспорт / Импорт / Сброс настроек: сохранение и восстановление конфигурации в JSON (база уже "
