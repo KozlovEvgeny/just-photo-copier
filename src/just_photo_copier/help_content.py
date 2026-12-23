@@ -54,7 +54,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Pairing (RAW+JPG): matching RAW and JPEG files with the same stem appear as a single RAW+JPG card "
                 "and are copied and renamed together.\n"
                 "• Filters & Search: narrow cards by All files, New only, Copy errors, Photos & RAW, Videos, "
-                "or filter live by filename, camera model, or date. Large folders (thousands of files) use viewport-virtualized card loading so scrolling stays fast.\n\n"
+                "or search by filename, camera model, or date (press Enter or click Search). Large folders (thousands of files) use viewport-virtualized card loading so scrolling stays fast.\n\n"
                 "Selection shortcuts:\n"
                 "• Single click: selects only the clicked card and sets the range anchor.\n"
                 "• Checkbox or Spacebar: toggles the focused card without clearing selection.\n"
@@ -88,8 +88,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "import_duplicates",
             "5. Importing & Duplicate Protection",
             (
-                "• Atomic copy & status bar: files write to a temporary .part file first, flush with fsync, and display "
-                "a progress bar, copied/total count, transfer speed, and estimated time remaining (ETA).\n"
+                "• Fast atomic & parallel copy: files write to a temporary .part file using 1 MiB I/O buffers, "
+                "parallel workers (for local folders and memory cards), cached folder creation, batched SQLite recording, "
+                "and throttled two-row status updates showing progress bar, copied/total count, speed, and ETA.\n"
                 "• Duplicate database (SQLite): every imported file's size, quick hash, and full BLAKE2b hash are stored. "
                 "On future scans, already-imported items show a green Downloaded badge (plus a yellow Missing warning badge if the file is no longer present at its saved destination path) and are unchecked automatically.\n"
                 "• Mark downloaded & Unmark: Mark downloaded records selected items in history using current naming templates without copying files; "
@@ -123,7 +124,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "7. Appearance, Languages & Settings Backup",
             (
                 "Under Settings → About you can customize and back up the app:\n"
-                "• Light / Dark theme & HiDPI: switch themes anytime from the toolbar or Settings → About; on Windows and Linux HiDPI displays, fonts, cards, and thumbnails scale crisply to your screen DPI.\n"
+                "• Light / Dark / Gray theme & HiDPI: choose Light, Dark, or Gray in Settings → About; on Windows and Linux HiDPI displays, fonts, cards, and thumbnails scale crisply to your screen DPI.\n"
                 "• Interface language: supports English (default), Français, Deutsch, Italiano, Español, and Русский. "
                 "Built-in Help always opens in the active interface language.\n"
                 "• Export / Import / Reset settings: save settings to JSON, transfer them to another computer, or restore "
@@ -133,7 +134,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "a changelog window displays release history with Update Now (downloads and installs the release archive automatically "
                 "while preserving settings, import history, thumbnail cache, and .venv, and blocks overwriting dirty Git checkouts) "
                 "plus a button to open the GitHub Releases page.\n"
-                "• Open folder: click Open folder at the bottom-right to open the destination directory in your file manager."
+                "• Open destination folder: click Open destination folder under Destination Folder on the left to open the destination directory in your file manager."
             ),
         ),
     ],
@@ -171,7 +172,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             (
                 "• Paires RAW+JPG : les fichiers RAW et JPEG portant le même nom sont regroupés sur une carte unique.\n"
                 "• Filtres et recherche : filtrez par Tous les fichiers, Nouveaux uniquement, Erreurs de copie, "
-                "Photos et RAW, Vidéos ou par recherche instantanée. Les grands dossiers chargent uniquement les cartes visibles pour rester fluides.\n\n"
+                "Photos et RAW, Vidéos ou recherchez par nom, appareil ou date (Entrée ou bouton Rechercher). Les grands dossiers chargent uniquement les cartes visibles pour rester fluides.\n\n"
                 "Raccourcis de sélection :\n"
                 "• Clic simple : sélectionne uniquement la carte cliquée et définit l’ancre de plage.\n"
                 "• Case à cocher ou Espace : bascule l’élément actif sans effacer les autres.\n"
@@ -202,8 +203,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "import_duplicates",
             "5. Importation et protection contre les doublons",
             (
-                "• Copie atomique : écriture via un fichier temporaire .part avec fsync, barre de progression, compteur, "
-                "vitesse de transfert et temps restant estimé.\n"
+                "• Copie atomique rapide et parallèle : écriture via fichier temporaire .part avec tampons de 1 Mio, "
+                "travailleurs parallèles (dossiers locaux et cartes mémoire), création de dossiers mise en cache, journalisation "
+                "SQLite groupée, barre de progression sur deux lignes, compteur, vitesse et temps restant estimé.\n"
                 "• Historique SQLite : la taille, l’empreinte rapide et le hachage BLAKE2b sont enregistrés pour éviter les "
                 "doublons (badge vert « Importé », plus un badge jaune « Absent » si le fichier manque au chemin enregistré).\n"
                 "• Marquer importés, Retirer la marque & Absents : Marquer importés enregistre la sélection dans l’historique selon les modèles actifs sans copier ; "
@@ -232,7 +234,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "7. Thème, langues et sauvegarde des paramètres",
             (
                 "Dans Paramètres → À propos :\n"
-                "• Thème clair / sombre et HiDPI : sélectionnable à tout moment depuis la barre supérieure ou les paramètres ; l’interface s’adapte nettement à la mise à l’échelle DPI sous Windows et Linux.\n"
+                "• Thème Clair / Sombre / Gris et HiDPI : sélectionnez Clair, Sombre ou Gris dans Paramètres → À propos ; l’interface s’adapte nettement à la mise à l’échelle DPI sous Windows et Linux.\n"
                 "• Langue de l’interface : English (par défaut), Français, Deutsch, Italiano, Español, Русский. "
                 "Cette aide s’affiche toujours dans la langue active de la session.\n"
                 "• Exporter / Importer / Réinitialiser les paramètres : sauvegarde et restauration JSON sans effacer "
@@ -276,7 +278,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "3. Ansicht, Filter & Mehrfachauswahl",
             (
                 "• RAW+JPG-Paare: zusammengehörige RAW- und JPEG-Dateien werden gemeinsam als eine Karte verwaltet.\n"
-                "• Filter & Suche: Alle Dateien, Nur neue, Kopierfehler, Fotos & RAW, Videos sowie Live-Suche. Große Ordner laden Karten nur für den sichtbaren Bereich und bleiben flüssig.\n\n"
+                "• Filter & Suche: Alle Dateien, Nur neue, Kopierfehler, Fotos & RAW, Videos sowie Suche per Eingabetaste oder Klick auf Suchen. Große Ordner laden Karten nur für den sichtbaren Bereich und bleiben flüssig.\n\n"
                 "Auswahl-Tastenkürzel:\n"
                 "• Einzelklick: wählt nur diese Datei und setzt den Bereichsanker.\n"
                 "• Kontrollkästchen oder Leertaste: schaltet das fokussierte Element um.\n"
@@ -306,8 +308,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "import_duplicates",
             "5. Import & Duplikatschutz",
             (
-                "• Atomares Kopieren: temporäre .part-Datei mit fsync, Fortschrittsbalken, Dateizähler, Geschwindigkeit "
-                "und verbleibender Zeit (ETA).\n"
+                "• Schnelles paralleles & atomares Kopieren: temporäre .part-Datei mit 1-MiB-Puffern, parallele "
+                "Worker (für lokale Ordner und Speicherkarten), zwischengespeicherte Ordnererstellung, gebündelte "
+                "SQLite-Schreibvorgänge, zweizeiliger Fortschrittsbalken, Zähler, Geschwindigkeit und ETA.\n"
                 "• SQLite-Verlauf: Dateigröße, Schnell-Hash und vollständiger BLAKE2b-Hash verhindern erneutes Kopieren "
                 "(grünes „Geladen“-Abzeichen, plus gelbes Warn-Abzeichen „Fehlt“, falls die Datei am Zielpfad nicht existiert).\n"
                 "• Als geladen markieren, Markierung aufheben & Fehlend: „Als geladen markieren“ trägt ausgewählte Dateien gemäß aktivem Template ohne Kopieren in den Verlauf ein; "
@@ -337,7 +340,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "7. Design, Sprachen & Einstellungen sichern",
             (
                 "Unter Einstellungen → Über:\n"
-                "• Helles / Dunkles Design & HiDPI: jederzeit über die obere Leiste oder in den Einstellungen umschaltbar; unter Windows und Linux skaliert die Oberfläche scharf mit der DPI-Einstellung.\n"
+                "• Helles / Dunkles / Graues Design & HiDPI: Wählen Sie Hell, Dunkel oder Grau unter Einstellungen → Über; unter Windows und Linux skaliert die Oberfläche scharf mit der DPI-Einstellung.\n"
                 "• Sprache: English (Standard), Français, Deutsch, Italiano, Español, Русский. Die integrierte Hilfe "
                 "öffnet sich immer in der aktuell laufenden Oberflächensprache.\n"
                 "• Export / Import / Zurücksetzen: sichert Einstellungen als JSON ohne den Importverlauf zu löschen (Fenstergröße, Position, Vollbildstatus und Trennlinienposition werden gespeichert).\n"
@@ -379,7 +382,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "3. Esplorazione, filtri e selezione multipla",
             (
                 "• Coppie RAW+JPG: i file RAW e JPEG con lo stesso nome sono raggruppati e rinominati insieme.\n"
-                "• Filtri e ricerca: Tutti i file, Solo nuovi, Errori di copia, Foto e RAW, Video e ricerca istantanea. Le cartelle con migliaia di file caricano le schede su richiesta nell’area visibile.\n\n"
+                "• Filtri e ricerca: Tutti i file, Solo nuovi, Errori di copia, Foto e RAW, Video e ricerca tramite Invio o clic su Cerca. Le cartelle con migliaia di file caricano le schede su richiesta nell’area visibile.\n\n"
                 "Scorciatoie di selezione:\n"
                 "• Clic singolo: seleziona solo il file cliccato e imposta l’ancora dell’intervallo.\n"
                 "• Casella o Spazio: attiva/disattiva l’elemento focalizzato.\n"
@@ -408,7 +411,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "import_duplicates",
             "5. Importazione e protezione duplicati",
             (
-                "• Copia atomica: scrittura su file temporaneo .part con fsync, barra di avanzamento, velocità e stima ETA.\n"
+                "• Copia atomica rapida e parallela: scrittura su file temporaneo .part con buffer da 1 MiB, worker "
+                "paralleli (cartelle locali e schede), cache delle cartelle create, salvataggio SQLite a lotti, barra "
+                "su due righe, velocità e stima ETA.\n"
                 "• Cronologia SQLite: salva dimensione, hash rapido e BLAKE2b completo (badge verde «Scaricato» e avviso giallo «Mancante» se il file non è presente al percorso salvato).\n"
                 "• Segna scaricati, Rimuovi stato & Mancanti: «Segna scaricati» registra i file selezionati nella cronologia con i modelli attivi senza copiarli; "
                 "«Rimuovi stato» rimuove le voci dalla cronologia (anche da tasto destro). Il pulsante «Mancanti» seleziona subito tutti i file mancanti.\n"
@@ -436,7 +441,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "7. Tema, lingua e backup impostazioni",
             (
                 "In Impostazioni → Informazioni:\n"
-                "• Tema chiaro / scuro e HiDPI: modificabile dalla barra superiore o dalle impostazioni; su schermi HiDPI Windows e Linux testi, schede e miniature si adattano con nitidezza.\n"
+                "• Tema Chiaro / Scuro / Grigio e HiDPI: scegli Chiaro, Scuro o Grigio in Impostazioni → Informazioni; su schermi HiDPI Windows e Linux testi, schede e miniature si adattano con nitidezza.\n"
                 "• Lingua: English (predefinita), Français, Deutsch, Italiano, Español, Русский. Questa guida si apre "
                 "sempre nella lingua attiva.\n"
                 "• Esporta / Importa / Ripristina impostazioni: gestisce il file JSON senza cancellare la cronologia SQLite (dimensioni, posizione, stato ingrandito e posizione del divisore vengono memorizzati).\n"
@@ -478,7 +483,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "3. Exploración, filtros y selección múltiple",
             (
                 "• Parejas RAW+JPG: los pares RAW y JPEG con el mismo nombre se muestran en una sola tarjeta.\n"
-                "• Filtros y búsqueda: Todos los archivos, Solo nuevos, Errores de copia, Fotos y RAW, Vídeos y búsqueda. Las carpetas grandes cargan solo las tarjetas visibles para mantener fluidez.\n\n"
+                "• Filtros y búsqueda: Todos los archivos, Solo nuevos, Errores de copia, Fotos y RAW, Vídeos y búsqueda pulsando Intro o el botón Buscar. Las carpetas grandes cargan solo las tarjetas visibles para mantener fluidez.\n\n"
                 "Atajos de selección:\n"
                 "• Clic normal: selecciona solo esa tarjeta y fija el punto de inicio del rango.\n"
                 "• Casilla o Barra espaciadora: alterna el elemento enfocado.\n"
@@ -507,7 +512,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "import_duplicates",
             "5. Importación y protección de duplicados",
             (
-                "• Copia atómica: escritura en archivo temporal .part con fsync, barra de progreso, velocidad y ETA.\n"
+                "• Copia atómica rápida y paralela: escritura en archivo temporal .part con búferes de 1 MiB, hilos "
+                "paralelos (carpetas locales y tarjetas), caché de carpetas creadas, registro SQLite por lotes, barra "
+                "en dos filas, velocidad y ETA.\n"
                 "• Base de historial SQLite: guarda tamaño, hash rápido y BLAKE2b completo (etiqueta verde «Descargado» y aviso amarillo «Falta» si el archivo no existe en su ruta guardada).\n"
                 "• Marcar descargados, Desmarcar y Faltantes: «Marcar descargados» guarda la selección en el historial según las plantillas actuales sin copiar archivos; "
                 "«Desmarcar» elimina esos registros (también con clic derecho). El botón «Faltantes» selecciona todos los archivos marcados como ausentes.\n"
@@ -535,7 +542,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "7. Apariencia, idioma y copia de ajustes",
             (
                 "En Ajustes → Acerca de:\n"
-                "• Tema claro / oscuro y HiDPI: cámbialo en la barra superior o desde Ajustes; en pantallas HiDPI de Windows y Linux la interfaz escala con nitidez al DPI del sistema.\n"
+                "• Tema Claro / Oscuro / Gris y HiDPI: elige Claro, Oscuro o Gris en Ajustes → Acerca de; en pantallas HiDPI de Windows y Linux la interfaz escala con nitidez al DPI del sistema.\n"
                 "• Idioma: English (predeterminado), Français, Deutsch, Italiano, Español, Русский. Esta guía se abre "
                 "siempre en el idioma activo de la sesión.\n"
                 "• Exportar / Importar / Restablecer ajustes: respalda o restaura la configuración JSON sin borrar la "
@@ -581,8 +588,8 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             (
                 "• Пары RAW+JPG: совпадающие по имени RAW и JPEG объединяются в одну карточку RAW+JPG, копируются и "
                 "переименовываются согласованно.\n"
-                "• Фильтры и поиск: Все файлы, Только новые, С ошибкой, Фото и RAW, Видео, а также быстрый поиск по "
-                "имени файла, камере или дате. Для больших папок с тысячами файлов карточки подгружаются по мере прокрутки только для видимой области.\n\n"
+                "• Фильтры и поиск: Все файлы, Только новые, С ошибкой, Фото и RAW, Видео, а также поиск по "
+                "имени файла, камере или дате (по нажатию Enter или кнопки «Поиск»). Для больших папок с тысячами файлов карточки подгружаются по мере прокрутки только для видимой области.\n\n"
                 "Управление выделением:\n"
                 "• Обычный клик: выбирает только нажатый файл и ставит опорную точку диапазона.\n"
                 "• Чекбокс на карточке или Пробел: переключает активный файл, не сбрасывая остальное выделение.\n"
@@ -614,8 +621,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "import_duplicates",
             "5. Импорт и защита от дубликатов",
             (
-                "• Атомарное копирование: файл пишется во временный .part с flush/fsync, а в строке состояния "
-                "отображаются прогресс-бар, число скопированных файлов, скорость и оставшееся время.\n"
+                "• Быстрое параллельное и атомарное копирование: запись во временный .part с буфером 1 МиБ, "
+                "многопоточная передача (для локальных папок и карт памяти), кэш созданных папок, пакетная запись в SQLite, "
+                "а внизу отображаются двухстрочный прогресс-бар, число файлов, скорость и оставшееся время.\n"
                 "• База истории (SQLite): сохраняет размер, быстрый хеш и полный хеш BLAKE2b. При повторном сканировании "
                 "такие файлы отмечены зелёным бейджем «Скачан» (а если файл отсутствует по сохранённому пути на диске — также жёлтым предупреждением «Отсутствует») и сняты с выделения.\n"
                 "• Отметить скачанными, Снять отметку и Отсутствующие: кнопка «Отметить скачанными» вносит выбранные файлы в историю по текущему шаблону без копирования, "
@@ -648,7 +656,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "7. Тема, язык и резервная копия настроек",
             (
                 "Дополнительные параметры находятся на вкладке Настройки → О программе:\n"
-                "• Светлая / Тёмная тема и HiDPI: переключается кнопкой на верхней панели или в настройках; на экранах высокого разрешения Windows и Linux интерфейс и миниатюры масштабируются чётко без размытия.\n"
+                "• Тема (Светлая / Тёмная / Серая) и HiDPI: выберите нужную тему в списке в разделе Настройки → О программе; на экранах высокого разрешения Windows и Linux интерфейс и миниатюры масштабируются чётко без размытия.\n"
                 "• Язык интерфейса: English (по умолчанию), Français, Deutsch, Italiano, Español, Русский. "
                 "Встроенная справка всегда открывается на языке текущего интерфейса.\n"
                 "• Экспорт / Импорт / Сброс настроек: сохранение и восстановление конфигурации в JSON (база уже "
@@ -658,7 +666,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "а чекбокс «Проверять обновления при запуске» под ней (включён по умолчанию) запускает проверку при старте. "
                 "При наличии обновления в окне с историей изменений доступна кнопка «Обновить сейчас» (скачивает архив релиза без Git, "
                 "сохраняет настройки, историю импорта, кэш, .venv и защищает от перезаписи незакоммиченные правки в Git) и кнопка перехода на страницу релизов.\n"
-                "• Открыть папку: кнопка в правом нижнем углу сразу открывает папку назначения в проводнике."
+                "• Открыть папку назначения: кнопка под выбором папки назначения слева сразу открывает папку назначения в проводнике."
             ),
         ),
     ],

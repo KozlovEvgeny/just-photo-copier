@@ -383,6 +383,10 @@ class MainWindow(tk.Tk):
         self._grid_build_gen = 0
         self._viewport_after_id: str | None = None
         self._scroll_sync_after_id: str | None = None
+        self._ui_queue_after_id: str | None = None
+        self._poll_devices_after_id: str | None = None
+        self._init_folder_after_id: str | None = None
+        self._sash_arm_after_id: str | None = None
         self._is_busy = False
         self._closing = False
         self._help_dlg: HelpDialog | None = None
@@ -438,15 +442,15 @@ class MainWindow(tk.Tk):
             self.bind("<Command-a>", self._on_select_all_pressed)
             self.bind("<Command-A>", self._on_select_all_pressed)
 
-        self.after(40, self._drain_ui_queue)
-        self.after(4000, self._poll_devices_timer)
+        self._ui_queue_after_id = self.after(40, self._drain_ui_queue)
+        self._poll_devices_after_id = self.after(4000, self._poll_devices_timer)
         if config.check_updates_on_startup:
             self._startup_update_after_id = self.after(600, self._start_startup_update_check)
 
         if initial_folder:
             folder_path = _resolve_initial_folder_arg(initial_folder)
             if folder_path is not None:
-                self.after(80, lambda fp=str(folder_path): self._open_local_folder(fp))
+                self._init_folder_after_id = self.after(80, lambda fp=str(folder_path): self._open_local_folder(fp))
 
     # ------------------------------------------------------------------ UI Layout
 
@@ -520,9 +524,10 @@ class MainWindow(tk.Tk):
             pass
         finally:
             if not self._closing and self.winfo_exists() and self._sash_restored:
-                self.after(120, self._arm_sash_tracking)
+                self._sash_arm_after_id = self.after(120, self._arm_sash_tracking)
 
     def _arm_sash_tracking(self) -> None:
+        self._sash_arm_after_id = None
         if not self._closing and self.winfo_exists():
             self._sash_ready = True
             self._update_sidebar_wraplengths()
@@ -689,8 +694,15 @@ class MainWindow(tk.Tk):
             text=tr("main.sidebar.choose_dest"),
             command=lambda: self._on_settings_clicked(initial_tab=0),
         )
-        self._choose_dest_btn.pack(fill="x", pady=(0, 8))
+        self._choose_dest_btn.pack(fill="x", pady=(0, scale_px(4)))
         ToolTip(self._choose_dest_btn, tr("main.sidebar.dest_tip"))
+
+        self._open_dest_btn = ttk.Button(
+            sb,
+            text=tr("main.status.open_folder"),
+            command=self._on_open_dest_clicked,
+        )
+        self._open_dest_btn.pack(fill="x", pady=(0, scale_px(8)))
 
         self._sum_card = tk.Frame(
             sb,
@@ -729,8 +741,8 @@ class MainWindow(tk.Tk):
     def _build_main_area(self, parent: tk.Misc) -> ttk.Frame:
         main = ttk.Frame(parent)
 
-        # Top bar row 1: Source title, search, theme, settings
-        top_bar = ttk.Frame(main, style="Toolbar.TFrame", padding=(10, 8, 10, 4))
+        # Top bar row 1: Source title, settings, help
+        top_bar = ttk.Frame(main, style="Toolbar.TFrame", padding=(scale_px(10), scale_px(8), scale_px(10), scale_px(4)))
         top_bar.pack(fill="x")
 
         self._source_title_var = tk.StringVar(value=tr("main.source.select_prompt"))
@@ -738,16 +750,9 @@ class MainWindow(tk.Tk):
             side="left", fill="x", expand=True
         )
 
-        ttk.Label(top_bar, text=tr("main.search.label"), style="SurfaceMuted.TLabel").pack(side="left", padx=(6, 4))
-        search_entry = ttk.Entry(top_bar, textvariable=self._search_var, width=20)
-        search_entry.pack(side="left", padx=(0, 8))
-        self._search_var.trace_add("write", lambda *_: self._apply_filters())
-
-        self._theme_btn = ttk.Button(top_bar, text=self._theme_button_label(), command=self._on_toggle_theme)
-        self._theme_btn.pack(side="left", padx=(0, 6))
-        ToolTip(self._theme_btn, tr("main.theme.tip"))
-
-        ttk.Button(top_bar, text=tr("main.settings.btn"), command=self._on_settings_clicked).pack(side="left", padx=(0, 6))
+        ttk.Button(top_bar, text=tr("main.settings.btn"), command=self._on_settings_clicked).pack(
+            side="left", padx=(0, scale_px(6))
+        )
         help_btn = ttk.Button(top_bar, text=tr("main.help.btn"), command=self._on_help_clicked)
         help_btn.pack(side="left")
         ToolTip(help_btn, tr("main.help.tip"))
@@ -830,6 +835,24 @@ class MainWindow(tk.Tk):
         self._reimport_chk.pack(side="right")
         ToolTip(self._reimport_chk, tr("main.action.reimport_tip"))
 
+        # Search row placed right underneath the filter/selection action bar
+        self._search_bar = ttk.Frame(
+            main,
+            style="Toolbar.TFrame",
+            padding=(scale_px(10), scale_px(2), scale_px(10), scale_px(8)),
+        )
+        self._search_bar.pack(fill="x")
+        self._search_btn = ttk.Button(
+            self._search_bar,
+            text=tr("main.search.btn"),
+            command=self._apply_filters,
+        )
+        self._search_btn.pack(side="left", padx=(0, scale_px(6)))
+        self._search_entry = ttk.Entry(self._search_bar, textvariable=self._search_var, width=40)
+        self._search_entry.pack(side="left")
+        self._search_entry.bind("<Return>", self._on_search_enter)
+        self._search_entry.bind("<KP_Enter>", self._on_search_enter)
+
         ttk.Separator(main, orient="horizontal").pack(fill="x")
 
         # Center area: stack-like swap between empty message and scrollable grid
@@ -884,13 +907,11 @@ class MainWindow(tk.Tk):
         )
         self._dest_preview_var = tk.StringVar(value="")
 
-        # Pack right button first so long paths never clip or push it off-screen.
-        ttk.Button(self._status_idle_frame, text=tr("main.status.open_folder"), command=self._on_open_dest_clicked).pack(side="right", padx=(8, 0))
         ttk.Label(self._status_idle_frame, textvariable=self._item_info_var, style="SurfaceMuted.TLabel").pack(
             side="left", fill="x", expand=True
         )
         ttk.Label(self._status_idle_frame, textvariable=self._dest_preview_var, style="Mono.TLabel").pack(
-            side="left", padx=(8, 0)
+            side="left", padx=(scale_px(8), 0)
         )
 
         self._status_busy_frame = ttk.Frame(self._status_bar, style="Toolbar.TFrame")
@@ -900,15 +921,18 @@ class MainWindow(tk.Tk):
             text=tr("common.cancel"),
             style="Danger.TButton",
             command=self._on_cancel_op_clicked,
-        ).pack(side="right", padx=(8, 0))
-        self._progress_bar = ttk.Progressbar(self._status_busy_frame, mode="determinate", maximum=100, length=210)
-        self._progress_bar.pack(side="left", padx=(0, 10))
+        ).pack(side="right", padx=(scale_px(8), 0), anchor="center")
+        progress_col = ttk.Frame(self._status_busy_frame, style="Toolbar.TFrame")
+        progress_col.pack(side="left", fill="x", expand=True)
+        self._progress_bar = ttk.Progressbar(progress_col, mode="determinate", maximum=100)
+        self._progress_bar.pack(fill="x", pady=(0, scale_px(4)))
         self._progress_lbl = ttk.Label(
-            self._status_busy_frame,
+            progress_col,
             textvariable=self._progress_text_var,
             style="Surface.TLabel",
+            anchor="w",
         )
-        self._progress_lbl.pack(side="left", fill="x", expand=True)
+        self._progress_lbl.pack(fill="x")
 
         return main
 
@@ -919,6 +943,7 @@ class MainWindow(tk.Tk):
             self._ui_queue.put(fn)
 
     def _drain_ui_queue(self) -> None:
+        self._ui_queue_after_id = None
         if self._closing:
             return
         while True:
@@ -930,7 +955,8 @@ class MainWindow(tk.Tk):
                 fn()
             except Exception:
                 pass
-        self.after(40, self._drain_ui_queue)
+        if not self._closing:
+            self._ui_queue_after_id = self.after(40, self._drain_ui_queue)
 
     def _on_vscroll(self, *args: object) -> None:
         self._canvas.yview(*args)
@@ -971,6 +997,7 @@ class MainWindow(tk.Tk):
     # ------------------------------------------------------------------ Devices & Folders
 
     def _poll_devices_timer(self) -> None:
+        self._poll_devices_after_id = None
         if self._closing:
             return
         if not self._is_busy:
@@ -981,7 +1008,8 @@ class MainWindow(tk.Tk):
                     self._post_ui(lambda: self._apply_sources(found))
 
             threading.Thread(target=_bg, daemon=True).start()
-        self.after(4000, self._poll_devices_timer)
+        if not self._closing:
+            self._poll_devices_after_id = self.after(4000, self._poll_devices_timer)
 
     def _refresh_sources(self) -> None:
         found = discover_all_sources()
@@ -1202,6 +1230,10 @@ class MainWindow(tk.Tk):
         threading.Thread(target=_worker, daemon=True).start()
 
     # ------------------------------------------------------------------ Filtering & Grid
+
+    def _on_search_enter(self, _event: tk.Event) -> str:
+        self._apply_filters()
+        return "break"
 
     def _apply_filters(self) -> None:
         flt = self._filter_var.get()
@@ -2355,17 +2387,8 @@ class MainWindow(tk.Tk):
         if not self._status_idle_frame.winfo_ismapped():
             self._status_idle_frame.pack(fill="x")
 
-    def _theme_button_label(self) -> str:
-        return tr("main.theme.light") if self.config_obj.theme == "dark" else tr("main.theme.dark")
-
-    def _on_toggle_theme(self) -> None:
-        self.config_obj.theme = "light" if self.config_obj.theme == "dark" else "dark"
-        self.config_obj.save()
-        self.apply_current_theme()
-
     def apply_current_theme(self) -> None:
         apply_theme(self, self.config_obj.theme)
-        self._theme_btn.configure(text=self._theme_button_label())
         self._dest_card.configure(background=PALETTE["surface"], highlightbackground=PALETTE["border"])
         self._sum_dest_lbl.configure(background=PALETTE["surface"], foreground=PALETTE["text"])
         self._sum_card.configure(background=PALETTE["surface"], highlightbackground=PALETTE["border"])
@@ -2476,19 +2499,23 @@ class MainWindow(tk.Tk):
 
     def _on_close(self) -> None:
         self._closing = True
-        if self._startup_update_after_id is not None:
-            try:
-                self.after_cancel(self._startup_update_after_id)
-            except tk.TclError:
-                pass
-            self._startup_update_after_id = None
-        if self._sash_save_after_id is not None:
-            try:
-                self.after_cancel(self._sash_save_after_id)
-            except tk.TclError:
-                pass
-            self._sash_save_after_id = None
+        for attr in (
+            "_startup_update_after_id",
+            "_sash_save_after_id",
+            "_ui_queue_after_id",
+            "_poll_devices_after_id",
+            "_init_folder_after_id",
+            "_sash_arm_after_id",
+        ):
+            after_id = getattr(self, attr, None)
+            if after_id is not None:
+                try:
+                    self.after_cancel(after_id)
+                except tk.TclError:
+                    pass
+                setattr(self, attr, None)
         self._cancel_viewport_timers()
+        self._geom_tracker.dispose()
         self.thumbs.pause()
         if self._help_dlg is not None and self._help_dlg.winfo_exists():
             self._help_dlg.save_geometry()

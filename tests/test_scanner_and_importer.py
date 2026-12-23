@@ -494,3 +494,93 @@ def test_post_copy_integrity_verification_marks_errors_and_clears_on_retry(
     finally:
         exiftool.close()
         history.close()
+
+
+def test_parallel_small_files_import_caches_dirs_batches_db_and_throttles_progress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Multi-file local import copies via worker pool, caches mkdir, batches DB commits, and preserves mtime."""
+    import os
+    from datetime import datetime
+    from just_photo_copier import importer as imp_mod
+    from just_photo_copier.models import MediaItem
+
+    card = tmp_path / "CARD"
+    card.mkdir()
+    dest = tmp_path / "OUT"
+    cfg = AppConfig(
+        photo_dest_dir=str(dest),
+        photo_subfolder_template="{YYYY}/{YYYY}-{MM}",
+        photo_filename_template="{orig}",
+        verify_integrity=True,
+    )
+    history = HistoryDB(tmp_path / "history.db")
+    exiftool = ExifToolSession(exiftool_bin="")
+
+    try:
+        dt = datetime(2026, 10, 12, 9, 30, 0)
+        items: list[MediaItem] = []
+        for idx in range(45):
+            p = card / f"IMG_{idx:04d}.JPG"
+            p.write_bytes(f"SMALL_DATA_{idx:04d}_".encode("ascii") * 64)
+            os.utime(p, (1700000000.0, 1700000000.0 + idx))
+            items.append(
+                MediaItem(
+                    uid=str(p),
+                    filename=p.name,
+                    stem=p.stem,
+                    ext=p.suffix,
+                    media_type=MediaType.PHOTO,
+                    size=p.stat().st_size,
+                    mtime=p.stat().st_mtime,
+                    taken_at=dt,
+                    path=p,
+                )
+            )
+
+        mkdir_calls = 0
+        orig_mkdir = Path.mkdir
+
+        def tracked_mkdir(self: Path, mode=0o777, parents=False, exist_ok=False):
+            nonlocal mkdir_calls
+            if parents and self == dest / "2026" / "2026-10":
+                mkdir_calls += 1
+            return orig_mkdir(self, mode=mode, parents=parents, exist_ok=exist_ok)
+
+        monkeypatch.setattr(Path, "mkdir", tracked_mkdir)
+
+        batch_commits: list[int] = []
+        orig_batch = history.record_imports_batch
+
+        def tracked_batch(rows):
+            batch_commits.append(len(rows))
+            return orig_batch(rows)
+
+        monkeypatch.setattr(history, "record_imports_batch", tracked_batch)
+
+        progress_events: list[ImportProgress] = []
+        summary = imp_mod.run_import(
+            items,
+            config=cfg,
+            history=history,
+            exiftool=exiftool,
+            on_progress=progress_events.append,
+        )
+
+        assert summary.imported_count == 45
+        assert summary.failed_count == 0
+        assert history.count() == 45
+        assert mkdir_calls == 1
+        assert sum(batch_commits) == 45
+        assert len(batch_commits) == 2  # 32 + 13
+        assert progress_events[-1].copied_files == 45
+        assert progress_events[-1].total_files == 45
+        assert progress_events[-1].eta_seconds == 0.0
+
+        # Destination files match content and preserve original mtime
+        sample_dst = dest / "2026" / "2026-10" / "IMG_0017.JPG"
+        assert sample_dst.is_file()
+        assert int(sample_dst.stat().st_mtime) == int(1700000000.0 + 17)
+    finally:
+        exiftool.close()
+        history.close()

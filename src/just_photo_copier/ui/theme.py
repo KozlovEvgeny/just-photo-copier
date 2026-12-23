@@ -44,6 +44,34 @@ LIGHT_PALETTE: dict[str, str] = {
 }
 
 DARK_PALETTE: dict[str, str] = {
+    "bg": "#181a1f",
+    "surface": "#22262e",
+    "sidebar": "#1c1f26",
+    "border": "#333945",
+    "text": "#e5e7eb",
+    "muted": "#9ca3af",
+    "accent": "#3b82f6",
+    "accent_hover": "#2563eb",
+    "accent_soft": "#1e3a5f",
+    "thumb_bg": "#2b303b",
+    "entry_bg": "#2a2f3a",
+    "control_bg": "#2e3440",
+    "control_active": "#3b4252",
+    "disabled_bg": "#4b5563",
+    "disabled_fg": "#9ca3af",
+    "badge_jpg": "#4b5563",
+    "badge_raw": "#d97706",
+    "badge_pair": "#7c3aed",
+    "badge_video": "#0284c7",
+    "badge_dup": "#16a34a",
+    "badge_warn": "#facc15",
+    "badge_warn_fg": "#111827",
+    "warning": "#fbbf24",
+    "danger": "#ef4444",
+    "danger_active": "#dc2626",
+}
+
+GRAY_PALETTE: dict[str, str] = {
     "bg": "#181818",
     "surface": "#222222",
     "sidebar": "#1c1c1c",
@@ -119,6 +147,7 @@ def configure_hidpi(root: tk.Misc) -> float:
 THEMES: dict[str, dict[str, str]] = {
     "light": LIGHT_PALETTE,
     "dark": DARK_PALETTE,
+    "gray": GRAY_PALETTE,
 }
 
 # Mutated in-place by apply_theme so all modules see updated colors immediately.
@@ -136,7 +165,7 @@ def apply_windows_titlebar_theme(win: tk.Misc, theme_name: str | None = None) ->
     if sys.platform != "win32":
         return
     resolved = theme_name or _ACTIVE_THEME
-    use_dark = 1 if resolved == "dark" else 0
+    use_dark = 1 if resolved in ("dark", "gray") else 0
     try:
         import ctypes
 
@@ -848,14 +877,26 @@ class WindowGeometryTracker:
         self._after_id: str | None = None
         self._ready = False
         self._win.bind("<Configure>", self._on_configure, add="+")
-        self._win.after(150, self._arm)
+        self._arm_after_id: str | None = self._win.after(150, self._arm)
 
     def _arm(self) -> None:
+        self._arm_after_id = None
         try:
             if self._win.winfo_exists():
                 self._ready = True
         except tk.TclError:
             pass
+
+    def dispose(self) -> None:
+        """Cancel pending geometry debounce and arm timers."""
+        for attr in ("_arm_after_id", "_after_id"):
+            after_id = getattr(self, attr, None)
+            if after_id is not None:
+                try:
+                    self._win.after_cancel(after_id)
+                except tk.TclError:
+                    pass
+                setattr(self, attr, None)
 
     def _on_configure(self, event: tk.Event) -> None:
         if not self._ready or event.widget is not self._win:

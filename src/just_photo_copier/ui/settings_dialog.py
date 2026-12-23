@@ -801,41 +801,45 @@ class SettingsDialog(tk.Toplevel):
 
         theme_lf = ttk.LabelFrame(parent, text=tr("settings.appearance.frame"), padding=10)
         theme_lf.pack(fill="x", pady=(0, 8))
+        theme_lf.columnconfigure(1, weight=1)
 
-        theme_row = ttk.Frame(theme_lf)
-        theme_row.pack(fill="x", pady=(0, 8))
-        self._theme_var = tk.StringVar(value=self._config.theme)
-        ttk.Radiobutton(
-            theme_row,
-            text=tr("settings.appearance.light"),
-            value="light",
-            variable=self._theme_var,
-            command=self._on_theme_changed,
-        ).pack(side="left", padx=(0, 16))
-        ttk.Radiobutton(
-            theme_row,
-            text=tr("settings.appearance.dark"),
-            value="dark",
-            variable=self._theme_var,
-            command=self._on_theme_changed,
-        ).pack(side="left")
+        ttk.Label(theme_lf, text=tr("settings.appearance.theme_label")).grid(
+            row=0, column=0, sticky="w", padx=(0, 10), pady=(0, 8)
+        )
+        self._theme_codes = ["light", "dark", "gray"]
+        self._theme_labels = [
+            tr("settings.appearance.light"),
+            tr("settings.appearance.dark"),
+            tr("settings.appearance.gray"),
+        ]
+        cur_theme = self._config.theme if self._config.theme in self._theme_codes else "light"
+        self._theme_var = tk.StringVar(value=self._theme_labels[self._theme_codes.index(cur_theme)])
+        self._theme_combo = ttk.Combobox(
+            theme_lf,
+            textvariable=self._theme_var,
+            values=self._theme_labels,
+            state="readonly",
+            width=22,
+        )
+        self._theme_combo.grid(row=0, column=1, sticky="w", pady=(0, 8))
+        self._theme_combo.bind("<<ComboboxSelected>>", self._on_theme_changed)
 
-        lang_row = ttk.Frame(theme_lf)
-        lang_row.pack(fill="x")
-        ttk.Label(lang_row, text=tr("settings.language.label")).pack(side="left", padx=(0, 8))
+        ttk.Label(theme_lf, text=tr("settings.language.label")).grid(
+            row=1, column=0, sticky="w", padx=(0, 10)
+        )
         self._language_codes = list(SUPPORTED_LOCALES)
         self._language_labels = [LOCALE_DISPLAY_NAMES[c] for c in self._language_codes]
         current_lang = normalize_locale(self._config.language)
         lang_idx = self._language_codes.index(current_lang)
         self._language_var = tk.StringVar(value=self._language_labels[lang_idx])
         self._language_combo = ttk.Combobox(
-            lang_row,
+            theme_lf,
             textvariable=self._language_var,
             values=self._language_labels,
             state="readonly",
             width=22,
         )
-        self._language_combo.pack(side="left")
+        self._language_combo.grid(row=1, column=1, sticky="w")
         self._language_combo.bind("<<ComboboxSelected>>", self._on_language_changed)
 
         backup_lf = ttk.LabelFrame(parent, text=tr("settings.backup.frame"), padding=10)
@@ -1087,9 +1091,12 @@ class SettingsDialog(tk.Toplevel):
             self._labels_count_var.set(tr("settings.labels.count", count=0))
             self._notify_change()
 
-    def _on_theme_changed(self) -> None:
-        theme = self._theme_var.get()
-        if theme not in ("light", "dark"):
+    def _on_theme_changed(self, _event: tk.Event | None = None) -> None:
+        idx = self._theme_combo.current()
+        if not (0 <= idx < len(self._theme_codes)):
+            return
+        theme = self._theme_codes[idx]
+        if theme == self._config.theme:
             return
         self._config.theme = theme
         apply_theme(self, theme)
@@ -1157,7 +1164,12 @@ class SettingsDialog(tk.Toplevel):
             tr("settings.labels.count", count=len(self._config.custom_label_history))
         )
 
-        self._theme_var.set(self._config.theme)
+        theme_idx = (
+            self._theme_codes.index(self._config.theme)
+            if self._config.theme in self._theme_codes
+            else 0
+        )
+        self._theme_combo.current(theme_idx)
         self._check_updates_startup_var.set(self._config.check_updates_on_startup)
         lang_idx = self._language_codes.index(normalize_locale(self._config.language))
         self._language_combo.current(lang_idx)

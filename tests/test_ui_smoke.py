@@ -20,7 +20,7 @@ from just_photo_copier.ui.window import LabelPromptDialog, MainWindow, _resolve_
 
 @pytest.fixture(autouse=True)
 def _stub_startup_update_check(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep MainWindow smoke tests offline unless a test explicitly exercises updates."""
+    """Keep MainWindow smoke tests offline and hardware-isolated unless explicitly tested."""
     from just_photo_copier.updates import UpdateCheckResult
 
     monkeypatch.setattr(
@@ -33,6 +33,7 @@ def _stub_startup_update_check(monkeypatch: pytest.MonkeyPatch) -> None:
             releases_url="https://github.com/KozlovEvgeny/just-photo-copier/releases",
         ),
     )
+    monkeypatch.setattr(window_mod, "discover_all_sources", lambda: [])
 
 
 @pytest.mark.skipif(
@@ -214,14 +215,66 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
             assert card.subfolder_lbl.cget("text").endswith("/TestSub/")
             assert card.new_name_lbl.cget("text").endswith("_1001.JPG")
 
-            # Toggle light/dark window theme dynamically
+            # Main window has no theme toggle button; themes (light/dark/gray) switch via Settings Combobox
+            assert not hasattr(win, "_theme_btn")
+            from just_photo_copier.ui.theme import DARK_PALETTE, GRAY_PALETTE, LIGHT_PALETTE, PALETTE
+
             assert cfg.theme == "light"
-            win._on_toggle_theme()
+            dlg_theme = SettingsDialog(
+                parent=win,
+                config=cfg,
+                history=history,
+                on_changed=win.apply_current_theme,
+                initial_tab=2,
+            )
+            assert list(dlg_theme._theme_combo["values"]) == ["Light", "Dark", "Gray"]
+            dlg_theme._theme_combo.current(1)
+            dlg_theme._on_theme_changed()
             assert cfg.theme == "dark"
-            assert win._theme_btn.cget("text") == "Light theme"
-            win._on_toggle_theme()
+            assert PALETTE["bg"] == DARK_PALETTE["bg"]
+            assert PALETTE["accent_soft"] == "#1e3a5f"
+
+            dlg_theme._theme_combo.current(2)
+            dlg_theme._on_theme_changed()
+            assert cfg.theme == "gray"
+            assert PALETTE["bg"] == GRAY_PALETTE["bg"] == "#181818"
+            assert PALETTE["accent_soft"] == "#2e2e2e"
+
+            dlg_theme._theme_combo.current(0)
+            dlg_theme._on_theme_changed()
             assert cfg.theme == "light"
-            assert win._theme_btn.cget("text") == "Dark theme"
+            assert PALETTE["bg"] == LIGHT_PALETTE["bg"]
+            dlg_theme._close()
+
+            # Verify search row is below filter buttons, has Search button on the left of the entry, and triggers on button/Enter
+            win.update()
+            assert int(win._search_entry.cget("width")) >= 36
+            assert win._search_entry.winfo_rooty() > win._select_errors_btn.winfo_rooty()
+            assert [type(w).__name__ for w in win._search_bar.winfo_children()] == ["Button", "Entry"]
+            assert win._search_btn.cget("text") == "Search"
+            assert win._search_btn.winfo_rootx() < win._search_entry.winfo_rootx()
+            assert tr_for("ru", "main.source.select_prompt") == "Выберите источник медиафайлов на панели слева"
+            assert tr_for("en", "main.source.select_prompt") == "Select a media source on the left panel"
+            # Typing alone does not filter until Search button or Enter is pressed
+            win._search_var.set("IMG_1002")
+            assert len(win._visible_items) == 2
+            win._search_btn.invoke()
+            assert len(win._visible_items) == 1
+            win._search_var.set("")
+            win._search_entry.focus_set()
+            win.update()
+            win._search_entry.event_generate("<Return>")
+            win.update()
+            assert len(win._visible_items) == 2
+            assert win._open_dest_btn.cget("text") == "Open destination folder"
+            assert win._open_dest_btn.winfo_rooty() > win._choose_dest_btn.winfo_rooty()
+            assert abs(win._open_dest_btn.winfo_rootx() - win._choose_dest_btn.winfo_rootx()) <= 2
+            win._show_progress("Copying 1/10...", 45.0, indeterminate=False)
+            win.update()
+            assert win._progress_bar.winfo_rooty() < win._progress_lbl.winfo_rooty()
+            assert win._progress_bar.winfo_width() > 300
+            win._hide_progress()
+            win.update()
 
             # Mark a selected card as already downloaded
             win._apply_mark_downloaded([card.item])
@@ -1803,6 +1856,11 @@ def test_hidpi_scaling_scales_main_window_cards_and_dialogs(
             time.sleep(0.02)
         win.update()
 
+        assert win._cards, (
+            f"all={len(win._all_items)} vis={len(win._visible_items)} "
+            f"wh=({win._canvas.winfo_width()},{win._canvas.winfo_height()}) "
+            f"vp={win._viewport_after_id!r} q={win._ui_queue.qsize()}"
+        )
         card = next(iter(win._cards.values()))
         assert int(card.frame.cget("width")) == win._card_width
         assert int(card.frame.cget("height")) == win._card_height

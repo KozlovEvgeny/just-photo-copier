@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -24,6 +25,9 @@ from .templates import build_relative_subfolder, build_stem, resolve_collision_p
 from .wpd import WpdTransferSession
 
 _COPY_BUF_SIZE = 1024 * 1024  # 1 MiB
+_COPY_WORKERS = 4
+_PROGRESS_INTERVAL_S = 0.08
+_DB_BATCH_SIZE = 32
 
 
 @dataclass
@@ -73,13 +77,18 @@ def _copy_with_hash(
     cancel: threading.Event,
     verify_integrity: bool = True,
     on_chunk: Callable[[int], None] | None = None,
+    ensure_dir: Callable[[Path], None] | None = None,
 ) -> str:
     """Atomically copy src -> dst via temporary file, optionally verifying written BLAKE2b."""
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = dst.parent / f".{dst.name}.{os.getpid()}.part"
+    if ensure_dir is not None:
+        ensure_dir(dst.parent)
+    else:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = dst.parent / f".{dst.name}.{os.getpid()}.{threading.get_ident()}.part"
     hasher = hashlib.blake2b(digest_size=32)
     bytes_written = 0
     try:
+        src_stat = src.stat()
         with src.open("rb") as f_in, tmp_path.open("wb") as f_out:
             while True:
                 if cancel.is_set():
@@ -93,7 +102,8 @@ def _copy_with_hash(
                 if on_chunk:
                     on_chunk(len(buf))
             f_out.flush()
-            os.fsync(f_out.fileno())
+            if verify_integrity:
+                os.fsync(f_out.fileno())
         src_hash = hasher.hexdigest()
         if tmp_path.stat().st_size != bytes_written:
             raise RuntimeError(tr("err.integrity_mismatch", filename=src.name))
@@ -102,7 +112,7 @@ def _copy_with_hash(
             if dest_bytes != bytes_written or dest_hash != src_hash:
                 raise RuntimeError(tr("err.integrity_mismatch", filename=src.name))
         try:
-            shutil.copystat(src, tmp_path)
+            os.utime(tmp_path, ns=(src_stat.st_atime_ns, src_stat.st_mtime_ns))
         except OSError:
             pass
         if sys.platform == "win32" and dst.exists():
@@ -285,28 +295,95 @@ def run_import(
     if not selected:
         return summary
 
-    # Flatten eligible files that are expected to be copied
+    start_time = time.monotonic()
+    reserved_paths: set[Path] = set()
+    seen_batch_hashes: dict[tuple[str, int], str] = {}
+    tasks: list[tuple[MediaItem, Path]] = []
     total_files = 0
     total_bytes = 0
-    for item in selected:
+
+    for seq_num, item in enumerate(selected, start=1):
+        if stop.is_set():
+            summary.cancelled = True
+            break
+
         if skip_dups and item.is_duplicate:
+            summary.skipped_duplicates += len(item.all_files)
             continue
-        for f_item in item.all_files:
+
+        unit_files = item.all_files
+        dest_paths = _resolve_unit_destination_paths(
+            item,
+            config,
+            seq=seq_num,
+            custom_label=custom_label,
+            reserved=reserved_paths,
+        )
+        if dest_paths is None:
+            summary.skipped_collisions += len(unit_files)
+            continue
+
+        for f_item, dst_path in zip(unit_files, dest_paths):
             if skip_dups and f_item.is_duplicate:
+                summary.skipped_duplicates += 1
                 continue
+
+            if skip_dups and f_item.quick_hash:
+                batch_key = (f_item.quick_hash, f_item.size)
+                prev = seen_batch_hashes.get(batch_key) or history.find_duplicate(
+                    file_size=f_item.size,
+                    quick_hash=f_item.quick_hash,
+                    orig_name=f_item.filename,
+                    taken_at=f_item.taken_at.isoformat(),
+                )
+                if prev:
+                    f_item.is_duplicate = True
+                    f_item.duplicate_dest = prev
+                    summary.skipped_duplicates += 1
+                    continue
+                seen_batch_hashes[batch_key] = str(dst_path)
+
+            reserved_paths.add(dst_path)
+            tasks.append((f_item, dst_path))
             total_files += 1
             total_bytes += f_item.size
 
-    reserved_paths: set[Path] = set()
+    if not tasks:
+        summary.elapsed_seconds = time.monotonic() - start_time
+        return summary
+
     start_time = time.monotonic()
     bytes_done = 0
     file_idx = 0
+    last_emit_time = 0.0
+    emitted_once = False
     owns_wpd_session = wpd_session is None
+    has_remote = any(f_item.path is None for f_item, _dst in tasks)
+    workers = 1 if (has_remote or bool(gphoto_port)) else min(_COPY_WORKERS, len(tasks))
 
-    def _emit_progress(current_filename: str) -> None:
+    created_dirs: set[Path] = set()
+    dir_lock = threading.Lock()
+    state_lock = threading.Lock()
+    pending_rows: list[tuple[str, str, int, str, str, str]] = []
+
+    def _ensure_dir(directory: Path) -> None:
+        if directory in created_dirs:
+            return
+        with dir_lock:
+            if directory not in created_dirs:
+                directory.mkdir(parents=True, exist_ok=True)
+                created_dirs.add(directory)
+
+    def _emit_progress_locked(current_filename: str, *, force: bool = False) -> None:
+        nonlocal last_emit_time, emitted_once
         if not on_progress:
             return
-        elapsed = max(0.001, time.monotonic() - start_time)
+        now = time.monotonic()
+        if not force and emitted_once and (now - last_emit_time) < _PROGRESS_INTERVAL_S:
+            return
+        last_emit_time = now
+        emitted_once = True
+        elapsed = max(0.001, now - start_time)
         speed = bytes_done / elapsed
         remaining_bytes = max(0, total_bytes - bytes_done)
         if remaining_bytes == 0 and summary.imported_count >= total_files:
@@ -328,127 +405,131 @@ def run_import(
             )
         )
 
-    try:
-        for seq_num, item in enumerate(selected, start=1):
-            if stop.is_set():
-                summary.cancelled = True
-                break
+    def _flush_pending_rows(*, lock_held: bool = False) -> None:
+        if lock_held:
+            if not pending_rows:
+                return
+            batch = list(pending_rows)
+            pending_rows.clear()
+        else:
+            with state_lock:
+                if not pending_rows:
+                    return
+                batch = list(pending_rows)
+                pending_rows.clear()
+        history.record_imports_batch(batch)
 
-            if skip_dups and item.is_duplicate:
-                summary.skipped_duplicates += len(item.all_files)
-                continue
+    def _copy_one(f_item: MediaItem, dst_path: Path) -> str:
+        nonlocal bytes_done, file_idx, wpd_session, owns_wpd_session
+        if stop.is_set():
+            raise InterruptedError("Import cancelled")
 
-            unit_files = item.all_files
-            dest_paths = _resolve_unit_destination_paths(
-                item,
-                config,
-                seq=seq_num,
-                custom_label=custom_label,
-                reserved=reserved_paths,
+        with state_lock:
+            file_idx += 1
+            _emit_progress_locked(f_item.filename, force=(not emitted_once))
+
+        try:
+            if f_item.path is not None:
+                def _chunk_cb(n: int) -> None:
+                    nonlocal bytes_done
+                    with state_lock:
+                        bytes_done += n
+                        _emit_progress_locked(f_item.filename)
+
+                full_hash = _copy_with_hash(
+                    f_item.path,
+                    dst_path,
+                    cancel=stop,
+                    verify_integrity=config.verify_integrity,
+                    on_chunk=_chunk_cb,
+                    ensure_dir=_ensure_dir,
+                )
+                qhash = f_item.quick_hash or compute_quick_hash(dst_path, size=f_item.size)
+                actual_size = f_item.size
+            elif f_item.wpd_device_path:
+                if wpd_session is None:
+                    wpd_session = WpdTransferSession()
+                    owns_wpd_session = True
+                qhash, full_hash, actual_size = _download_wpd_file(
+                    f_item,
+                    dst_path,
+                    exiftool,
+                    wpd_session,
+                    verify_integrity=config.verify_integrity,
+                )
+                with state_lock:
+                    bytes_done += actual_size
+            elif gphoto_port:
+                qhash, full_hash, actual_size = _download_gphoto2_file(
+                    f_item,
+                    gphoto_port,
+                    dst_path,
+                    exiftool,
+                    verify_integrity=config.verify_integrity,
+                )
+                with state_lock:
+                    bytes_done += actual_size
+            else:
+                raise RuntimeError(tr("err.no_local_path", filename=f_item.filename))
+
+            row = (
+                qhash,
+                full_hash,
+                actual_size,
+                f_item.filename,
+                f_item.taken_at.isoformat(),
+                str(dst_path),
             )
-            if dest_paths is None:
-                summary.skipped_collisions += len(unit_files)
-                for f_item in unit_files:
-                    if not (skip_dups and f_item.is_duplicate):
-                        total_files = max(summary.imported_count, total_files - 1)
-                        total_bytes = max(bytes_done, total_bytes - f_item.size)
-                continue
+            f_item.is_duplicate = True
+            f_item.duplicate_dest = str(dst_path)
+            refresh_item_missing_status(f_item)
+            f_item.copy_failed = False
+            f_item.copy_error = ""
+            f_item.selected = False
 
-            for f_item, dst_path in zip(unit_files, dest_paths):
+            batch_to_flush: list[tuple[str, str, int, str, str, str]] | None = None
+            with state_lock:
+                summary.imported_count += 1
+                pending_rows.append(row)
+                if len(pending_rows) >= _DB_BATCH_SIZE:
+                    batch_to_flush = list(pending_rows)
+                    pending_rows.clear()
+                done_all = (summary.imported_count + summary.failed_count) >= total_files
+                _emit_progress_locked(f_item.filename, force=done_all)
+            if batch_to_flush:
+                history.record_imports_batch(batch_to_flush)
+        except InterruptedError:
+            with state_lock:
+                summary.cancelled = True
+        except Exception as exc:
+            err_text = str(exc) or exc.__class__.__name__
+            f_item.copy_failed = True
+            f_item.copy_error = err_text
+            with state_lock:
+                summary.failed_count += 1
+                summary.errors.append(f"{f_item.filename}: {err_text}")
+                done_all = (summary.imported_count + summary.failed_count) >= total_files
+                _emit_progress_locked(f_item.filename, force=done_all)
+        return f_item.filename
+
+    try:
+        if workers <= 1:
+            for f_item, dst_path in tasks:
                 if stop.is_set():
                     summary.cancelled = True
                     break
-
-                if skip_dups and f_item.is_duplicate:
-                    summary.skipped_duplicates += 1
-                    continue
-
-                # Double-check history right before copying (catches intra-batch duplicates too)
-                if skip_dups and f_item.quick_hash:
-                    prev = history.find_duplicate(
-                        file_size=f_item.size,
-                        quick_hash=f_item.quick_hash,
-                        orig_name=f_item.filename,
-                        taken_at=f_item.taken_at.isoformat(),
-                    )
-                    if prev:
-                        f_item.is_duplicate = True
-                        f_item.duplicate_dest = prev
-                        summary.skipped_duplicates += 1
-                        total_files = max(summary.imported_count, total_files - 1)
-                        total_bytes = max(bytes_done, total_bytes - f_item.size)
-                        continue
-
-                file_idx += 1
-                _emit_progress(f_item.filename)
-
-                try:
-                    if f_item.path is not None:
-                        def _chunk_cb(n: int) -> None:
-                            nonlocal bytes_done
-                            bytes_done += n
-                            _emit_progress(f_item.filename)
-
-                        full_hash = _copy_with_hash(
-                            f_item.path,
-                            dst_path,
-                            cancel=stop,
-                            verify_integrity=config.verify_integrity,
-                            on_chunk=_chunk_cb,
-                        )
-                        qhash = f_item.quick_hash or compute_quick_hash(dst_path, size=f_item.size)
-                        actual_size = f_item.size
-                    elif f_item.wpd_device_path:
-                        if wpd_session is None:
-                            wpd_session = WpdTransferSession()
-                            owns_wpd_session = True
-                        qhash, full_hash, actual_size = _download_wpd_file(
-                            f_item,
-                            dst_path,
-                            exiftool,
-                            wpd_session,
-                            verify_integrity=config.verify_integrity,
-                        )
-                        bytes_done += actual_size
-                    elif gphoto_port:
-                        qhash, full_hash, actual_size = _download_gphoto2_file(
-                            f_item,
-                            gphoto_port,
-                            dst_path,
-                            exiftool,
-                            verify_integrity=config.verify_integrity,
-                        )
-                        bytes_done += actual_size
-                    else:
-                        raise RuntimeError(tr("err.no_local_path", filename=f_item.filename))
-
-                    reserved_paths.add(dst_path)
-                    history.record_import(
-                        quick_hash=qhash,
-                        full_hash=full_hash,
-                        file_size=actual_size,
-                        orig_name=f_item.filename,
-                        taken_at=f_item.taken_at.isoformat(),
-                        dest_path=str(dst_path),
-                    )
-                    f_item.is_duplicate = True
-                    f_item.duplicate_dest = str(dst_path)
-                    refresh_item_missing_status(f_item)
-                    f_item.copy_failed = False
-                    f_item.copy_error = ""
-                    f_item.selected = False
-                    summary.imported_count += 1
-                    _emit_progress(f_item.filename)
-                except InterruptedError:
-                    summary.cancelled = True
-                    break
-                except Exception as exc:
-                    err_text = str(exc) or exc.__class__.__name__
-                    f_item.copy_failed = True
-                    f_item.copy_error = err_text
-                    summary.failed_count += 1
-                    summary.errors.append(f"{f_item.filename}: {err_text}")
+                _copy_one(f_item, dst_path)
+        else:
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="jpc-copy") as pool:
+                futures = [pool.submit(_copy_one, f_item, dst_path) for f_item, dst_path in tasks]
+                for fut in as_completed(futures):
+                    fut.result()
+        _flush_pending_rows()
+        with state_lock:
+            if tasks and not summary.cancelled:
+                _emit_progress_locked(tasks[-1][0].filename, force=True)
     finally:
+        _flush_pending_rows()
         if owns_wpd_session and wpd_session is not None:
             wpd_session.close()
 
