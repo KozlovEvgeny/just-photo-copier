@@ -146,6 +146,10 @@ class AppConfig:
     help_height: int = 640
     help_x: int | None = None
     help_y: int | None = None
+    dir_picker_width: int = 720
+    dir_picker_height: int = 480
+    dir_picker_x: int | None = None
+    dir_picker_y: int | None = None
 
     @classmethod
     def _from_raw_dict(cls, raw: object) -> AppConfig:
@@ -187,6 +191,8 @@ class AppConfig:
             ("settings_height", 520),
             ("help_width", 680),
             ("help_height", 460),
+            ("dir_picker_width", 360),
+            ("dir_picker_height", 240),
         ):
             try:
                 parsed = int(merged.get(int_key, defaults[int_key]))
@@ -194,7 +200,16 @@ class AppConfig:
                 parsed = int(defaults[int_key])
             merged[int_key] = max(min_val, parsed)
 
-        for pos_key in ("window_x", "window_y", "settings_x", "settings_y", "help_x", "help_y"):
+        for pos_key in (
+            "window_x",
+            "window_y",
+            "settings_x",
+            "settings_y",
+            "help_x",
+            "help_y",
+            "dir_picker_x",
+            "dir_picker_y",
+        ):
             raw_pos = merged.get(pos_key)
             if raw_pos is None or isinstance(raw_pos, bool):
                 merged[pos_key] = None

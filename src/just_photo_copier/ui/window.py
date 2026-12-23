@@ -8,7 +8,7 @@ import threading
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from tkinter import filedialog, ttk
+from tkinter import ttk
 from typing import Callable
 from urllib.parse import urlparse
 from urllib.request import url2pathname
@@ -46,6 +46,7 @@ from .theme import (
     configure_hidpi,
     load_app_icons,
     load_windows_icon_path,
+    pick_directory,
     scale_px,
 )
 
@@ -1132,7 +1133,12 @@ class MainWindow(tk.Tk):
         initial = self.config_obj.recent_folders[0] if self.config_obj.recent_folders else str(Path.home())
         if not Path(initial).exists():
             initial = str(Path.home())
-        picked = filedialog.askdirectory(parent=self, title=tr("main.pick_source_title"), initialdir=initial)
+        picked = pick_directory(
+            self,
+            config=self.config_obj,
+            title=tr("main.pick_source_title"),
+            initialdir=initial,
+        )
         if picked:
             self._open_local_folder(picked)
 

@@ -19,8 +19,9 @@ from just_photo_copier.ui.window import LabelPromptDialog, MainWindow, _resolve_
 
 
 @pytest.fixture(autouse=True)
-def _stub_startup_update_check(monkeypatch: pytest.MonkeyPatch) -> None:
+def _stub_startup_update_check(monkeypatch: pytest.MonkeyPatch):
     """Keep MainWindow smoke tests offline and hardware-isolated unless explicitly tested."""
+    import gc
     from just_photo_copier.updates import UpdateCheckResult
 
     monkeypatch.setattr(
@@ -34,6 +35,8 @@ def _stub_startup_update_check(monkeypatch: pytest.MonkeyPatch) -> None:
         ),
     )
     monkeypatch.setattr(window_mod, "discover_all_sources", lambda: [])
+    yield
+    gc.collect()
 
 
 @pytest.mark.skipif(
@@ -590,23 +593,23 @@ def test_entry_clipboard_shortcuts_work_across_layouts_and_context_menu(
     assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004, keysym="V", char="", keycode=0)) == "<<Paste>>"
     assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004 | 0x20000, keysym="v", char="", keycode=86)) is None
 
-    monkeypatch.setattr(theme_mod.sys, "platform", "linux")
-    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004 | 0x0008, keysym="v", char="", keycode=0)) is None
-    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004 | 0x0080, keysym="c", char="", keycode=0)) is None
+    with monkeypatch.context() as mp:
+        mp.setattr(theme_mod.sys, "platform", "linux")
+        assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004 | 0x0008, keysym="v", char="", keycode=0)) is None
+        assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004 | 0x0080, keysym="c", char="", keycode=0)) is None
 
-    monkeypatch.setattr(theme_mod.sys, "platform", "win32")
-    # Windows NumLock sets 0x0008 in Tk; must still resolve clipboard shortcuts!
-    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004 | 0x0008, keysym="??", char="", keycode=67)) == "<<Copy>>"
-    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004 | 0x0008, keysym="??", char="", keycode=86)) == "<<Paste>>"
-    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004, keysym="??", char="", keycode=88)) == "<<Cut>>"
-    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004, keysym="??", char="", keycode=65)) == "<<SelectAll>>"
-    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004 | 0x20000, keysym="v", char="", keycode=86)) is None
+        mp.setattr(theme_mod.sys, "platform", "win32")
+        # Windows NumLock sets 0x0008 in Tk; must still resolve clipboard shortcuts!
+        assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004 | 0x0008, keysym="??", char="", keycode=67)) == "<<Copy>>"
+        assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004 | 0x0008, keysym="??", char="", keycode=86)) == "<<Paste>>"
+        assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004, keysym="??", char="", keycode=88)) == "<<Cut>>"
+        assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004, keysym="??", char="", keycode=65)) == "<<SelectAll>>"
+        assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004 | 0x20000, keysym="v", char="", keycode=86)) is None
 
-    monkeypatch.setattr(theme_mod.sys, "platform", "darwin")
-    # macOS Aqua Command key sets 0x0008
-    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0008, keysym="Cyrillic_em", char="", keycode=0)) == "<<Paste>>"
-    assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0008 | 0x0010, keysym="v", char="", keycode=0)) is None
-    monkeypatch.undo()
+        mp.setattr(theme_mod.sys, "platform", "darwin")
+        # macOS Aqua Command key sets 0x0008
+        assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0008, keysym="Cyrillic_em", char="", keycode=0)) == "<<Paste>>"
+        assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0008 | 0x0010, keysym="v", char="", keycode=0)) is None
 
     set_locale("ru")
     root = tk.Tk()
@@ -656,6 +659,84 @@ def test_entry_clipboard_shortcuts_work_across_layouts_and_context_menu(
         assert menu.entrycget(1, "label") == "Копировать"
         assert menu.entrycget(2, "label") == "Вставить"
         assert menu.entrycget(4, "label") == "Выделить всё"
+
+        # SettingsDialog photo & video destination folder fields support Copy & Paste via shortcuts and context menu
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            cfg = AppConfig(
+                photo_dest_dir=str(p / "PhotosA"),
+                video_dest_dir=str(p / "VideosB"),
+                separate_video_dir=True,
+                check_updates_on_startup=False,
+            )
+            hist = HistoryDB(p / "history.db")
+            changed_calls: list[int] = []
+            dlg = SettingsDialog(
+                parent=root,
+                config=cfg,
+                history=hist,
+                on_changed=lambda: changed_calls.append(1),
+            )
+            try:
+                dlg.update()
+                # Photo entry: Ctrl+A -> Ctrl+C -> Ctrl+V (shortcuts) and context-menu Copy/Paste
+                dlg._photo_dir_entry.focus_set()
+                dlg.update()
+                assert theme_mod._on_text_clipboard_keypress(
+                    SimpleNamespace(widget=dlg._photo_dir_entry, state=0x0004, keysym="a", char="", keycode=65)  # type: ignore[arg-type]
+                ) == "break"
+                assert theme_mod._on_text_clipboard_keypress(
+                    SimpleNamespace(widget=dlg._photo_dir_entry, state=0x0004, keysym="c", char="", keycode=67)  # type: ignore[arg-type]
+                ) == "break"
+                assert root.clipboard_get() == str(p / "PhotosA")
+
+                new_photo = str(p / "PhotosPasted")
+                root.clipboard_clear()
+                root.clipboard_append(new_photo)
+                assert theme_mod._on_text_clipboard_keypress(
+                    SimpleNamespace(widget=dlg._photo_dir_entry, state=0x0004, keysym="v", char="", keycode=86)  # type: ignore[arg-type]
+                ) == "break"
+                assert dlg._photo_dir_entry.get() == new_photo
+                assert cfg.photo_dest_dir == new_photo
+
+                # Video entry (when separate_video_dir=True): right-click Copy & Paste
+                dlg._video_dir_entry.focus_set()
+                dlg._video_dir_entry.selection_range(0, "end")
+                dlg.update()
+                theme_mod._show_text_context_menu(
+                    SimpleNamespace(widget=dlg._video_dir_entry, x_root=50, y_root=60)  # type: ignore[arg-type]
+                )
+                assert str(menu.entrycget(0, "state")) == "normal"
+                assert str(menu.entrycget(1, "state")) == "normal"
+                assert str(menu.entrycget(2, "state")) == "normal"
+                menu.invoke(1)  # Copy
+                assert root.clipboard_get() == str(p / "VideosB")
+
+                new_video = str(p / "VideosPasted")
+                root.clipboard_clear()
+                root.clipboard_append(new_video)
+                dlg._video_dir_entry.selection_range(0, "end")
+                theme_mod._show_text_context_menu(
+                    SimpleNamespace(widget=dlg._video_dir_entry, x_root=50, y_root=60)  # type: ignore[arg-type]
+                )
+                menu.invoke(2)  # Paste
+                assert dlg._video_dir_entry.get() == new_video
+                assert cfg.video_dest_dir == new_video
+                assert len(changed_calls) >= 2
+
+                # Empty field restores last valid path on close/focus-out
+                dlg._photo_dir_entry.delete(0, "end")
+                dlg._restore_empty_dest_dirs()
+                assert dlg._photo_dir_entry.get() == new_photo
+
+                # Video entry disabled when separate_video_dir=False
+                dlg._sep_video_var.set(False)
+                dlg._on_sep_video_toggled()
+                assert dlg._video_dir_entry.instate(["disabled"])
+            finally:
+                dlg._close()
+                hist.close()
     finally:
         set_locale("en")
         root.destroy()
@@ -1856,11 +1937,6 @@ def test_hidpi_scaling_scales_main_window_cards_and_dialogs(
             time.sleep(0.02)
         win.update()
 
-        assert win._cards, (
-            f"all={len(win._all_items)} vis={len(win._visible_items)} "
-            f"wh=({win._canvas.winfo_width()},{win._canvas.winfo_height()}) "
-            f"vp={win._viewport_after_id!r} q={win._ui_queue.qsize()}"
-        )
         card = next(iter(win._cards.values()))
         assert int(card.frame.cget("width")) == win._card_width
         assert int(card.frame.cget("height")) == win._card_height
@@ -1960,3 +2036,106 @@ def test_virtualized_viewport_loads_only_visible_cards_for_large_lists(
             win._on_close()
         exiftool.close()
         history.close()
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")),
+    reason="No display server available",
+)
+def test_directory_picker_remembers_size_and_position(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Folder chooser applies saved geometry and persists user resizes across opens."""
+    import tkinter as tk
+    from just_photo_copier.ui import theme as theme_mod
+
+    cfg = AppConfig(photo_dest_dir=str(tmp_path), check_updates_on_startup=False)
+    cfg.save()
+    assert (cfg.dir_picker_width, cfg.dir_picker_height, cfg.dir_picker_x, cfg.dir_picker_y) == (
+        720,
+        480,
+        None,
+        None,
+    )
+
+    root = tk.Tk()
+    root.geometry("600x400+80+80")
+    root.update()
+    try:
+        # 1) First open uses default 720x480, then user resizes to 860x580+140+110
+        seen_initial: list[tuple[int, int]] = []
+
+        def _resize_and_close() -> None:
+            if not root.tk.call("winfo", "exists", ".__tk_choosedir"):
+                root.after(20, _resize_and_close)
+                return
+            w_cur = int(root.tk.call("winfo", "width", ".__tk_choosedir"))
+            h_cur = int(root.tk.call("winfo", "height", ".__tk_choosedir"))
+            if (w_cur, h_cur) != (720, 480) and len(seen_initial) < 25:
+                seen_initial.append((w_cur, h_cur))
+                root.after(20, _resize_and_close)
+                return
+            seen_initial.append((w_cur, h_cur))
+
+            def _do_resize() -> None:
+                root.tk.call("wm", "geometry", ".__tk_choosedir", "860x580+140+110")
+                root.after(80, lambda: root.tk.eval("set ::tk::Priv(selectFilePath) {}"))
+
+            root.after(100, _do_resize)
+
+        root.after(40, _resize_and_close)
+        picked1 = theme_mod.pick_directory(
+            root, config=cfg, title="Pick 1", initialdir=str(tmp_path)
+        )
+        assert picked1 == ""
+        assert seen_initial[-1] == (720, 480)
+        assert (cfg.dir_picker_width, cfg.dir_picker_height, cfg.dir_picker_x, cfg.dir_picker_y) == (
+            860,
+            580,
+            140,
+            110,
+        )
+
+        # 2) Reloaded config restores 860x580+140+110 on next folder chooser open
+        reloaded = AppConfig.load()
+        assert (
+            reloaded.dir_picker_width,
+            reloaded.dir_picker_height,
+            reloaded.dir_picker_x,
+            reloaded.dir_picker_y,
+        ) == (860, 580, 140, 110)
+
+        seen_restored: list[tuple[int, int, int, int] | None] = []
+
+        def _inspect_and_close(tries: int = 0) -> None:
+            geom = theme_mod.parse_geometry_string(
+                str(root.tk.call("wm", "geometry", ".__tk_choosedir"))
+            )
+            if geom != (860, 580, 140, 110) and tries < 25:
+                root.after(20, lambda: _inspect_and_close(tries + 1))
+                return
+            seen_restored.append(geom)
+            root.tk.eval("set ::tk::Priv(selectFilePath) {}")
+
+        root.after(40, _inspect_and_close)
+        theme_mod.pick_directory(
+            root, config=reloaded, title="Pick 2", initialdir=str(tmp_path)
+        )
+        assert seen_restored == [(860, 580, 140, 110)]
+
+        # 3) On Windows/macOS delegates cleanly to native filedialog.askdirectory
+        with monkeypatch.context() as mp:
+            mp.setattr(theme_mod.sys, "platform", "win32")
+            mp.setattr(
+                theme_mod.filedialog,
+                "askdirectory",
+                lambda **_kw: str(tmp_path / "PickedWin"),
+            )
+            assert (
+                theme_mod.pick_directory(
+                    root, config=reloaded, title="Win Pick", initialdir=str(tmp_path)
+                )
+                == str(tmp_path / "PickedWin")
+            )
+    finally:
+        root.destroy()

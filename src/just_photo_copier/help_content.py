@@ -71,7 +71,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "4. Destination Folders & Naming Templates",
             (
                 "Configure where and how files are organized under Settings → Folders & Templates:\n"
-                "• Destination folders: choose your main Photo/RAW folder and optionally enable a separate Video folder.\n"
+                "• Destination folders: choose or paste/edit your main Photo/RAW folder and optionally enable a separate Video folder.\n"
                 "• Presets & custom templates: choose built-in presets or edit Subfolder and Filename templates directly.\n"
                 "• EXIF Tag Picker ({…}): click {…} next to any template field (or open All EXIF tags) to insert tokens "
                 "such as {YYYY}, {MM}, {DD}, {HH}, {mm}, {ss}, {orig}, {num}, {cam}, {camera}, {lens}, {iso}, "
@@ -128,7 +128,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Interface language: supports English (default), Français, Deutsch, Italiano, Español, and Русский. "
                 "Built-in Help always opens in the active interface language.\n"
                 "• Export / Import / Reset settings: save settings to JSON, transfer them to another computer, or restore "
-                "defaults without wiping your imported files history database (window size, position, maximized state, and sidebar divider position are also saved automatically).\n"
+                "defaults without wiping your imported files history database (window and folder-chooser size, position, maximized state, and sidebar divider position are also saved automatically).\n"
                 "• Check for updates & Version history: click Version history to browse release changelogs up to the installed version, "
                 "or Check for updates (top-right of About) to check GitHub Releases manually, or keep Check for updates on startup enabled below it (enabled by default). When a newer release exists, "
                 "a changelog window displays release history with Update Now (downloads and installs the release archive automatically "
@@ -188,7 +188,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "4. Dossiers de destination et modèles",
             (
                 "Dans Paramètres → Dossiers et modèles :\n"
-                "• Dossiers cibles : définissez le dossier Photos/RAW et éventuellement un dossier séparé pour les vidéos.\n"
+                "• Dossiers cibles : choisissez ou collez/saisissez le dossier Photos/RAW et éventuellement un dossier séparé pour les vidéos.\n"
                 "• Préréglages et modèles : choisissez un préréglage ou éditez les modèles de sous-dossier et de fichier.\n"
                 "• Sélecteur EXIF ({…}) : cliquez sur {…} pour insérer des balises ({YYYY}, {MM}, {DD}, {orig}, {num}, "
                 "{cam}, {camera}, {lens}, {iso}, {aperture}, {shutter}, {shutter_count}, {label}, etc.).\n"
@@ -238,7 +238,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Langue de l’interface : English (par défaut), Français, Deutsch, Italiano, Español, Русский. "
                 "Cette aide s’affiche toujours dans la langue active de la session.\n"
                 "• Exporter / Importer / Réinitialiser les paramètres : sauvegarde et restauration JSON sans effacer "
-                "la base SQLite de l’historique des fichiers importés (la taille, la position, l’état agrandi des fenêtres et la largeur du panneau latéral sont mémorisés).\n"
+                "la base SQLite de l’historique des fichiers importés (la taille, la position, l’état agrandi des fenêtres, du sélecteur de dossiers et la largeur du panneau latéral sont mémorisés).\n"
                 "• Mises à jour & historique : cliquez sur « Historique des versions » pour consulter les notes jusqu’à la version actuelle, "
                 "ou sur « Vérifier les mises à jour » (à droite dans À propos) et laissez l’option « Vérifier les mises à jour au démarrage » activée juste en dessous (activée par défaut). Lorsqu’une nouvelle "
                 "version est disponible, la fenêtre d’historique permet d’installer automatiquement la mise à jour via « Mettre à jour maintenant » "
@@ -294,7 +294,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "4. Zielordner & Dateinamensvorlagen",
             (
                 "Unter Einstellungen → Ordner & Vorlagen:\n"
-                "• Zielordner: Hauptordner für Fotos/RAW und optional separater Ordner für Videos.\n"
+                "• Zielordner: Hauptordner für Fotos/RAW und optional separaten Ordner für Videos per Dialog wählen oder direkt einfügen/bearbeiten.\n"
                 "• Vorlagen & {…}-Auswahl: Voreinstellungen oder freie Vorlagen mit EXIF-Tags ({YYYY}, {MM}, {DD}, "
                 "{orig}, {num}, {cam}, {camera}, {lens}, {iso}, {aperture}, {shutter}, {shutter_count}, {label}).\n"
                 "• Benutzerdefiniertes {label}: wird vor dem Import abgefragt; bei leerem Feld wird das angrenzende "
@@ -343,7 +343,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Helles / Dunkles / Graues Design & HiDPI: Wählen Sie Hell, Dunkel oder Grau unter Einstellungen → Über; unter Windows und Linux skaliert die Oberfläche scharf mit der DPI-Einstellung.\n"
                 "• Sprache: English (Standard), Français, Deutsch, Italiano, Español, Русский. Die integrierte Hilfe "
                 "öffnet sich immer in der aktuell laufenden Oberflächensprache.\n"
-                "• Export / Import / Zurücksetzen: sichert Einstellungen als JSON ohne den Importverlauf zu löschen (Fenstergröße, Position, Vollbildstatus und Trennlinienposition werden gespeichert).\n"
+                "• Export / Import / Zurücksetzen: sichert Einstellungen als JSON ohne den Importverlauf zu löschen (Fenstergröße, Position, Ordnerauswahl-Größe, Vollbildstatus und Trennlinienposition werden gespeichert).\n"
                 "• Updates & Versionsverlauf: Klicken Sie auf „Versionsverlauf“, um die Änderungen bis zur aktuellen Version anzuzeigen, "
                 "oder auf „Nach Updates suchen“ (oben rechts unter Über) bzw. lassen Sie „Beim Start nach Updates suchen“ darunter aktiviert (standardmäßig aktiv). Bei einer neueren Version "
                 "lädt „Jetzt aktualisieren“ das Release-Archiv herunter, ersetzt Programmdateien sicher (Einstellungen, Verlauf, Cache, .venv und ungesicherte Git-Änderungen bleiben geschützt) und bietet den Neustart an."
@@ -398,7 +398,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "4. Cartelle di destinazione e modelli",
             (
                 "In Impostazioni → Cartelle e modelli:\n"
-                "• Cartelle: scegli la destinazione Foto/RAW ed eventualmente una cartella separata per i Video.\n"
+                "• Cartelle: scegli o incolla/modifica la destinazione Foto/RAW ed eventualmente una cartella separata per i Video.\n"
                 "• Modelli e tag EXIF ({…}): usa i preset o personalizza i modelli con tag come {YYYY}, {MM}, {DD}, "
                 "{orig}, {num}, {cam}, {camera}, {lens}, {iso}, {aperture}, {shutter}, {shutter_count}, {label}.\n"
                 "• Etichetta {label}: richiesta all’importazione con cronologia; se vuota, i separatori adiacenti vengono rimossi.\n"
@@ -444,7 +444,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Tema Chiaro / Scuro / Grigio e HiDPI: scegli Chiaro, Scuro o Grigio in Impostazioni → Informazioni; su schermi HiDPI Windows e Linux testi, schede e miniature si adattano con nitidezza.\n"
                 "• Lingua: English (predefinita), Français, Deutsch, Italiano, Español, Русский. Questa guida si apre "
                 "sempre nella lingua attiva.\n"
-                "• Esporta / Importa / Ripristina impostazioni: gestisce il file JSON senza cancellare la cronologia SQLite (dimensioni, posizione, stato ingrandito e posizione del divisore vengono memorizzati).\n"
+                "• Esporta / Importa / Ripristina impostazioni: gestisce il file JSON senza cancellare la cronologia SQLite (dimensioni e posizione delle finestre e del selettore cartelle, stato ingrandito e posizione del divisore vengono memorizzati).\n"
                 "• Aggiornamenti & cronologia: fai clic su «Cronologia versioni» per consultare le novità fino alla versione attuale, "
                 "oppure su «Verifica aggiornamenti» (in alto a destra in Informazioni) o mantieni attiva l’opzione «Verifica aggiornamenti all’avvio» subito sotto (attiva per impostazione predefinita). "
                 "Con «Aggiorna ora» l’app scarica e installa l’archivio della nuova release preservando configurazione, cronologia, cache, .venv e modifiche Git locali, poi propone il riavvio."
@@ -499,7 +499,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "4. Carpetas de destino y plantillas",
             (
                 "En Ajustes → Carpetas y plantillas:\n"
-                "• Destinos: elige la carpeta para Fotos/RAW y opcionalmente una carpeta aparte para Vídeos.\n"
+                "• Destinos: elige o pega/edita la carpeta para Fotos/RAW y opcionalmente una carpeta aparte para Vídeos.\n"
                 "• Plantillas y selector EXIF ({…}): usa preajustes o inserta etiquetas ({YYYY}, {MM}, {DD}, {orig}, "
                 "{num}, {cam}, {camera}, {lens}, {iso}, {aperture}, {shutter}, {shutter_count}, {label}).\n"
                 "• Etiqueta {label}: se solicita al importar con autocompletado; si queda vacía, elimina el separador.\n"
@@ -546,7 +546,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Idioma: English (predeterminado), Français, Deutsch, Italiano, Español, Русский. Esta guía se abre "
                 "siempre en el idioma activo de la sesión.\n"
                 "• Exportar / Importar / Restablecer ajustes: respalda o restaura la configuración JSON sin borrar la "
-                "base de datos de archivos ya importados (el tamaño, la posición, el estado maximizado y la posición del divisor también se recuerdan).\n"
+                "base de datos de archivos ya importados (el tamaño y posición de las ventanas y del selector de carpetas, el estado maximizado y la posición del divisor también se recuerdan).\n"
                 "• Actualizaciones e historial: haz clic en «Historial de versiones» para ver los cambios hasta la versión actual, "
                 "o en «Buscar actualizaciones» (arriba a la derecha en Acerca de) o mantén activa la opción «Buscar actualizaciones al iniciar» debajo (activada por defecto). Si hay una versión nueva, "
                 "«Actualizar ahora» descarga e instala el archivo de la versión manteniendo ajustes, historial, caché, .venv y cambios Git sin confirmar, y ofrece reiniciar la aplicación."
@@ -605,7 +605,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "4. Папки назначения и шаблоны имён",
             (
                 "Настраиваются в разделе Настройки → Папки и шаблоны:\n"
-                "• Папки назначения: основная папка для фото/RAW и при желании отдельная папка для видео.\n"
+                "• Папки назначения: основная папка для фото/RAW и при желании отдельная папка для видео — пути можно выбрать через «Выбрать…» или вставить/отредактировать прямо в поле (Ctrl+V / ПКМ).\n"
                 "• Пресеты и подбор тегов ({…}): готовые шаблоны или ручное редактирование с подсказкой EXIF-тегов "
                 "({YYYY}, {MM}, {DD}, {HH}, {mm}, {ss}, {orig}, {num}, {cam}, {camera}, {lens}, {iso}, {aperture}, "
                 "{shutter}, {shutter_count}, {label}).\n"
@@ -660,7 +660,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Язык интерфейса: English (по умолчанию), Français, Deutsch, Italiano, Español, Русский. "
                 "Встроенная справка всегда открывается на языке текущего интерфейса.\n"
                 "• Экспорт / Импорт / Сброс настроек: сохранение и восстановление конфигурации в JSON (база уже "
-                "импортированных файлов при этом не затрагивается; размеры, положение, состояние развёрнутого окна и позиция разделителя панелей сохраняются автоматически).\n"
+                "импортированных файлов при этом не затрагивается; размеры и положение окон (включая окно выбора папок), состояние развёрнутого окна и позиция разделителя панелей сохраняются автоматически).\n"
                 "• История версий и обновления: кнопка «История версий» открывает список изменений до текущей установленной версии; "
                 "кнопка «Проверить обновления» справа проверяет новые релизы на GitHub вручную, "
                 "а чекбокс «Проверять обновления при запуске» под ней (включён по умолчанию) запускает проверку при старте. "

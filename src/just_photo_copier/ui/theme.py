@@ -9,11 +9,14 @@ import subprocess
 import sys
 import tkinter as tk
 from pathlib import Path
-from tkinter import ttk
-from typing import Callable
+from tkinter import filedialog, ttk
+from typing import TYPE_CHECKING, Callable
 
 from ..config import default_cache_dir
 from ..i18n import get_locale, tr_for
+
+if TYPE_CHECKING:
+    from ..config import AppConfig
 
 LIGHT_PALETTE: dict[str, str] = {
     "bg": "#f4f5f7",
@@ -810,7 +813,7 @@ def apply_window_maximized(win: tk.Toplevel | tk.Tk) -> None:
             pass
 
 
-def apply_saved_window_geometry(
+def _resolve_saved_geometry_str(
     win: tk.Toplevel | tk.Tk,
     *,
     width: int,
@@ -821,8 +824,8 @@ def apply_saved_window_geometry(
     min_height: int,
     default_width: int | None = None,
     default_height: int | None = None,
-) -> None:
-    """Restore saved window size and (when on-screen) position."""
+) -> str:
+    """Compute a clamped, HiDPI-aware Tk geometry string from saved bounds."""
     w = max(min_width, int(width))
     h = max(min_height, int(height))
     try:
@@ -844,15 +847,171 @@ def apply_saved_window_geometry(
             min_y = -scale_px(20)
             max_y = max(0, vh - scale_px(60))
             if min_x <= x <= max_x and min_y <= y <= max_y:
-                win.geometry(f"{w}x{h}+{x}+{y}")
-                return
+                return f"{w}x{h}+{x}+{y}"
         elif vw > min_width and vh > min_height and (w >= vw - scale_px(8) or h >= vh - scale_px(70)):
             # Clamp oversized/scaled default or legacy dimensions so bottom bars stay above taskbar.
             w = min(w, max(min_width, vw - scale_px(40)))
             h = min(h, max(min_height, vh - scale_px(90)))
     except tk.TclError:
         pass
-    win.geometry(f"{w}x{h}")
+    return f"{w}x{h}"
+
+
+def apply_saved_window_geometry(
+    win: tk.Toplevel | tk.Tk,
+    *,
+    width: int,
+    height: int,
+    x: int | None,
+    y: int | None,
+    min_width: int,
+    min_height: int,
+    default_width: int | None = None,
+    default_height: int | None = None,
+) -> None:
+    """Restore saved window size and (when on-screen) position."""
+    win.geometry(
+        _resolve_saved_geometry_str(
+            win,
+            width=width,
+            height=height,
+            x=x,
+            y=y,
+            min_width=min_width,
+            min_height=min_height,
+            default_width=default_width,
+            default_height=default_height,
+        )
+    )
+
+
+def pick_directory(
+    parent: tk.Toplevel | tk.Tk,
+    *,
+    config: AppConfig,
+    title: str,
+    initialdir: str,
+) -> str:
+    """Open a directory chooser dialog and persist its user-adjusted size and position."""
+    if sys.platform in ("win32", "darwin"):
+        return str(filedialog.askdirectory(parent=parent, title=title, initialdir=initialdir) or "")
+
+    p_str = str(parent)
+    dlg_path = ".__tk_choosedir" if p_str == "." else f"{p_str}.__tk_choosedir"
+    min_w = scale_px(360)
+    min_h = scale_px(240)
+    target_geom = _resolve_saved_geometry_str(
+        parent,
+        width=config.dir_picker_width,
+        height=config.dir_picker_height,
+        x=config.dir_picker_x,
+        y=config.dir_picker_y,
+        min_width=min_w,
+        min_height=min_h,
+        default_width=720,
+        default_height=480,
+    )
+
+    root_win = parent._root() if hasattr(parent, "_root") else parent
+    session: dict[str, object] = {
+        "dlg_path": dlg_path,
+        "parent": parent,
+        "target_geom": target_geom,
+        "min_w": min_w,
+        "min_h": min_h,
+        "armed": False,
+        "apply_after_id": None,
+        "arm_after_id": None,
+        "latest": None,
+    }
+
+    if not getattr(root_win, "_jpc_dir_picker_bound", False):
+        setattr(root_win, "_jpc_dir_picker_bound", True)
+
+        def _on_map(event: tk.Event) -> None:
+            active = getattr(root_win, "_jpc_dir_picker_session", None)
+            if not active or str(event.widget) != active["dlg_path"]:
+                return
+            par = active["parent"]
+            if active["apply_after_id"] is not None:
+                try:
+                    par.after_cancel(active["apply_after_id"])
+                except tk.TclError:
+                    pass
+
+            def _apply() -> None:
+                active["apply_after_id"] = None
+                if getattr(root_win, "_jpc_dir_picker_session", None) is not active:
+                    return
+                try:
+                    if not par.winfo_exists() or not par.tk.call("winfo", "exists", active["dlg_path"]):
+                        return
+                    par.tk.call("wm", "minsize", active["dlg_path"], active["min_w"], active["min_h"])
+                    par.tk.call("wm", "geometry", active["dlg_path"], active["target_geom"])
+                except tk.TclError:
+                    return
+
+                def _arm() -> None:
+                    active["arm_after_id"] = None
+                    if getattr(root_win, "_jpc_dir_picker_session", None) is active:
+                        active["armed"] = True
+
+                active["arm_after_id"] = par.after(80, _arm)
+
+            active["apply_after_id"] = par.after(20, _apply)
+
+        def _on_configure(event: tk.Event) -> None:
+            active = getattr(root_win, "_jpc_dir_picker_session", None)
+            if not active or not active["armed"] or str(event.widget) != active["dlg_path"]:
+                return
+            par = active["parent"]
+            try:
+                raw_geom = str(par.tk.call("wm", "geometry", active["dlg_path"]))
+            except tk.TclError:
+                return
+            parsed = parse_geometry_string(raw_geom)
+            if parsed is not None:
+                active["latest"] = parsed
+
+        root_win.bind_class("TkChooseDir", "<Map>", _on_map, add="+")
+        root_win.bind_class("TkChooseDir", "<Configure>", _on_configure, add="+")
+
+    setattr(root_win, "_jpc_dir_picker_session", session)
+    try:
+        picked = filedialog.askdirectory(parent=parent, title=title, initialdir=initialdir)
+        return str(picked or "")
+    finally:
+        for key in ("apply_after_id", "arm_after_id"):
+            after_id = session.get(key)
+            if after_id is not None:
+                try:
+                    parent.after_cancel(str(after_id))
+                except tk.TclError:
+                    pass
+                session[key] = None
+
+        final_geom = session.get("latest")
+        if final_geom is None and session.get("armed"):
+            try:
+                if parent.winfo_exists() and parent.tk.call("winfo", "exists", dlg_path):
+                    final_geom = parse_geometry_string(str(parent.tk.call("wm", "geometry", dlg_path)))
+            except tk.TclError:
+                final_geom = None
+        setattr(root_win, "_jpc_dir_picker_session", None)
+
+        if isinstance(final_geom, tuple):
+            w, h, x, y = final_geom
+            if (w, h, x, y) != (
+                config.dir_picker_width,
+                config.dir_picker_height,
+                config.dir_picker_x,
+                config.dir_picker_y,
+            ):
+                config.dir_picker_width = w
+                config.dir_picker_height = h
+                config.dir_picker_x = x
+                config.dir_picker_y = y
+                config.save()
 
 
 class WindowGeometryTracker:

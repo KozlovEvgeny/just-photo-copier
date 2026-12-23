@@ -43,6 +43,7 @@ from .theme import (
     apply_saved_window_geometry,
     apply_theme,
     apply_windows_titlebar_theme,
+    pick_directory,
     scale_px,
 )
 
@@ -94,6 +95,7 @@ class SettingsDialog(tk.Toplevel):
         self._on_changed = on_changed
         self._thumbs = thumbs
         self._syncing_presets = False
+        self._syncing_dest_dirs = False
         self._active_entry: ttk.Entry | None = None
         self._tag_popup: tk.Toplevel | None = None
         self._sub_presets = get_subfolder_presets()
@@ -246,6 +248,7 @@ class SettingsDialog(tk.Toplevel):
                 pass
             self._update_poll_after_id = None
         self._geom_tracker.save_now()
+        self._restore_empty_dest_dirs()
         self._close_tag_popup()
         self.destroy()
 
@@ -306,9 +309,9 @@ class SettingsDialog(tk.Toplevel):
 
         self._photo_dir_var = tk.StringVar(value=self._config.photo_dest_dir)
         ttk.Label(dest_lf, text=tr("settings.dest.photo_raw")).grid(row=0, column=0, sticky="w", padx=(0, 8), pady=3)
-        ttk.Entry(dest_lf, textvariable=self._photo_dir_var, state="readonly").grid(
-            row=0, column=1, sticky="ew", pady=3
-        )
+        self._photo_dir_entry = ttk.Entry(dest_lf, textvariable=self._photo_dir_var)
+        self._photo_dir_entry.grid(row=0, column=1, sticky="ew", pady=3)
+        self._photo_dir_entry.bind("<FocusOut>", lambda _e: self._restore_empty_dest_dirs(), add="+")
         ttk.Button(dest_lf, text=tr("common.choose_ellipsis"), command=self._on_pick_photo_dir).grid(
             row=0, column=2, padx=(8, 0), pady=3
         )
@@ -323,10 +326,13 @@ class SettingsDialog(tk.Toplevel):
 
         self._video_dir_var = tk.StringVar(value=self._config.video_dest_dir)
         ttk.Label(dest_lf, text=tr("settings.dest.video")).grid(row=2, column=0, sticky="w", padx=(0, 8), pady=3)
-        self._video_dir_entry = ttk.Entry(dest_lf, textvariable=self._video_dir_var, state="readonly")
+        self._video_dir_entry = ttk.Entry(dest_lf, textvariable=self._video_dir_var)
         self._video_dir_entry.grid(row=2, column=1, sticky="ew", pady=3)
+        self._video_dir_entry.bind("<FocusOut>", lambda _e: self._restore_empty_dest_dirs(), add="+")
         self._video_pick_btn = ttk.Button(dest_lf, text=tr("common.choose_ellipsis"), command=self._on_pick_video_dir)
         self._video_pick_btn.grid(row=2, column=2, padx=(8, 0), pady=3)
+        self._photo_dir_var.trace_add("write", lambda *_: self._apply_edited_dest_dir(self._photo_dir_var, "photo_dest_dir"))
+        self._video_dir_var.trace_add("write", lambda *_: self._apply_edited_dest_dir(self._video_dir_var, "video_dest_dir"))
         self._sync_video_dir_state()
 
         # Photo/RAW templates
@@ -882,6 +888,7 @@ class SettingsDialog(tk.Toplevel):
             combo.current(len(presets))
         finally:
             self._syncing_presets = False
+        self._syncing_dest_dirs = False
 
     def _update_preview_label(self, label: ttk.Label, sub: str, name: str, media_type: MediaType) -> None:
         example = format_example(sub, name, media_type)
@@ -910,32 +917,61 @@ class SettingsDialog(tk.Toplevel):
             MediaType.VIDEO,
         )
 
+    def _apply_edited_dest_dir(self, var: tk.StringVar, attr: str) -> None:
+        if self._syncing_dest_dirs:
+            return
+        value = var.get().strip()
+        if not value or value == getattr(self._config, attr):
+            return
+        setattr(self._config, attr, value)
+        self._notify_change()
+
+    def _restore_empty_dest_dirs(self) -> None:
+        self._syncing_dest_dirs = True
+        try:
+            if not self._photo_dir_var.get().strip():
+                self._photo_dir_var.set(self._config.photo_dest_dir)
+            if not self._video_dir_var.get().strip():
+                self._video_dir_var.set(self._config.video_dest_dir)
+        finally:
+            self._syncing_dest_dirs = False
+
     def _sync_video_dir_state(self) -> None:
-        state = "readonly" if self._sep_video_var.get() else "disabled"
+        state = "normal" if self._sep_video_var.get() else "disabled"
         btn_state = "normal" if self._sep_video_var.get() else "disabled"
         self._video_dir_entry.configure(state=state)
         self._video_pick_btn.configure(state=btn_state)
 
     def _on_pick_photo_dir(self) -> None:
-        picked = filedialog.askdirectory(
-            parent=self,
+        picked = pick_directory(
+            self,
+            config=self._config,
             title=tr("settings.pick_photo_title"),
             initialdir=self._config.photo_dest_dir,
         )
         if picked:
-            self._config.photo_dest_dir = picked
-            self._photo_dir_var.set(picked)
+            self._syncing_dest_dirs = True
+            try:
+                self._config.photo_dest_dir = picked
+                self._photo_dir_var.set(picked)
+            finally:
+                self._syncing_dest_dirs = False
             self._notify_change()
 
     def _on_pick_video_dir(self) -> None:
-        picked = filedialog.askdirectory(
-            parent=self,
+        picked = pick_directory(
+            self,
+            config=self._config,
             title=tr("settings.pick_video_title"),
             initialdir=self._config.video_dest_dir,
         )
         if picked:
-            self._config.video_dest_dir = picked
-            self._video_dir_var.set(picked)
+            self._syncing_dest_dirs = True
+            try:
+                self._config.video_dest_dir = picked
+                self._video_dir_var.set(picked)
+            finally:
+                self._syncing_dest_dirs = False
             self._notify_change()
 
     def _on_sep_video_toggled(self) -> None:
@@ -1125,9 +1161,13 @@ class SettingsDialog(tk.Toplevel):
 
     def _sync_widgets_from_config(self) -> None:
         """Refresh all dialog controls from self._config after import or reset."""
-        self._photo_dir_var.set(self._config.photo_dest_dir)
-        self._sep_video_var.set(self._config.separate_video_dir)
-        self._video_dir_var.set(self._config.video_dest_dir)
+        self._syncing_dest_dirs = True
+        try:
+            self._photo_dir_var.set(self._config.photo_dest_dir)
+            self._sep_video_var.set(self._config.separate_video_dir)
+            self._video_dir_var.set(self._config.video_dest_dir)
+        finally:
+            self._syncing_dest_dirs = False
         self._sync_video_dir_state()
 
         self._syncing_presets = True
@@ -1138,6 +1178,7 @@ class SettingsDialog(tk.Toplevel):
             self._video_name_var.set(self._config.video_filename_template)
         finally:
             self._syncing_presets = False
+        self._syncing_dest_dirs = False
 
         self._sync_combo_to_value(
             self._sub_presets, self._photo_sub_combo, self._config.photo_subfolder_template

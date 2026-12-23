@@ -346,14 +346,14 @@ register_macos_app() {
     rm -rf "${MAC_APP_DIR}"
     mkdir -p "${macos_bin}" "${res_dir}"
 
-    local version="0.12.0"
+    local version="0.12.1"
     if [[ -f "${ROOT_DIR}/src/just_photo_copier/__init__.py" ]]; then
         version="$(python3 - "${ROOT_DIR}/src/just_photo_copier/__init__.py" <<'PY'
 import re, sys
 from pathlib import Path
 text = Path(sys.argv[1]).read_text(encoding="utf-8")
 m = re.search(r'^__version__\s*=\s*"([^"]+)"', text, re.MULTILINE)
-print(m.group(1) if m else "0.12.0")
+print(m.group(1) if m else "0.12.1")
 PY
 )"
     fi
