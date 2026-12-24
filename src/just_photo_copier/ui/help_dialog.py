@@ -15,6 +15,7 @@ from .theme import (
     apply_saved_window_geometry,
     apply_windows_titlebar_theme,
     scale_px,
+    ui_font,
 )
 
 
@@ -153,7 +154,7 @@ class HelpDialog(tk.Toplevel):
                 highlightthickness=0,
                 padx=8,
                 pady=6,
-                font=("Sans", 9),
+                font=ui_font(9),
                 cursor="hand2",
                 command=lambda sid=sec.section_id: self._jump_to(sid),
             )
@@ -214,10 +215,10 @@ class HelpDialog(tk.Toplevel):
             is_active = sid == self._active_section_id
             btn.configure(
                 background=PALETTE["accent_soft"] if is_active else PALETTE["sidebar"],
-                foreground=PALETTE["accent"] if is_active else PALETTE["text"],
+                foreground=PALETTE["accent_text"] if is_active else PALETTE["text"],
                 activebackground=PALETTE["accent_soft"],
                 activeforeground=PALETTE["text"],
-                font=("Sans", 9, "bold") if is_active else ("Sans", 9),
+                font=ui_font(9, "bold") if is_active else ui_font(9),
             )
 
     def apply_current_theme(self) -> None:
@@ -236,20 +237,20 @@ class HelpDialog(tk.Toplevel):
         self._text.tag_configure(
             "doc_title",
             foreground=PALETTE["text"],
-            font=("Sans", 15, "bold"),
+            font=ui_font(15, "bold"),
             spacing3=12,
         )
         self._text.tag_configure(
             "heading",
-            foreground=PALETTE["accent"],
-            font=("Sans", 12, "bold"),
+            foreground=PALETTE["accent_text"],
+            font=ui_font(12, "bold"),
             spacing1=8,
             spacing3=6,
         )
         self._text.tag_configure(
             "body",
             foreground=PALETTE["text"],
-            font=("Sans", 10),
+            font=ui_font(10),
             spacing2=2,
             spacing3=6,
         )
