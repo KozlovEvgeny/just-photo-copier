@@ -53,8 +53,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             (
                 "• Pairing (RAW+JPG): matching RAW and JPEG files with the same stem appear as a single RAW+JPG card "
                 "and are copied and renamed together.\n"
-                "• Filters & Search: narrow cards by All files, New only, Copy errors, Photos & RAW, Videos, "
-                "or search by filename, camera model, or date (press Enter or click Search). Large folders (thousands of files) use viewport-virtualized card loading so scrolling stays fast.\n\n"
+                "• Filters, Search & Sort: filter via quick chips (All, New, Photos & RAW, Videos, Failed, Missing), "
+                "live search bar (type to filter, Enter for immediate search, Esc/× to clear), expandable Filters drawer "
+                "(Type, Status, Format, Camera, Date range, Min size), and Sort dropdown. Large folders load cards lazily in the viewport.\n\n"
                 "Selection shortcuts:\n"
                 "• Single click: selects only the clicked card and sets the range anchor.\n"
                 "• Checkbox or Spacebar: toggles the focused card without clearing selection.\n"
@@ -171,8 +172,8 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "3. Aperçu, filtres et sélection multiple",
             (
                 "• Paires RAW+JPG : les fichiers RAW et JPEG portant le même nom sont regroupés sur une carte unique.\n"
-                "• Filtres et recherche : filtrez par Tous les fichiers, Nouveaux uniquement, Erreurs de copie, "
-                "Photos et RAW, Vidéos ou recherchez par nom, appareil ou date (Entrée ou bouton Rechercher). Les grands dossiers chargent uniquement les cartes visibles pour rester fluides.\n\n"
+                "• Filtres, recherche et tri : puces rapides (Tous, Nouveaux, Photos & RAW, Vidéos, Échecs, Absents), "
+                "barre de recherche instantanée (Entrée ou bouton ×), tiroir Filtres (Type, Statut, Format, Appareil, Dates, Taille min.) et tri. Les grands dossiers chargent uniquement les cartes visibles.\n\n"
                 "Raccourcis de sélection :\n"
                 "• Clic simple : sélectionne uniquement la carte cliquée et définit l’ancre de plage.\n"
                 "• Case à cocher ou Espace : bascule l’élément actif sans effacer les autres.\n"
@@ -278,7 +279,8 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "3. Ansicht, Filter & Mehrfachauswahl",
             (
                 "• RAW+JPG-Paare: zusammengehörige RAW- und JPEG-Dateien werden gemeinsam als eine Karte verwaltet.\n"
-                "• Filter & Suche: Alle Dateien, Nur neue, Kopierfehler, Fotos & RAW, Videos sowie Suche per Eingabetaste oder Klick auf Suchen. Große Ordner laden Karten nur für den sichtbaren Bereich und bleiben flüssig.\n\n"
+                "• Filter, Suche & Sortierung: Schnell-Chips (Alle, Neue, Fotos & RAW, Videos, Fehler, Fehlend), "
+                "Live-Suchleiste (Eingabetaste oder × zum Leeren), aufklappbares Filter-Panel (Typ, Status, Format, Kamera, Zeitraum, Mindestgröße) und Sortierung. Große Ordner laden Karten nur für den sichtbaren Bereich.\n\n"
                 "Auswahl-Tastenkürzel:\n"
                 "• Einzelklick: wählt nur diese Datei und setzt den Bereichsanker.\n"
                 "• Kontrollkästchen oder Leertaste: schaltet das fokussierte Element um.\n"
@@ -382,7 +384,8 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "3. Esplorazione, filtri e selezione multipla",
             (
                 "• Coppie RAW+JPG: i file RAW e JPEG con lo stesso nome sono raggruppati e rinominati insieme.\n"
-                "• Filtri e ricerca: Tutti i file, Solo nuovi, Errori di copia, Foto e RAW, Video e ricerca tramite Invio o clic su Cerca. Le cartelle con migliaia di file caricano le schede su richiesta nell’area visibile.\n\n"
+                "• Filtri, ricerca e ordinamento: chip rapidi (Tutti, Nuovi, Foto e RAW, Video, Errori, Mancanti), "
+                "barra di ricerca istantanea (Invio o × per pulire), pannello Filtri espandibile (Tipo, Stato, Formato, Fotocamera, Date, Dim. min.) e ordinamento. Le cartelle grandi caricano le schede su richiesta nell’area visibile.\n\n"
                 "Scorciatoie di selezione:\n"
                 "• Clic singolo: seleziona solo il file cliccato e imposta l’ancora dell’intervallo.\n"
                 "• Casella o Spazio: attiva/disattiva l’elemento focalizzato.\n"
@@ -483,7 +486,8 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "3. Exploración, filtros y selección múltiple",
             (
                 "• Parejas RAW+JPG: los pares RAW y JPEG con el mismo nombre se muestran en una sola tarjeta.\n"
-                "• Filtros y búsqueda: Todos los archivos, Solo nuevos, Errores de copia, Fotos y RAW, Vídeos y búsqueda pulsando Intro o el botón Buscar. Las carpetas grandes cargan solo las tarjetas visibles para mantener fluidez.\n\n"
+                "• Filtros, búsqueda y orden: chips rápidos (Todos, Nuevos, Fotos y RAW, Vídeos, Fallos, Faltantes), "
+                "barra de búsqueda instantánea (Intro o × para limpiar), panel desplegable de Filtros (Tipo, Estado, Formato, Cámara, Fechas, Tamaño mín.) y ordenación. Las carpetas grandes cargan solo las tarjetas visibles.\n\n"
                 "Atajos de selección:\n"
                 "• Clic normal: selecciona solo esa tarjeta y fija el punto de inicio del rango.\n"
                 "• Casilla o Barra espaciadora: alterna el elemento enfocado.\n"
@@ -588,8 +592,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             (
                 "• Пары RAW+JPG: совпадающие по имени RAW и JPEG объединяются в одну карточку RAW+JPG, копируются и "
                 "переименовываются согласованно.\n"
-                "• Фильтры и поиск: Все файлы, Только новые, С ошибкой, Фото и RAW, Видео, а также поиск по "
-                "имени файла, камере или дате (по нажатию Enter или кнопки «Поиск»). Для больших папок с тысячами файлов карточки подгружаются по мере прокрутки только для видимой области.\n\n"
+                "• Фильтры, поиск и сортировка: быстрые чипы (Все, Новые, Фото и RAW, Видео, Ошибки, Отсутствующие), "
+                "живой поиск по имени, камере или дате (с кнопкой × очистки и Enter), выдвижная панель расширенных фильтров "
+                "(Тип, Статус, Формат, Камера, диапазон дат, мин. размер) и список сортировки. Для больших папок с тысячами файлов карточки подгружаются только для видимой области.\n\n"
                 "Управление выделением:\n"
                 "• Обычный клик: выбирает только нажатый файл и ставит опорную точку диапазона.\n"
                 "• Чекбокс на карточке или Пробел: переключает активный файл, не сбрасывая остальное выделение.\n"

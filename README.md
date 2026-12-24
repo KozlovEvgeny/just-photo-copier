@@ -13,7 +13,7 @@ Lightweight GUI photo, RAW, and video importer inspired by **Rapid Photo Downloa
 - **Supported Formats**: JPEG, PNG, HEIC, TIFF, WebP, RAW (`CR2`, `CR3`, `NEF`, `ARW`, `RAF`, `DNG`, `ORF`, `RW2`, etc.), and videos (`MP4`, `MOV`, `MTS`, `MKV`, `AVI`, etc.).
 - **RAW + JPEG Pairing**: Groups `IMG_1234.CR3` + `IMG_1234.JPG` into a single `RAW+JPG` card and renames both files consistently on import.
 - **EXIF Sorting, Custom Labels & Burst Numbers**: Reads metadata via persistent `exiftool -stay_open`, supports flexible subfolder & filename templates (date, camera make/model, short camera name `{cam}`, lens, ISO, aperture, shutter speed, original shot & burst number `{num}`, EXIF shutter count `{shutter_count}`, custom promptable `{label}` with autocomplete history), an interactive `{…}` EXIF tag picker, and live path previews.
-- **Thumbnail Grid, HiDPI & Progress**: Viewport-virtualized lazy thumbnail grid (handles thousands of files without freezing or hitting Windows widget limits), asynchronous thumbnail decoding with disk cache (`~/.cache/just-photo-copier/thumbs`) and cache stats/clearing in Settings, Windows DPI-awareness and Linux X11 HiDPI UI scaling (`125%`–`300%`), search bar with **Search** button and `Enter` trigger below action filters, classic `Ctrl`/`Shift` multi-selection, Light / Dark / Gray themes in Settings, two-row status progress (full-width progress bar above status details & ETA), persistent window, folder-chooser, maximized state & sidebar divider layout with dynamic path wrapping, and explicit left-sidebar **Destination Folder** display (`Photos:` / `Videos:`) with quick **Choose destination folder**, **Open destination folder**, and editable/pasteable destination fields in Settings.
+- **Modern UI, HiDPI & Progress**: Custom anti-aliased Pillow-rendered controls (icon buttons, pill toggle switches, filter chips with counters, segmented theme switcher, modern search bar with live debounced filtering and clear button) using native OS fonts with automatic `tk.PhotoImage` PNG fallback when `PIL.ImageTk` is absent; collapsible **Filters** drawer (media type, status, format, camera model, date range with quick presets, min size) & **Sort** dropdown; viewport-virtualized lazy thumbnail grid (handles thousands of files without freezing or hitting Windows widget limits), asynchronous thumbnail decoding with disk cache (`~/.cache/just-photo-copier/thumbs`) and cache stats/clearing in Settings, Windows DPI-awareness and Linux X11 HiDPI UI scaling (`125%`–`300%`), classic `Ctrl`/`Shift` multi-selection, Light / Dark / Gray themes switchable live from the top bar or Settings preview cards, sidebar-navigated Settings window, two-row status progress (full-width progress bar above status details & ETA), persistent window, folder-chooser, maximized state & sidebar divider layout, and explicit left-sidebar **Destination Folder** card (`Photos` / `Videos`) with quick open, copy, and editable/pasteable destination fields in Settings.
 - **Fast Parallel Import, Duplicate Protection & Integrity Verification**: Parallel local/SD-card copying (`ThreadPoolExecutor` with up to 4 workers, cached directory creation, 1 MiB I/O buffers, fast timestamp preservation, and batched SQLite writes) plus sequential MTP/PTP camera transfer, fast hashing (`BLAKE2b`) + SQLite import history (`~/.local/share/just-photo-copier/history.db`, automatically replacing stale entries on re-import/re-mark), yellow *Missing* warning badge with *Missing* selection button when a downloaded file is absent at its recorded destination path, atomic copy via temporary `.part` files with post-copy integrity verification (configurable in Settings), failed-copy badges and *Failed* filter for one-click retry, toolbar and thumbnail right-click *Mark downloaded* / *Unmark* actions, and optional *Re-import* override.
 - **Built-in Self-Update, Version History & User Guide**: Automatic startup check for newer GitHub Releases (enabled by default, toggleable in **Settings → About**), **Version history** button to inspect changelogs up to the installed version, plus a **Check for updates** button showing GitHub-formatted multi-release changelogs, an **Update Now** button to download and install the latest release ZIP archive in-place (works without `git`, preserves settings, import history, thumbnail cache, and `.venv`, refuses to overwrite uncommitted `.git` edits, and restarts cleanly) alongside a Releases link and built-in **Help (`F1`)** in all supported languages.
 - **Multilingual Interface & Settings Backup**: Built-in translations for **English** (default for new installations), **French**, **German**, **Italian**, **Spanish**, and **Russian**, plus JSON settings export, import, and reset.
@@ -31,8 +31,8 @@ Just Photo Copier starts in **English (`en`)** on fresh installations and includ
 
 To change the interface language:
 
-1. Open **Settings** → **About**.
-2. Under **Appearance & Language**, choose your preferred language in the **Language** dropdown.
+1. Open **Settings** → **Appearance** (or use the quick Light / Dark / Gray switcher in the top-right bar to change theme live).
+2. Choose your preferred language in the **Language** dropdown.
 3. Restart Just Photo Copier when prompted so the new language takes effect across the entire UI.
 
 ## Requirements & Installation
@@ -86,6 +86,11 @@ uninstall.bat
 ```bash
 pytest -v
 ```
+
+## Authors & Contributors
+
+- **Author:** Evgeny Kozlov (<evgeny.kozlov.mailbox@gmail.com>)
+- **Co-author:** Anton Kozlov ([@Steklish](https://github.com/Steklish), <anton.kozlov.mailbox@gmail.com>) — modern UI redesign, custom anti-aliased controls, search/filter drawer, and Windows testing
 
 ## License
 

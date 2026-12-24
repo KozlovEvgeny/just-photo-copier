@@ -561,13 +561,13 @@ class MainWindow(tk.Tk):
     def _clamped_sidebar_width(self, requested: int, *, total_width: int) -> int:
         min_sb = scale_px(210)
         if total_width >= scale_px(520):
-            return max(min_sb, min(int(requested), min(scale_px(340), total_width - scale_px(320))))
+            return max(min_sb, min(int(requested), min(scale_px(460), total_width - scale_px(320))))
         return max(min_sb, int(requested))
 
     def _desired_sidebar_width(self) -> int:
         if self.config_obj.sidebar_width == 275:
             return scale_px(248)
-        return max(scale_px(210), min(scale_px(340), self.config_obj.sidebar_width))
+        return max(scale_px(210), min(scale_px(460), self.config_obj.sidebar_width))
 
     def _restore_sidebar_width(self) -> None:
         if self._closing or not self.winfo_exists():

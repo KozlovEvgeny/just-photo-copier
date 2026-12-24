@@ -5,19 +5,31 @@ from __future__ import annotations
 import tkinter as tk
 from typing import Callable, Sequence
 
-from PIL import Image, ImageDraw, ImageTk
+from PIL import Image, ImageDraw
 
-from .theme import PALETTE, ToolTip, mono_font, scale_px, ui_font
+from .theme import PALETTE, ToolTip, _interp_token, mono_font, pil_image_to_tk, scale_px, ui_font
 
 _SS = 4  # Supersampling factor for crisp anti-aliased icons and controls.
 
-# Cache of generated PhotoImage objects so Tkinter never garbage-collects them.
-_IMG_CACHE: dict[tuple[object, ...], ImageTk.PhotoImage] = {}
+# Cache of generated PhotoImage objects keyed by Tk interpreter token so sequential roots never collide.
+_IMG_CACHE: dict[tuple[object, ...], tk.PhotoImage] = {}
 
 
 def clear_widget_image_cache() -> None:
     """Drop cached images (e.g., on full teardown)."""
     _IMG_CACHE.clear()
+
+
+def _cache_get(key: tuple[object, ...]) -> tk.PhotoImage | None:
+    photo = _IMG_CACHE.get(key)
+    if photo is None:
+        return None
+    try:
+        photo.width()
+        return photo
+    except (tk.TclError, AttributeError, RuntimeError):
+        _IMG_CACHE.pop(key, None)
+        return None
 
 
 def _hex_to_rgba(hex_color: str, alpha: int = 255) -> tuple[int, int, int, int]:
@@ -29,9 +41,9 @@ def _hex_to_rgba(hex_color: str, alpha: int = 255) -> tuple[int, int, int, int]:
     return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16), alpha)
 
 
-def _finalize(img: Image.Image, target_w: int, target_h: int) -> ImageTk.PhotoImage:
+def _finalize(img: Image.Image, target_w: int, target_h: int) -> tk.PhotoImage:
     resized = img.resize((max(1, target_w), max(1, target_h)), Image.Resampling.LANCZOS)
-    return ImageTk.PhotoImage(resized)
+    return pil_image_to_tk(resized)
 
 
 # --------------------------------------------------------------------------- Icons
@@ -43,11 +55,11 @@ def make_icon(
     size: int = 16,
     *,
     bg: str | None = None,
-) -> ImageTk.PhotoImage:
+) -> tk.PhotoImage:
     """Render a crisp anti-aliased vector-style icon via Pillow."""
     px = scale_px(size)
-    key = ("icon", name, color, px, bg)
-    cached = _IMG_CACHE.get(key)
+    key = (_interp_token(None), "icon", name, color, px, bg)
+    cached = _cache_get(key)
     if cached is not None:
         return cached
 
@@ -387,11 +399,11 @@ def make_checkbox_image(
     check_color: str = "#ffffff",
     size: int = 16,
     hover: bool = False,
-) -> ImageTk.PhotoImage:
+) -> tk.PhotoImage:
     """Render a crisp anti-aliased rounded checkbox."""
     px = scale_px(size)
-    key = ("chk", checked, bg, fill, border, check_color, px, hover)
-    cached = _IMG_CACHE.get(key)
+    key = (_interp_token(None), "chk", checked, bg, fill, border, check_color, px, hover)
+    cached = _cache_get(key)
     if cached is not None:
         return cached
 
@@ -437,11 +449,11 @@ def make_switch_image(
     width: int = 34,
     height: int = 18,
     disabled: bool = False,
-) -> ImageTk.PhotoImage:
+) -> tk.PhotoImage:
     """Render a crisp anti-aliased pill toggle switch."""
     pw, ph = scale_px(width), scale_px(height)
-    key = ("sw", on, bg, track_color, knob_color, pw, ph, disabled)
-    cached = _IMG_CACHE.get(key)
+    key = (_interp_token(None), "sw", on, bg, track_color, knob_color, pw, ph, disabled)
+    cached = _cache_get(key)
     if cached is not None:
         return cached
 
@@ -728,7 +740,7 @@ class SegmentedControl(tk.Frame):
         self._compact = compact
         self._hover_code: str | None = None
         self._btns: dict[str, tk.Label] = {}
-        self._img_refs: dict[str, ImageTk.PhotoImage] = {}
+        self._img_refs: dict[str, tk.PhotoImage] = {}
         super().__init__(parent, padx=scale_px(2), pady=scale_px(2), highlightthickness=1)
 
         for code, label, icon_name in self._items:
@@ -869,6 +881,10 @@ class IconButton(tk.Label):
     def _set_hover(self, state: bool) -> None:
         self._hover = state
         self.refresh()
+
+    def invoke(self) -> None:
+        """Programmatically activate the button when enabled."""
+        self._on_click()
 
     def _on_click(self, _event: tk.Event | None = None) -> None:
         if not self._disabled and self._command is not None:

@@ -11,6 +11,7 @@ license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 authors = [
     { name = "Evgeny Kozlov", email = "evgeny.kozlov.mailbox@gmail.com" },
+    { name = "Anton Kozlov (Steklish)", email = "anton.kozlov.mailbox@gmail.com" },
 ]
 requires-python = ">=3.11"
 dependencies = [

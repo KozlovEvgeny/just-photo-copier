@@ -137,6 +137,7 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
 
             # About tab content
             assert dlg._about_author_lbl.cget("text") == "Evgeny Kozlov"
+            assert dlg._about_coauthors_lbl.cget("text") == "Anton Kozlov (Steklish)"
             assert dlg._about_email_lbl.cget("text") == "evgeny.kozlov.mailbox@gmail.com"
             assert dlg._about_repo_lbl.cget("text") == "https://github.com/KozlovEvgeny/just-photo-copier"
             assert dlg._about_license_lbl.cget("text") == "GNU GPLv3"
@@ -187,10 +188,9 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
             dlg._on_reset_settings_clicked()
             dlg._close()
 
-            # Verify sidebar import/destination folder labels and direct tab opening
-            assert win._choose_import_btn.cget("text") == "Choose folder to import"
-            assert win._choose_dest_btn.cget("text") == "Choose destination folder"
-            assert cfg.photo_dest_dir in win._dest_summary_var.get()
+            # Verify sidebar import/destination folder labels and direct page opening
+            assert win._choose_import_btn.cget("text").strip() == "Choose folder to import"
+            assert cfg.photo_dest_dir in win._dest_tip._text
             dlg_tab = SettingsDialog(
                 parent=win,
                 config=cfg,
@@ -198,14 +198,18 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
                 on_changed=lambda: None,
                 initial_tab=1,
             )
-            assert dlg_tab._notebook.index(dlg_tab._notebook.select()) == 1
+            assert dlg_tab._active_page == "rules"
+            dlg_tab._select_page("templates")
+            assert dlg_tab._active_page == "templates"
             dlg_tab._close()
 
-            # Toggle re-import duplicates checkbox in main toolbar
+            # Toggle re-import duplicates switch in bottom action dock
             assert win._reimport_var.get() is False
-            win._reimport_var.set(True)
-            win._on_reimport_toggled()
+            win._reimport_switch.invoke()
+            assert win._reimport_var.get() is True
             assert cfg.skip_duplicates is False
+            win._reimport_switch.invoke()
+            assert cfg.skip_duplicates is True
 
             # Verify preview card lines show subfolder before renamed filename dynamically
             assert len(win._cards) == 2
@@ -218,60 +222,57 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
             assert card.subfolder_lbl.cget("text").endswith("/TestSub/")
             assert card.new_name_lbl.cget("text").endswith("_1001.JPG")
 
-            # Main window has no theme toggle button; themes (light/dark/gray) switch via Settings Combobox
-            assert not hasattr(win, "_theme_btn")
+            # Live theme switching via top-bar SegmentedControl & visual theme cards in Settings
             from just_photo_copier.ui.theme import DARK_PALETTE, GRAY_PALETTE, LIGHT_PALETTE, PALETTE
 
             assert cfg.theme == "light"
+            win._theme_switcher._select("dark")
+            assert cfg.theme == "dark"
+            assert PALETTE["bg"] == DARK_PALETTE["bg"]
+            assert PALETTE["accent_soft"] == "#1b3152"
+
             dlg_theme = SettingsDialog(
                 parent=win,
                 config=cfg,
                 history=history,
                 on_changed=win.apply_current_theme,
-                initial_tab=2,
+                initial_page="appearance",
             )
-            assert list(dlg_theme._theme_combo["values"]) == ["Light", "Dark", "Gray"]
-            dlg_theme._theme_combo.current(1)
-            dlg_theme._on_theme_changed()
-            assert cfg.theme == "dark"
-            assert PALETTE["bg"] == DARK_PALETTE["bg"]
-            assert PALETTE["accent_soft"] == "#1e3a5f"
-
-            dlg_theme._theme_combo.current(2)
-            dlg_theme._on_theme_changed()
+            assert list(dlg_theme._theme_cards.keys()) == ["light", "dark", "gray"]
+            dlg_theme._apply_theme_code("gray")
             assert cfg.theme == "gray"
-            assert PALETTE["bg"] == GRAY_PALETTE["bg"] == "#181818"
-            assert PALETTE["accent_soft"] == "#2e2e2e"
+            assert PALETTE["bg"] == GRAY_PALETTE["bg"] == "#191919"
+            assert PALETTE["accent_soft"] == "#343434"
 
-            dlg_theme._theme_combo.current(0)
-            dlg_theme._on_theme_changed()
+            dlg_theme._apply_theme_code("light")
             assert cfg.theme == "light"
             assert PALETTE["bg"] == LIGHT_PALETTE["bg"]
             dlg_theme._close()
 
-            # Verify search row is below filter buttons, has Search button on the left of the entry, and triggers on button/Enter
+            # Verify search bar, Enter/clear filtering, filters drawer toggle, and stacked progress bar
             win.update()
-            assert int(win._search_entry.cget("width")) >= 36
-            assert win._search_entry.winfo_rooty() > win._select_errors_btn.winfo_rooty()
-            assert [type(w).__name__ for w in win._search_bar.winfo_children()] == ["Button", "Entry"]
-            assert win._search_btn.cget("text") == "Search"
-            assert win._search_btn.winfo_rootx() < win._search_entry.winfo_rootx()
+            assert win._search_bar.winfo_rooty() > win._top_bar.winfo_rooty()
             assert tr_for("ru", "main.source.select_prompt") == "Выберите источник медиафайлов на панели слева"
             assert tr_for("en", "main.source.select_prompt") == "Select a media source on the left panel"
-            # Typing alone does not filter until Search button or Enter is pressed
             win._search_var.set("IMG_1002")
-            assert len(win._visible_items) == 2
-            win._search_btn.invoke()
+            win._search_bar.entry.focus_set()
+            win.update()
+            win._search_bar.entry.event_generate("<Return>")
+            win.update()
             assert len(win._visible_items) == 1
-            win._search_var.set("")
-            win._search_entry.focus_set()
-            win.update()
-            win._search_entry.event_generate("<Return>")
+            win._search_bar.clear()
             win.update()
             assert len(win._visible_items) == 2
-            assert win._open_dest_btn.cget("text") == "Open destination folder"
-            assert win._open_dest_btn.winfo_rooty() > win._choose_dest_btn.winfo_rooty()
-            assert abs(win._open_dest_btn.winfo_rootx() - win._choose_dest_btn.winfo_rootx()) <= 2
+
+            assert not win._filters_drawer.winfo_ismapped()
+            win._filters_toggle_btn.invoke()
+            win.update()
+            assert win._filters_drawer.winfo_ismapped()
+            win._filters_toggle_btn.invoke()
+            win.update()
+            assert not win._filters_drawer.winfo_ismapped()
+
+            assert win._open_dest_btn.winfo_rooty() > win._recent_container.winfo_rooty()
             win._show_progress("Copying 1/10...", 45.0, indeterminate=False)
             win.update()
             assert win._progress_bar.winfo_rooty() < win._progress_lbl.winfo_rooty()
@@ -383,6 +384,10 @@ def test_classic_ctrl_and_shift_selection(tmp_path: Path, monkeypatch: pytest.Mo
 
     def _verify() -> None:
         try:
+            # Default sort is newest-first; switch to oldest-first ("date_asc") for ordered slice tests
+            assert [it.filename for it in win._visible_items] == [f"IMG_200{i}.JPG" for i in reversed(range(5))]
+            win._sort_combo.current(1)
+            win._apply_filters()
             items = win._visible_items
             assert [it.filename for it in items] == [f"IMG_200{i}.JPG" for i in range(5)]
 
@@ -525,7 +530,8 @@ def test_ui_copy_error_badge_filter_and_retry_clear(tmp_path: Path, monkeypatch:
     def _verify() -> None:
         try:
             assert len(win._all_items) == 2
-            assert str(win._select_errors_btn.cget("state")) == "disabled"
+            assert not win._select_errors_btn.winfo_ismapped()
+            assert win._filter_chips["errors"]._count == 0
 
             bad_item = next(i for i in win._all_items if i.filename == "IMG_E1.JPG")
             ok_item = next(i for i in win._all_items if i.filename == "IMG_E2.JPG")
@@ -536,13 +542,13 @@ def test_ui_copy_error_badge_filter_and_retry_clear(tmp_path: Path, monkeypatch:
 
             win._sync_card_visual(win._cards[bad_item.uid])
             win._update_counters()
+            win.update()
             assert win._cards[bad_item.uid].err_badge.winfo_manager() == "place"
-            assert str(win._select_errors_btn.cget("state")) == "normal"
-            assert "1" in win._select_errors_btn.cget("text")
+            assert win._select_errors_btn.winfo_ismapped()
+            assert "1" in win._select_errors_btn._text
 
             # Even if filtered to videos where nothing matches, clicking Failed switches & selects failed item
-            win._filter_var.set("video")
-            win._apply_filters()
+            win._on_chip_selected("video")
             assert win._visible_items == []
             win._set_selection_mode("errors")
             assert win._filter_var.get() == "errors"
@@ -556,7 +562,7 @@ def test_ui_copy_error_badge_filter_and_retry_clear(tmp_path: Path, monkeypatch:
             win._sync_card_visual(win._cards[bad_item.uid])
             win._update_counters()
             assert win._cards[bad_item.uid].err_badge.winfo_manager() == ""
-            assert str(win._select_errors_btn.cget("state")) == "disabled"
+            assert not win._select_errors_btn.winfo_ismapped()
         except Exception as exc:
             errors.append(str(exc))
         finally:
@@ -982,31 +988,24 @@ def test_settings_about_check_updates_flows(
 
     try:
         dlg = SettingsDialog(parent=root, config=cfg, history=history, on_changed=lambda: None)
-        dlg._notebook.select(2)
+        dlg._select_page("about")
         dlg.update()
 
         assert dlg._check_updates_btn.winfo_exists()
-        assert dlg._check_updates_btn.cget("text") == "Проверить обновления"
-        assert dlg._check_updates_btn.pack_info()["side"] == "right"
+        assert dlg._check_updates_btn._text == "Проверить обновления"
         assert dlg._version_history_btn.winfo_exists()
-        assert dlg._version_history_btn.cget("text") == "История версий"
-        assert dlg._version_history_btn.winfo_rootx() < dlg._check_updates_btn.winfo_rootx()
+        assert dlg._version_history_btn._text == "История версий"
+        assert dlg._check_updates_btn.winfo_rootx() < dlg._version_history_btn.winfo_rootx()
 
         assert cfg.check_updates_on_startup is True
-        assert dlg._check_updates_startup_cb.pack_info()["side"] == "right"
-        assert dlg._check_updates_startup_lbl.pack_info()["side"] == "right"
-        assert dlg._check_updates_startup_lbl.cget("text") == "Проверять обновления при запуске"
-        assert (
-            dlg._check_updates_startup_lbl.winfo_x()
-            + dlg._check_updates_startup_lbl.winfo_width()
-            <= dlg._check_updates_startup_cb.winfo_x() + 2
-        )
-        assert dlg._check_updates_startup_cb.winfo_rooty() > dlg._check_updates_btn.winfo_rooty()
+        assert dlg._upd_switch._text_lbl is not None
+        assert dlg._upd_switch._text_lbl.cget("text") == "Проверять обновления при запуске"
+        assert dlg._upd_switch._switch_lbl.winfo_rooty() > dlg._check_updates_btn.winfo_rooty()
         assert dlg._check_updates_startup_var.get() is True
-        dlg._check_updates_startup_cb.invoke()
+        dlg._upd_switch.invoke()
         assert cfg.check_updates_on_startup is False
         assert AppConfig.load().check_updates_on_startup is False
-        dlg._check_updates_startup_cb.invoke()
+        dlg._upd_switch.invoke()
         assert cfg.check_updates_on_startup is True
         assert AppConfig.load().check_updates_on_startup is True
 
@@ -1456,18 +1455,20 @@ def test_duplicate_cards_display_recorded_db_dest_instead_of_template(
         assert c1.subfolder_lbl.cget("text") == "2026/OldSubfolder/"
         assert c1.new_name_lbl.cget("text") == "→ Renamed_From_DB.JPG"
 
-        # Focusing duplicate shows recorded full path in bottom bar
+        # Focusing duplicate shows recorded full path in bottom bar tooltip & preview
         win._on_card_click(by_name["IMG_3001.JPG"], SimpleNamespace(state=0))
-        assert win._dest_preview_var.get() == f"→ {recorded_p1}"
+        assert win._dest_preview_full == f"→ {recorded_p1}"
+        assert win._dest_preview_tip._text == str(recorded_p1)
 
         # Non-duplicate card still shows current template preview
         assert c2.subfolder_lbl.cget("text").startswith("CurrentTemplate/")
         assert c2.new_name_lbl.cget("text") == "→ Current_IMG_3002.JPG"
 
-        # When photo_dest_dir points elsewhere, duplicate outside base_dir shows full parent directory
+        # When photo_dest_dir points elsewhere, duplicate outside base_dir shows full parent directory (ellipsized in card)
         cfg.photo_dest_dir = str(other_root)
         win._refresh_card_new_names()
-        assert c1.subfolder_lbl.cget("text") == f"{recorded_p1.parent}/"
+        assert win._format_card_subfolder(by_name["IMG_3001.JPG"], 1) == f"{recorded_p1.parent}/"
+        assert c1.subfolder_lbl.cget("text").endswith("OldSubfolder/")
 
         # Marking second card downloaded updates its card immediately to computed template DB dest
         cfg.photo_dest_dir = str(dest_root)
@@ -1527,20 +1528,17 @@ def test_toolbar_split_unmark_and_card_context_menu(
         win.update()
 
         # 1) Verify toolbar geometry:
-        #    - left selection row 1 vs Errors button below it on left
-        #    - right action buttons order: Mark -> Unmark -> Import
-        #    - Re-import checkbox below right buttons and right-aligned
-        assert win._mark_dup_btn.cget("text") == "Отметить скачанными"
-        assert win._unmark_dup_btn.cget("text") == "Снять отметку"
+        #    - top selection bar holds quick filter chips + selection actions above grid
+        #    - bottom action dock holds Re-import switch + Mark + Unmark + Import in order
+        assert win._mark_dup_btn._text == "Пометить"
+        assert win._unmark_dup_btn._text == "Снять"
         assert (
-            win._mark_dup_btn.winfo_rootx()
+            win._reimport_switch.winfo_rootx()
+            < win._mark_dup_btn.winfo_rootx()
             < win._unmark_dup_btn.winfo_rootx()
             < win._import_btn.winfo_rootx()
         )
-        assert win._select_errors_btn.winfo_rooty() > win._mark_dup_btn.winfo_rooty() - 5
-        # Errors button sits strictly under selection buttons on the left
-        assert win._select_errors_btn.winfo_rootx() < win._mark_dup_btn.winfo_rootx()
-        assert win._reimport_chk.winfo_rooty() > win._import_btn.winfo_rooty()
+        assert win._chips_row.winfo_rooty() < win._import_btn.winfo_rooty()
 
         by_name = {it.filename: it for it in win._all_items}
         item1 = by_name["IMG_4001.JPG"]
@@ -1548,7 +1546,7 @@ def test_toolbar_split_unmark_and_card_context_menu(
 
         # 2) Right-click context menu on unselected card 2 -> Mark as downloaded
         win._set_selection_mode("none")
-        assert str(win._unmark_dup_btn.cget("state")) == "disabled"
+        assert win._unmark_dup_btn._disabled is True
         win.update()
 
         monkeypatch.setattr(window_mod.messagebox, "askyesno", lambda *_a, **_kw: True)
@@ -1586,12 +1584,12 @@ def test_toolbar_split_unmark_and_card_context_menu(
         assert history.count() == 1
         item1.selected = True
         win._update_counters()
-        assert str(win._unmark_dup_btn.cget("state")) == "normal"
+        assert win._unmark_dup_btn._disabled is False
         win._on_unmark_downloaded_clicked()
         assert item1.is_duplicate is False
         assert item1.duplicate_dest == ""
         assert history.count() == 0
-        assert str(win._unmark_dup_btn.cget("state")) == "disabled"
+        assert win._unmark_dup_btn._disabled is True
     finally:
         win._on_close()
         exiftool.close()
@@ -1682,26 +1680,25 @@ def test_missing_destination_badge_and_selection_button(
         assert c_missing.missing_badge.place_info()["anchor"] == "sw"
         assert c_missing.missing_badge.winfo_rootx() < c_missing.dup_badge.winfo_rootx()
 
-        # Toolbar Missing button sits next to Errors button and shows count
-        assert win._select_missing_btn.winfo_rootx() > win._select_errors_btn.winfo_rootx()
-        assert win._select_missing_btn.cget("text") == "Отсутствующие (1)"
-        assert str(win._select_missing_btn.cget("state")) == "normal"
+        # Toolbar Missing button & FilterChip show count
+        assert win._filter_chips["missing"]._count == 1
+        assert win._select_missing_btn._text == "Отсутствующие (1)"
+        assert win._select_missing_btn._disabled is False
+        assert win._select_missing_btn.winfo_ismapped()
 
         # Clicking Missing selects only missing items (even if filter was switched to "new")
-        win._filter_var.set("new")
-        win._apply_filters()
+        win._on_chip_selected("new")
         win._select_missing_btn.invoke()
-        assert win._filter_var.get() == "all"
+        assert win._filter_var.get() == "missing"
         assert by_name["IMG_5001.JPG"].selected is False
         assert by_name["IMG_5002.JPG"].selected is True
 
-        # Unmarking clears yellow badge and disables Missing button
+        # Unmarking clears yellow badge and hides Missing button
         win._apply_unmark_downloaded([by_name["IMG_5002.JPG"]])
         win.update()
         c_missing = win._cards[by_name["IMG_5002.JPG"].uid]
         assert c_missing.missing_badge.winfo_ismapped() == 0
-        assert str(win._select_missing_btn.cget("state")) == "disabled"
-        assert win._select_missing_btn.cget("text") == "Отсутствующие"
+        assert not win._select_missing_btn.winfo_ismapped()
     finally:
         win._on_close()
         exiftool.close()
@@ -1742,22 +1739,27 @@ def test_sidebar_photo_prefix_wraplength_and_sash_persistence(tmp_path: Path, mo
             time.sleep(0.02)
         win.update()
 
-        summary = win._dest_summary_var.get()
-        assert summary.startswith(f"Фото: {photo_dir}\nВидео: {video_dir}")
+        assert win._dest_photo_tag.cget("text") == "Фото"
+        assert win._dest_video_tag.cget("text") == "Видео"
+        assert win._dest_video_row.winfo_ismapped()
+        assert win._dest_tip._text == f"Фото: {photo_dir}\nВидео: {video_dir}"
 
-        # Verify without separate video folder the Фото: prefix stays present
+        # Verify without separate video folder the Фото tag stays present and video row hides
         cfg.separate_video_dir = False
         win._update_dest_summary()
-        assert win._dest_summary_var.get() == f"Фото: {photo_dir}"
+        assert win._dest_photo_tag.cget("text") == "Фото"
+        assert not win._dest_video_row.winfo_ismapped()
+        assert win._dest_tip._text == f"Фото: {photo_dir}"
         cfg.separate_video_dir = True
         win._update_dest_summary()
 
-        initial_wrap = int(win._sum_dest_lbl.cget("wraplength"))
+        assert win._no_devices_lbl is not None
+        initial_wrap = int(win._no_devices_lbl.cget("wraplength"))
         # Drag/move sash wider to 440px and verify wraplength grows dynamically and sash persists
         win._paned.sashpos(0, 440)
         win.update()
         win.update_idletasks()
-        wider_wrap = int(win._sum_dest_lbl.cget("wraplength"))
+        wider_wrap = int(win._no_devices_lbl.cget("wraplength"))
         assert wider_wrap > initial_wrap + 100
         assert wider_wrap >= 380
 
@@ -1784,7 +1786,8 @@ def test_sidebar_photo_prefix_wraplength_and_sash_persistence(tmp_path: Path, mo
             time.sleep(0.02)
         win2.update()
         assert abs(win2._paned.sashpos(0) - 440) <= 2
-        assert int(win2._sum_dest_lbl.cget("wraplength")) >= 380
+        assert win2._no_devices_lbl is not None
+        assert int(win2._no_devices_lbl.cget("wraplength")) >= 380
     finally:
         if not win2._closing:
             win2._on_close()
@@ -1923,11 +1926,11 @@ def test_hidpi_scaling_scales_main_window_cards_and_dialogs(
     )
     try:
         assert theme_mod.get_ui_scale() == 1.5
-        assert win._card_width == 273
-        assert win._card_height == 345
-        assert win._thumb_w == 252
-        assert win._thumb_h == 183
-        assert win._desired_sidebar_width() == 412 or win._desired_sidebar_width() == 413
+        assert win._card_width == 258
+        assert win._card_height == 324
+        assert win._thumb_w == 237
+        assert win._thumb_h == 171
+        assert win._desired_sidebar_width() == 372
 
         import time
 
@@ -2137,5 +2140,14 @@ def test_directory_picker_remembers_size_and_position(
                 )
                 == str(tmp_path / "PickedWin")
             )
+
+        # 4) Verify pil_image_to_tk falls back cleanly to PNG PhotoImage without PIL.ImageTk
+        import sys
+        with monkeypatch.context() as mp:
+            mp.setitem(sys.modules, "PIL.ImageTk", None)
+            from PIL import Image as PILImage
+            im = PILImage.new("RGBA", (12, 12), (30, 120, 220, 200))
+            ph = theme_mod.pil_image_to_tk(im, master=root)
+            assert (ph.width(), ph.height()) == (12, 12)
     finally:
         root.destroy()

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import io
+import itertools
 import re
 import shutil
 import subprocess
@@ -16,6 +18,7 @@ from ..config import default_cache_dir
 from ..i18n import get_locale, tr_for
 
 if TYPE_CHECKING:
+    from PIL import Image
     from ..config import AppConfig
 
 # Font family resolution cached per Tk interpreter session.
@@ -171,7 +174,32 @@ GRAY_PALETTE: dict[str, str] = {
 from ..platform_utils import detect_linux_xft_dpi, get_windows_system_dpi
 
 _UI_SCALE: float = 1.0
-_TTK_INDICATOR_REFS: dict[str, list[object]] = {}
+_TTK_INDICATOR_REFS: dict[tuple[int, str], list[object]] = {}
+_INTERP_SEQ = itertools.count(1)
+
+
+def _interp_token(widget: tk.Misc | None) -> int:
+    """Return a unique monotonic ID for the current Tk root interpreter."""
+    root = widget._root() if (widget is not None and hasattr(widget, "_root")) else tk._default_root
+    if root is None:
+        return 0
+    tok = getattr(root, "_jpc_interp_token", None)
+    if tok is None:
+        tok = next(_INTERP_SEQ)
+        setattr(root, "_jpc_interp_token", tok)
+    return int(tok)
+
+
+def pil_image_to_tk(img: "Image.Image", *, master: tk.Misc | None = None) -> tk.PhotoImage:
+    """Convert a PIL Image to a Tkinter PhotoImage without requiring PIL.ImageTk."""
+    try:
+        from PIL import ImageTk
+
+        return ImageTk.PhotoImage(img, master=master)
+    except Exception:
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return tk.PhotoImage(data=buf.getvalue(), master=master)
 
 
 def get_ui_scale() -> float:
@@ -267,15 +295,17 @@ def _hex_rgba(hex_c: str, alpha: int = 255) -> tuple[int, int, int, int]:
 def _install_modern_ttk_indicators(style: ttk.Style, palette: dict[str, str]) -> None:
     """Replace ugly default clam checkbox/radio indicators with anti-aliased Pillow images."""
     try:
-        from PIL import Image, ImageDraw, ImageTk
+        from PIL import Image, ImageDraw
     except Exception:
         return
 
     px = scale_px(15)
     ss = 4
     s = px * ss
+    master = getattr(style, "master", None) or tk._default_root
+    interp_id = _interp_token(master)
 
-    def _mk_chk(checked: bool, disabled: bool = False) -> ImageTk.PhotoImage:
+    def _mk_chk(checked: bool, disabled: bool = False) -> tk.PhotoImage:
         img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
         pad = ss
@@ -300,9 +330,9 @@ def _install_modern_ttk_indicators(style: ttk.Style, palette: dict[str, str]) ->
                 outline=_hex_rgba(bd),
                 width=max(ss, int(ss * 1.4)),
             )
-        return ImageTk.PhotoImage(img.resize((px, px), Image.Resampling.LANCZOS))
+        return pil_image_to_tk(img.resize((px, px), Image.Resampling.LANCZOS), master=master)
 
-    def _mk_rad(selected: bool, disabled: bool = False) -> ImageTk.PhotoImage:
+    def _mk_rad(selected: bool, disabled: bool = False) -> tk.PhotoImage:
         img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
         pad = ss
@@ -321,12 +351,17 @@ def _install_modern_ttk_indicators(style: ttk.Style, palette: dict[str, str]) ->
                 outline=_hex_rgba(bd),
                 width=max(ss, int(ss * 1.4)),
             )
-        return ImageTk.PhotoImage(img.resize((px, px), Image.Resampling.LANCZOS))
+        return pil_image_to_tk(img.resize((px, px), Image.Resampling.LANCZOS), master=master)
 
     theme_key = _ACTIVE_THEME
+    cache_key = (interp_id, theme_key)
     chk_el = f"ModernCheck_{theme_key}"
     rad_el = f"ModernRadio_{theme_key}"
-    if theme_key not in _TTK_INDICATOR_REFS:
+    if cache_key not in _TTK_INDICATOR_REFS:
+        # Prune stale entries from previously destroyed Tk roots
+        stale = [k for k in _TTK_INDICATOR_REFS if k[0] != interp_id]
+        for k in stale:
+            _TTK_INDICATOR_REFS.pop(k, None)
         chk_off = _mk_chk(False)
         chk_on = _mk_chk(True)
         chk_off_d = _mk_chk(False, True)
@@ -335,7 +370,7 @@ def _install_modern_ttk_indicators(style: ttk.Style, palette: dict[str, str]) ->
         rad_on = _mk_rad(True)
         rad_off_d = _mk_rad(False, True)
         rad_on_d = _mk_rad(True, True)
-        _TTK_INDICATOR_REFS[theme_key] = [chk_off, chk_on, chk_off_d, chk_on_d, rad_off, rad_on, rad_off_d, rad_on_d]
+        _TTK_INDICATOR_REFS[cache_key] = [chk_off, chk_on, chk_off_d, chk_on_d, rad_off, rad_on, rad_off_d, rad_on_d]
         try:
             style.element_create(
                 chk_el,

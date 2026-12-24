@@ -11,7 +11,15 @@ from pathlib import Path
 from tkinter import filedialog, ttk
 from typing import Callable, Literal
 
-from .. import APP_AUTHOR, APP_EMAIL, APP_LICENSE, APP_NAME, APP_REPO_URL, __version__
+from .. import (
+    APP_AUTHOR,
+    APP_COAUTHORS,
+    APP_EMAIL,
+    APP_LICENSE,
+    APP_NAME,
+    APP_REPO_URL,
+    __version__,
+)
 from ..config import AppConfig
 from ..devices import format_bytes
 from ..history import HistoryDB
@@ -297,6 +305,7 @@ class SettingsDialog(tk.Toplevel):
                 pass
             self._update_poll_after_id = None
         self._geom_tracker.save_now()
+        self._geom_tracker.dispose()
         self._restore_empty_dest_dirs()
         self._close_tag_popup()
         self.destroy()
@@ -1201,6 +1210,7 @@ class SettingsDialog(tk.Toplevel):
             command=self._on_check_updates_startup_toggled,
         )
         upd_sw.pack(fill="x")
+        self._upd_switch = upd_sw
         self._switches.append(upd_sw)
 
         # Author & Repo card
@@ -1220,29 +1230,34 @@ class SettingsDialog(tk.Toplevel):
         self._about_author_lbl.grid(row=0, column=1, sticky="w", pady=scale_px(5))
         self._card_labels.append((self._about_author_lbl, "text"))
 
-        _info_lbl(tr("settings.about.email"), 1)
+        _info_lbl(tr("settings.about.coauthors"), 1)
+        self._about_coauthors_lbl = tk.Label(grid, text=APP_COAUTHORS, font=ui_font(9), anchor="w", background=PALETTE["surface"], foreground=PALETTE["text"])
+        self._about_coauthors_lbl.grid(row=1, column=1, sticky="w", pady=scale_px(5))
+        self._card_labels.append((self._about_coauthors_lbl, "text"))
+
+        _info_lbl(tr("settings.about.email"), 2)
         self._about_email_lbl = tk.Label(grid, text=APP_EMAIL, font=ui_font(9, "underline"), anchor="w", cursor="hand2", background=PALETTE["surface"], foreground=PALETTE["accent_text"])
-        self._about_email_lbl.grid(row=1, column=1, sticky="w", pady=scale_px(5))
+        self._about_email_lbl.grid(row=2, column=1, sticky="w", pady=scale_px(5))
         self._about_email_lbl.bind("<Button-1>", lambda _e: webbrowser.open(f"mailto:{APP_EMAIL}"))
         ToolTip(self._about_email_lbl, tr("settings.about.email_tooltip"))
         self._link_labels.append(self._about_email_lbl)
         cp_btn = IconButton(grid, text=tr("common.copy"), icon="copy", variant="surface", padx=8, pady=3, bg=PALETTE["surface"], command=lambda: self._copy_text(APP_EMAIL))
-        cp_btn.grid(row=1, column=2, padx=(scale_px(8), 0), pady=scale_px(4))
+        cp_btn.grid(row=2, column=2, padx=(scale_px(8), 0), pady=scale_px(4))
         self._action_buttons.append(cp_btn)
 
-        _info_lbl(tr("settings.about.github"), 2)
+        _info_lbl(tr("settings.about.github"), 3)
         self._about_repo_lbl = tk.Label(grid, text=APP_REPO_URL, font=ui_font(9, "underline"), anchor="w", cursor="hand2", background=PALETTE["surface"], foreground=PALETTE["accent_text"])
-        self._about_repo_lbl.grid(row=2, column=1, sticky="w", pady=scale_px(5))
+        self._about_repo_lbl.grid(row=3, column=1, sticky="w", pady=scale_px(5))
         self._about_repo_lbl.bind("<Button-1>", lambda _e: webbrowser.open(APP_REPO_URL))
         ToolTip(self._about_repo_lbl, tr("settings.about.repo_tooltip"))
         self._link_labels.append(self._about_repo_lbl)
         op_btn = IconButton(grid, text=tr("common.open"), icon="open", variant="surface", padx=8, pady=3, bg=PALETTE["surface"], command=lambda: webbrowser.open(APP_REPO_URL))
-        op_btn.grid(row=2, column=2, padx=(scale_px(8), 0), pady=scale_px(4))
+        op_btn.grid(row=3, column=2, padx=(scale_px(8), 0), pady=scale_px(4))
         self._action_buttons.append(op_btn)
 
-        _info_lbl(tr("settings.about.license"), 3)
+        _info_lbl(tr("settings.about.license"), 4)
         self._about_license_lbl = tk.Label(grid, text=APP_LICENSE, font=ui_font(9), anchor="w", background=PALETTE["surface"], foreground=PALETTE["text"])
-        self._about_license_lbl.grid(row=3, column=1, sticky="w", pady=scale_px(5))
+        self._about_license_lbl.grid(row=4, column=1, sticky="w", pady=scale_px(5))
         self._card_labels.append((self._about_license_lbl, "text"))
 
     # ------------------------------------------------------------------ Live Theme Refresh

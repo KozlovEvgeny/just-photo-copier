@@ -264,6 +264,8 @@ class HelpDialog(tk.Toplevel):
                 pass
             self._grab_after_id = None
         self.save_geometry()
+        if self._geom_tracker is not None:
+            self._geom_tracker.dispose()
         restore = self._restore_grab_target
         try:
             self.grab_release()
