@@ -11,6 +11,7 @@ from ..help_content import HelpSection, get_help_sections
 from ..i18n import get_locale, tr_for
 from .theme import (
     PALETTE,
+    ToolTip,
     WindowGeometryTracker,
     apply_saved_window_geometry,
     apply_windows_titlebar_theme,
@@ -129,6 +130,7 @@ class HelpDialog(tk.Toplevel):
             command=self._close,
         )
         self._close_btn.pack(side="right")
+        ToolTip(self._close_btn, tr_for(self._lang, "common.close_tip"))
 
         paned = ttk.Panedwindow(self._outer, orient="horizontal")
         paned.pack(fill="both", expand=True)

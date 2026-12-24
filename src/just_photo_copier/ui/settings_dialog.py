@@ -417,6 +417,7 @@ class SettingsDialog(tk.Toplevel):
             icon="help",
             variant="ghost",
             bg=PALETTE["surface"],
+            tooltip=tr_for(self._session_lang, "main.help.tip"),
             command=self._on_help_clicked,
         )
         help_btn.pack(side="left")
@@ -430,6 +431,7 @@ class SettingsDialog(tk.Toplevel):
             padx=18,
             pady=6,
             bg=PALETTE["surface"],
+            tooltip=tr("common.close_tip"),
             command=self._close,
         )
         self._close_btn.pack(side="right")
@@ -561,6 +563,7 @@ class SettingsDialog(tk.Toplevel):
             text=tr("common.choose_ellipsis"),
             icon="folder",
             variant="subtle",
+            tooltip=tr("settings.dest.choose_photo_tip"),
             padx=10,
             pady=5,
             command=self._on_pick_photo_dir,
@@ -609,6 +612,7 @@ class SettingsDialog(tk.Toplevel):
             text=tr("common.choose_ellipsis"),
             icon="folder",
             variant="subtle",
+            tooltip=tr("settings.dest.choose_video_tip"),
             padx=10,
             pady=5,
             command=self._on_pick_video_dir,
@@ -1074,32 +1078,32 @@ class SettingsDialog(tk.Toplevel):
             tr_for(self._session_lang, "settings.storage.subtitle"),
         )
 
-        def _row(card: tk.Frame, var: tk.StringVar, btn_text: str, cmd: Callable[[], None]) -> None:
+        def _row(card: tk.Frame, var: tk.StringVar, btn_text: str, cmd: Callable[[], None], tip: str = "") -> None:
             r = tk.Frame(card, background=PALETTE["surface"])
             r.pack(fill="x")
             self._surface_frames.append(r)
             lbl = tk.Label(r, textvariable=var, font=ui_font(9), anchor="w", background=PALETTE["surface"], foreground=PALETTE["text"])
             lbl.pack(side="left", fill="x", expand=True)
             self._card_labels.append((lbl, "text"))
-            btn = IconButton(r, text=btn_text, variant="danger", padx=12, pady=5, bg=PALETTE["surface"], command=cmd)
+            btn = IconButton(r, text=btn_text, variant="danger", tooltip=tip, padx=12, pady=5, bg=PALETTE["surface"], command=cmd)
             btn.pack(side="right", padx=(scale_px(10), 0))
             self._action_buttons.append(btn)
 
         # History
         h_card = self._make_card(body, title=tr("settings.history.frame"))
         self._history_count_var = tk.StringVar(value=tr("settings.history.count", count=self._history.count()))
-        _row(h_card, self._history_count_var, tr("settings.history.clear_btn"), self._on_clear_history_clicked)
+        _row(h_card, self._history_count_var, tr("settings.history.clear_btn"), self._on_clear_history_clicked, tr("settings.history.clear_tip"))
 
         # Custom Labels
         l_card = self._make_card(body, title=tr("settings.labels.frame"))
         self._labels_count_var = tk.StringVar(value=tr("settings.labels.count", count=len(self._config.custom_label_history)))
-        _row(l_card, self._labels_count_var, tr("settings.labels.clear_btn"), self._on_clear_labels_clicked)
+        _row(l_card, self._labels_count_var, tr("settings.labels.clear_btn"), self._on_clear_labels_clicked, tr("settings.labels.clear_tip"))
 
         # Thumbnail cache
         t_card = self._make_card(body, title=tr("settings.thumb_cache.frame"))
         self._thumb_cache_var = tk.StringVar(value="")
         self._refresh_thumb_cache_label()
-        _row(t_card, self._thumb_cache_var, tr("settings.thumb_cache.clear_btn"), self._on_clear_thumb_cache_clicked)
+        _row(t_card, self._thumb_cache_var, tr("settings.thumb_cache.clear_btn"), self._on_clear_thumb_cache_clicked, tr("settings.thumb_cache.clear_tip"))
 
         # Backup & Reset
         b_card = self._make_card(body, title=tr("settings.backup.frame"))
@@ -1107,15 +1111,15 @@ class SettingsDialog(tk.Toplevel):
         brow.pack(fill="x")
         self._surface_frames.append(brow)
 
-        exp_btn = IconButton(brow, text=tr("settings.backup.export_btn"), variant="subtle", padx=12, pady=5, bg=PALETTE["surface"], command=self._on_export_settings_clicked)
+        exp_btn = IconButton(brow, text=tr("settings.backup.export_btn"), variant="subtle", tooltip=tr("settings.backup.export_tip"), padx=12, pady=5, bg=PALETTE["surface"], command=self._on_export_settings_clicked)
         exp_btn.pack(side="left", padx=(0, scale_px(8)))
         self._action_buttons.append(exp_btn)
 
-        imp_btn = IconButton(brow, text=tr("settings.backup.import_btn"), variant="subtle", padx=12, pady=5, bg=PALETTE["surface"], command=self._on_import_settings_clicked)
+        imp_btn = IconButton(brow, text=tr("settings.backup.import_btn"), variant="subtle", tooltip=tr("settings.backup.import_tip"), padx=12, pady=5, bg=PALETTE["surface"], command=self._on_import_settings_clicked)
         imp_btn.pack(side="left")
         self._action_buttons.append(imp_btn)
 
-        rst_btn = IconButton(brow, text=tr("settings.backup.reset_btn"), variant="danger", padx=12, pady=5, bg=PALETTE["surface"], command=self._on_reset_settings_clicked)
+        rst_btn = IconButton(brow, text=tr("settings.backup.reset_btn"), variant="danger", tooltip=tr("settings.backup.reset_tip"), padx=12, pady=5, bg=PALETTE["surface"], command=self._on_reset_settings_clicked)
         rst_btn.pack(side="right")
         self._action_buttons.append(rst_btn)
 
@@ -1179,6 +1183,7 @@ class SettingsDialog(tk.Toplevel):
             btn_r,
             text=tr_for(self._session_lang, "settings.about.check_updates_btn"),
             variant="subtle",
+            tooltip=tr_for(self._session_lang, "settings.about.check_updates_tip"),
             padx=12,
             pady=5,
             bg=PALETTE["surface"],
@@ -1191,6 +1196,7 @@ class SettingsDialog(tk.Toplevel):
             btn_r,
             text=tr_for(self._session_lang, "settings.about.version_history_btn"),
             variant="surface",
+            tooltip=tr_for(self._session_lang, "settings.about.version_history_tip"),
             padx=12,
             pady=5,
             bg=PALETTE["surface"],
@@ -1241,7 +1247,7 @@ class SettingsDialog(tk.Toplevel):
         self._about_email_lbl.bind("<Button-1>", lambda _e: webbrowser.open(f"mailto:{APP_EMAIL}"))
         ToolTip(self._about_email_lbl, tr("settings.about.email_tooltip"))
         self._link_labels.append(self._about_email_lbl)
-        cp_btn = IconButton(grid, text=tr("common.copy"), icon="copy", variant="surface", padx=8, pady=3, bg=PALETTE["surface"], command=lambda: self._copy_text(APP_EMAIL))
+        cp_btn = IconButton(grid, text=tr("common.copy"), icon="copy", variant="surface", tooltip=tr("settings.about.email_tooltip"), padx=8, pady=3, bg=PALETTE["surface"], command=lambda: self._copy_text(APP_EMAIL))
         cp_btn.grid(row=2, column=2, padx=(scale_px(8), 0), pady=scale_px(4))
         self._action_buttons.append(cp_btn)
 
@@ -1251,7 +1257,7 @@ class SettingsDialog(tk.Toplevel):
         self._about_repo_lbl.bind("<Button-1>", lambda _e: webbrowser.open(APP_REPO_URL))
         ToolTip(self._about_repo_lbl, tr("settings.about.repo_tooltip"))
         self._link_labels.append(self._about_repo_lbl)
-        op_btn = IconButton(grid, text=tr("common.open"), icon="open", variant="surface", padx=8, pady=3, bg=PALETTE["surface"], command=lambda: webbrowser.open(APP_REPO_URL))
+        op_btn = IconButton(grid, text=tr("common.open"), icon="open", variant="surface", tooltip=tr("settings.about.repo_tooltip"), padx=8, pady=3, bg=PALETTE["surface"], command=lambda: webbrowser.open(APP_REPO_URL))
         op_btn.grid(row=3, column=2, padx=(scale_px(8), 0), pady=scale_px(4))
         self._action_buttons.append(op_btn)
 

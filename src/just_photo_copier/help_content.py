@@ -27,8 +27,8 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "and EXIF metadata.\n\n"
                 "Basic workflow:\n"
                 "• Connect a memory card, camera, or phone (or click Choose folder to import on the left).\n"
-                "• Review scanned thumbnails and use New / All / Clear or click cards to choose files.\n"
-                "• Check the Destination Folder shown on the left with explicit Photos: / Videos: paths (drag the panel divider to widen it—text wrapping adjusts and layout is remembered; click Choose destination folder or Settings to customize paths).\n"
+                "• Review scanned thumbnails (new files are selected automatically when opening a source) and use the Select dropdown or click cards to adjust selection.\n"
+                "• Check the Destination Folder shown on the left with explicit Photos: / Videos: paths (drag the panel divider to widen it—text wrapping adjusts and layout is remembered; click the Settings/Open icons to manage paths).\n"
                 "• Click Import — files are copied atomically, checked for integrity, and recorded in history."
             ),
         ),
@@ -63,8 +63,10 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Shift + Click: selects a contiguous range from the anchor to the clicked card.\n"
                 "• Ctrl + Shift + Click: adds a range to the current selection.\n"
                 "• Ctrl + A (Cmd + A on macOS): selects all currently visible cards.\n"
-                "• Toolbar buttons: New selects non-duplicate items, All selects visible items, Clear deselects visible items, "
-                "and Failed (N) selects items whose previous copy failed."
+                "• Selection dropdown & actions: the Select dropdown (All, New, Missing, Clear selection) toggles visible items "
+                "(opening a new source resets filters and auto-selects all new files), Failed (N) selects failed copies, "
+                "all interactive controls show hover tooltips after 840 ms inside screen bounds, and the global bottom status bar "
+                "displays the app name & version on the left with right-aligned item details or selection hints on the right."
             ),
         ),
         HelpSection(
@@ -94,13 +96,13 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "and throttled two-row status updates showing progress bar, copied/total count, speed, and ETA.\n"
                 "• Duplicate database (SQLite): every imported file's size, quick hash, and full BLAKE2b hash are stored. "
                 "On future scans, already-imported items show a green Downloaded badge (plus a yellow Missing warning badge if the file is no longer present at its saved destination path) and are unchecked automatically.\n"
-                "• Mark downloaded & Unmark: Mark downloaded records selected items in history using current naming templates without copying files; "
-                "Unmark removes selected items from history so they return to New state. Both actions are also available in the thumbnail right-click menu. "
-                "Click Missing next to Failed to quickly select downloaded items that are missing on disk.\n"
-                "• Re-import checkbox: temporarily allows copying items already marked as Downloaded.\n"
+                "• Mark downloaded & Unmark: use the two accent icon buttons next to Import (download + checked box to mark selected files downloaded in history without copying, "
+                "or download + empty box to remove them from history back to New). Both actions are also available in the thumbnail right-click menu; "
+                "choose Missing in the Select dropdown (or click the Missing filter chip) to quickly locate downloaded items that are missing on disk.\n"
+                "• Re-import toggle: compact switch next to the action buttons temporarily allowing re-import of files already marked Downloaded.\n"
                 "• Filename collisions: if a different file with the same name already exists in the destination, "
-                "choose Rename (_1, _2), Skip, or Overwrite in Settings → Import & Duplicates.\n"
-                "• Thumbnail cache: Settings → Import & Duplicates shows how many thumbnails and bytes are cached on disk "
+                "choose Rename (_1, _2), Skip, or Overwrite in Settings → Import Rules.\n"
+                "• Thumbnail cache: Settings → Data & Storage shows how many thumbnails and bytes are cached on disk "
                 "and lets you clear them anytime; clearing the import history also offers to clear the thumbnail cache."
             ),
         ),
@@ -116,7 +118,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "an Android MTP setting that transcodes media on the fly.\n"
                 "• Failed copy handling: if any copy or verification fails, corrupted .part files are deleted, the card "
                 "keeps a red Error badge with tooltip and status bar details, and stays unmarked as Downloaded.\n"
-                "• Retry workflow: click Failed (N) in the toolbar (or the Copy errors sidebar filter) to select all "
+                "• Retry workflow: click Failed (N) or the Failed filter chip in the toolbar to select all "
                 "failed items and click Import again. When retry succeeds, the Error mark is removed automatically."
             ),
         ),
@@ -125,12 +127,11 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "7. Appearance, Languages & Settings Backup",
             (
                 "Under Settings → About you can customize and back up the app:\n"
-                "• Light / Dark / Gray theme & HiDPI: choose Light, Dark, or Gray in Settings → About; on Windows and Linux HiDPI displays, fonts, cards, and thumbnails scale crisply to your screen DPI.\n"
-                "• Interface language: supports English (default), Français, Deutsch, Italiano, Español, and Русский. "
-                "Built-in Help always opens in the active interface language.\n"
-                "• Export / Import / Reset settings: save settings to JSON, transfer them to another computer, or restore "
+                "• Light / Dark / Gray theme, language & HiDPI: choose Light, Dark, or Gray cards and interface language under Settings → Appearance (English default, Français, Deutsch, Italiano, Español, Русский); on Windows and Linux HiDPI displays, fonts, cards, and thumbnails scale crisply to your screen DPI.\n"
+                "• Built-in Help: always opens in the active interface language.\n"
+                "• Export / Import / Reset settings: under Settings → Data & Storage, back up settings to JSON or restore "
                 "defaults without wiping your imported files history database (window and folder-chooser size, position, maximized state, and sidebar divider position are also saved automatically).\n"
-                "• Check for updates & Version history: click Version history to browse release changelogs up to the installed version, "
+                "• Check for updates & Version history: under Settings → About, click Version history to browse release changelogs up to the installed version, "
                 "or Check for updates (top-right of About) to check GitHub Releases manually, or keep Check for updates on startup enabled below it (enabled by default). When a newer release exists, "
                 "a changelog window displays release history with Update Now (downloads and installs the release archive automatically "
                 "while preserving settings, import history, thumbnail cache, and .venv, and blocks overwriting dirty Git checkouts) "
@@ -148,7 +149,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "smartphones ou dossiers locaux en les classant automatiquement par date et métadonnées EXIF.\n\n"
                 "Étapes de base :\n"
                 "• Connectez une carte mémoire, un appareil photo ou un téléphone (ou cliquez sur Choisir le dossier à importer).\n"
-                "• Parcourez les vignettes et utilisez Nouveaux / Tous / Aucun ou cliquez sur les cartes.\n"
+                "• Parcourez les vignettes (les nouveaux fichiers sont sélectionnés automatiquement à l’ouverture d’une source) et utilisez le menu Sélection ou un clic sur les cartes.\n"
                 "• Vérifiez le dossier cible affiché à gauche avec les préfixes Photos : / Vidéos : (déplacez le séparateur pour ajuster la largeur — le retour à la ligne s’adapte et la position est mémorisée).\n"
                 "• Cliquez sur Importer : les fichiers sont copiés atomiquement, vérifiés et enregistrés dans l’historique."
             ),
@@ -181,7 +182,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Maj + Clic : sélectionne une plage continue depuis l’ancre.\n"
                 "• Ctrl + Maj + Clic : ajoute une plage à la sélection existante.\n"
                 "• Ctrl + A (Cmd + A sur macOS) : sélectionne tous les éléments visibles.\n"
-                "• Barre d’actions : Nouveaux, Tous, Aucun et Échecs (N) pour re-sélectionner les copies échouées."
+                "• Menu Sélection & barre d’état : le menu Sélection (Tous, Nouveaux, Absents, Tout désélectionner) gère la sélection "
+                "(l’ouverture d’une nouvelle source réinitialise les filtres et coche les nouveaux fichiers), Échecs (N) sélectionne les copies échouées, "
+                "chaque contrôle dispose d’une infobulle adaptée aux bords de l’écran, et la barre d’état globale en bas affiche nom/version à gauche et détails/raccourcis à droite."
             ),
         ),
         HelpSection(
@@ -210,7 +213,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Historique SQLite : la taille, l’empreinte rapide et le hachage BLAKE2b sont enregistrés pour éviter les "
                 "doublons (badge vert « Importé », plus un badge jaune « Absent » si le fichier manque au chemin enregistré).\n"
                 "• Marquer importés, Retirer la marque & Absents : Marquer importés enregistre la sélection dans l’historique selon les modèles actifs sans copier ; "
-                "Retirer la marque supprime l’entrée de l’historique. Les deux actions sont aussi accessibles via le clic droit sur une vignette, et le bouton « Absents » sélectionne les fichiers introuvables.\n"
+                "Retirer la marque supprime l’entrée de l’historique. Les deux actions sont aussi accessibles via le clic droit sur une vignette, et le choix « Absents » du menu Sélection permet de sélectionner les fichiers introuvables.\n"
                 "• Réimporter : autorise temporairement la copie de fichiers déjà marqués « Importé ».\n"
                 "• Collisions de noms : Renommer (_1, _2), Ignorer ou Écraser dans Paramètres → Importation et doublons.\n"
                 "• Cache des vignettes : Paramètres → Importation et doublons affiche le nombre et la taille des vignettes "
@@ -235,7 +238,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "7. Thème, langues et sauvegarde des paramètres",
             (
                 "Dans Paramètres → À propos :\n"
-                "• Thème Clair / Sombre / Gris et HiDPI : sélectionnez Clair, Sombre ou Gris dans Paramètres → À propos ; l’interface s’adapte nettement à la mise à l’échelle DPI sous Windows et Linux.\n"
+                "• Thème Clair / Sombre / Gris, langue et HiDPI : choisissez Clair, Sombre ou Gris et la langue dans Paramètres → Apparence ; l’interface s’adapte nettement à la mise à l’échelle DPI sous Windows et Linux.\n"
                 "• Langue de l’interface : English (par défaut), Français, Deutsch, Italiano, Español, Русский. "
                 "Cette aide s’affiche toujours dans la langue active de la session.\n"
                 "• Exporter / Importer / Réinitialiser les paramètres : sauvegarde et restauration JSON sans effacer "
@@ -256,7 +259,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "oder lokalen Ordnern und sortiert sie automatisch nach Datum und EXIF-Daten.\n\n"
                 "Grundablauf:\n"
                 "• Speicherkarte, Kamera oder Smartphone anschließen (oder links Importordner wählen klicken).\n"
-                "• Vorschaukarten prüfen und über Neu / Alle / Keine oder per Klick auswählen.\n"
+                "• Vorschaukarten prüfen (neue Dateien werden beim Öffnen einer Quelle automatisch markiert) und über das Auswahl-Menü oder per Klick anpassen.\n"
                 "• Links den Zielordner mit den Präfixen Fotos: / Videos: prüfen (die Trennlinie lässt sich verschieben — Zeilenumbruch und Breite werden automatisch gespeichert).\n"
                 "• Auf Importieren klicken: Dateien werden atomar kopiert, geprüft und im Verlauf gespeichert."
             ),
@@ -288,7 +291,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Umschalt + Klick: wählt einen zusammenhängenden Bereich vom Anker bis zum Ziel.\n"
                 "• Strg + Umschalt + Klick: fügt einen Bereich zur aktuellen Auswahl hinzu.\n"
                 "• Strg + A (Cmd + A auf macOS): wählt alle sichtbaren Karten.\n"
-                "• Aktionsleiste: Neu, Alle, Keine sowie Fehlerhaft (N) zum gezielten Auswählen fehlgeschlagener Dateien."
+                "• Auswahl-Menü & globale Statusleiste: Über das Auswahl-Menü wählen Sie Alle, Neue, Fehlend oder Auswahl aufheben "
+                "(beim Öffnen einer neuen Quelle werden Filter zurückgesetzt und neue Dateien automatisch ausgewählt), Fehlerhaft (N) markiert fehlgeschlagene Dateien, "
+                "alle Steuerelemente bieten bildschirmbegrenzte Tooltips, und die untere Statusleiste zeigt links App-Name/Version sowie rechts Dateidetails bzw. Hinweise."
             ),
         ),
         HelpSection(
@@ -316,7 +321,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• SQLite-Verlauf: Dateigröße, Schnell-Hash und vollständiger BLAKE2b-Hash verhindern erneutes Kopieren "
                 "(grünes „Geladen“-Abzeichen, plus gelbes Warn-Abzeichen „Fehlt“, falls die Datei am Zielpfad nicht existiert).\n"
                 "• Als geladen markieren, Markierung aufheben & Fehlend: „Als geladen markieren“ trägt ausgewählte Dateien gemäß aktivem Template ohne Kopieren in den Verlauf ein; "
-                "„Markierung aufheben“ entfernt die Einträge wieder aus dem Verlauf (beides auch per Rechtsklick auf Miniaturen). „Fehlend“ wählt direkt alle Dateien mit gelber Warnmarke aus.\n"
+                "„Markierung aufheben“ entfernt die Einträge wieder aus dem Verlauf (beides auch per Rechtsklick auf Miniaturen). Über «Fehlend» im Menü Auswahl lassen sich Dateien mit gelber Warnmarke direkt auswählen.\n"
                 "• Erneut laden: erlaubt das erneute Importieren bereits markierter Dateien.\n"
                 "• Namenskonflikte: Umbenennen (_1, _2), Überspringen oder Überschreiben."
                 "\n• Miniaturansicht-Cache: unter Einstellungen → Import & Duplikate werden Anzahl und Größe "
@@ -342,7 +347,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "7. Design, Sprachen & Einstellungen sichern",
             (
                 "Unter Einstellungen → Über:\n"
-                "• Helles / Dunkles / Graues Design & HiDPI: Wählen Sie Hell, Dunkel oder Grau unter Einstellungen → Über; unter Windows und Linux skaliert die Oberfläche scharf mit der DPI-Einstellung.\n"
+                "• Helles / Dunkles / Graues Design, Sprache & HiDPI: Wählen Sie Hell, Dunkel oder Grau sowie die Sprache unter Einstellungen → Darstellung; unter Windows und Linux skaliert die Oberfläche scharf mit der DPI-Einstellung.\n"
                 "• Sprache: English (Standard), Français, Deutsch, Italiano, Español, Русский. Die integrierte Hilfe "
                 "öffnet sich immer in der aktuell laufenden Oberflächensprache.\n"
                 "• Export / Import / Zurücksetzen: sichert Einstellungen als JSON ohne den Importverlauf zu löschen (Fenstergröße, Position, Ordnerauswahl-Größe, Vollbildstatus und Trennlinienposition werden gespeichert).\n"
@@ -361,7 +366,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "locali organizzandoli automaticamente per data e metadati EXIF.\n\n"
                 "Flusso di base:\n"
                 "• Collega una scheda SD, fotocamera o smartphone (oppure clicca Scegli cartella da importare a sinistra).\n"
-                "• Controlla le miniature e seleziona i file con Nuovi / Tutti / Nessuno o cliccando le schede.\n"
+                "• Controlla le miniature (i nuovi file vengono selezionati automaticamente aprendo una sorgente) e usa il menu Selezione o clicca le schede.\n"
                 "• Controlla la cartella di destinazione a sinistra con i prefissi Foto: / Video: (puoi trascinare il divisore: il testo si adatta e la posizione viene salvata).\n"
                 "• Clicca Importa: i file vengono copiati in modo atomico, verificati e salvati nella cronologia."
             ),
@@ -393,7 +398,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Maiusc + Clic: seleziona un intervallo continuo dall’ancora.\n"
                 "• Ctrl + Maiusc + Clic: aggiunge l’intervallo alla selezione attuale.\n"
                 "• Ctrl + A (Cmd + A su macOS): seleziona tutti gli elementi visibili.\n"
-                "• Barra azioni: Nuovi, Tutti, Nessuno e Con errori (N) per selezionare rapidamente i file non riusciti."
+                "• Menu Selezione e barra di stato: scegli Tutti, Nuovi, Mancanti o Deseleziona tutto "
+                "(aprendo una nuova sorgente i filtri si azzerano e i nuovi file vengono selezionati), Con errori (N) seleziona i file non riusciti, "
+                "ogni controllo mostra suggerimenti al passaggio del mouse e la barra di stato globale in basso mostra nome/versione a sinistra e dettagli/scorciatoie a destra."
             ),
         ),
         HelpSection(
@@ -419,7 +426,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "su due righe, velocità e stima ETA.\n"
                 "• Cronologia SQLite: salva dimensione, hash rapido e BLAKE2b completo (badge verde «Scaricato» e avviso giallo «Mancante» se il file non è presente al percorso salvato).\n"
                 "• Segna scaricati, Rimuovi stato & Mancanti: «Segna scaricati» registra i file selezionati nella cronologia con i modelli attivi senza copiarli; "
-                "«Rimuovi stato» rimuove le voci dalla cronologia (anche da tasto destro). Il pulsante «Mancanti» seleziona subito tutti i file mancanti.\n"
+                "«Rimuovi stato» rimuove le voci dalla cronologia (anche da tasto destro). La voce «Mancanti» nel menu Selezione seleziona subito tutti i file mancanti.\n"
                 "• Re-importa: consente di copiare nuovamente file già segnati come scaricati.\n"
                 "• Conflitti di nome: Rinomina (_1, _2), Salta o Sovrascrivi.\n"
                 "• Cache miniature: Impostazioni → Importazione e duplicati mostra numero e dimensione delle miniature "
@@ -444,7 +451,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "7. Tema, lingua e backup impostazioni",
             (
                 "In Impostazioni → Informazioni:\n"
-                "• Tema Chiaro / Scuro / Grigio e HiDPI: scegli Chiaro, Scuro o Grigio in Impostazioni → Informazioni; su schermi HiDPI Windows e Linux testi, schede e miniature si adattano con nitidezza.\n"
+                "• Tema Chiaro / Scuro / Grigio, lingua e HiDPI: scegli Chiaro, Scuro o Grigio e la lingua in Impostazioni → Aspetto; su schermi HiDPI Windows e Linux testi, schede e miniature si adattano con nitidezza.\n"
                 "• Lingua: English (predefinita), Français, Deutsch, Italiano, Español, Русский. Questa guida si apre "
                 "sempre nella lingua attiva.\n"
                 "• Esporta / Importa / Ripristina impostazioni: gestisce il file JSON senza cancellare la cronologia SQLite (dimensioni e posizione delle finestre e del selettore cartelle, stato ingrandito e posizione del divisore vengono memorizzati).\n"
@@ -463,7 +470,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "carpetas locales, organizándolos automáticamente por fecha y metadatos EXIF.\n\n"
                 "Flujo básico:\n"
                 "• Conecta una tarjeta, cámara o teléfono (o pulsa Elegir carpeta a importar a la izquierda).\n"
-                "• Revisa las miniaturas y selecciona archivos con Nuevos / Todos / Ninguno o haciendo clic.\n"
+                "• Revisa las miniaturas (los archivos nuevos se seleccionan automáticamente al abrir una fuente) y usa el menú Selección o haz clic en las tarjetas.\n"
                 "• Comprueba la carpeta de destino a la izquierda con los prefijos Fotos: / Vídeos: (puedes mover el divisor: el ajuste de línea se adapta y la posición se guarda).\n"
                 "• Pulsa Importar: los archivos se copian de forma atómica, se verifican y se guardan en el historial."
             ),
@@ -495,7 +502,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Mayús + Clic: selecciona un rango continuo desde el ancla.\n"
                 "• Ctrl + Mayús + Clic: suma un rango a la selección actual.\n"
                 "• Ctrl + A (Cmd + A en macOS): selecciona todo lo visible.\n"
-                "• Barra de acciones: Nuevos, Todos, Ninguno y Fallidos (N) para seleccionar archivos con error."
+                "• Menú Selección y barra de estado: elige Todos, Nuevos, Faltantes o Quitar selección "
+                "(al abrir una fuente nueva se reinician filtros y se seleccionan los archivos nuevos), Fallidos (N) selecciona archivos con error, "
+                "todos los controles muestran ayuda flotante adaptada a los bordes de pantalla y la barra inferior muestra versión a la izquierda y detalles/atajos a la derecha."
             ),
         ),
         HelpSection(
@@ -521,7 +530,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "en dos filas, velocidad y ETA.\n"
                 "• Base de historial SQLite: guarda tamaño, hash rápido y BLAKE2b completo (etiqueta verde «Descargado» y aviso amarillo «Falta» si el archivo no existe en su ruta guardada).\n"
                 "• Marcar descargados, Desmarcar y Faltantes: «Marcar descargados» guarda la selección en el historial según las plantillas actuales sin copiar archivos; "
-                "«Desmarcar» elimina esos registros (también con clic derecho). El botón «Faltantes» selecciona todos los archivos marcados como ausentes.\n"
+                "«Desmarcar» elimina esos registros (también con clic derecho). La opción «Faltantes» del menú Selección selecciona todos los archivos marcados como ausentes.\n"
                 "• Reimportar: permite volver a copiar archivos ya descargados.\n"
                 "• Colisiones de nombre: Renombrar (_1, _2), Omitir o Sobrescribir.\n"
                 "• Caché de miniaturas: en Ajustes → Importación y duplicados se muestran la cantidad y el tamaño en disco "
@@ -546,7 +555,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "7. Apariencia, idioma y copia de ajustes",
             (
                 "En Ajustes → Acerca de:\n"
-                "• Tema Claro / Oscuro / Gris y HiDPI: elige Claro, Oscuro o Gris en Ajustes → Acerca de; en pantallas HiDPI de Windows y Linux la interfaz escala con nitidez al DPI del sistema.\n"
+                "• Tema Claro / Oscuro / Gris, idioma y HiDPI: elige Claro, Oscuro o Gris y el idioma en Ajustes → Apariencia; en pantallas HiDPI de Windows y Linux la interfaz escala con nitidez al DPI del sistema.\n"
                 "• Idioma: English (predeterminado), Français, Deutsch, Italiano, Español, Русский. Esta guía se abre "
                 "siempre en el idioma activo de la sesión.\n"
                 "• Exportar / Importar / Restablecer ajustes: respalda o restaura la configuración JSON sin borrar la "
@@ -566,9 +575,9 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "локальных папок, автоматически раскладывая их по датам и EXIF-метаданным.\n\n"
                 "Базовый порядок работы:\n"
                 "• Подключите карту памяти, камеру или телефон по USB (или нажмите «Выбрать папку для импорта» слева).\n"
-                "• Отметьте нужные файлы с помощью кнопок Новые / Все / Снять или кликом по карточкам.\n"
+                "• Отметьте нужные файлы через выпадающий список «Выделить файлы» (Все файлы, Новые файлы, Отсутствующие файлы, Снять выделение) или кликом по карточкам (при открытии нового источника все новые файлы выбираются автоматически).\n"
                 "• Проверьте папки назначения слева с явными префиксами Фото: / Видео: (перетащите разделитель панелей — перенос строк подстраивается под ширину, а позиция разделителя запоминается; или нажмите «Выбрать папку назначения»).\n"
-                "• Нажмите Импортировать — файлы копируются атомарно, проходят проверку целостности и заносятся в историю."
+                "• Нажмите Импорт — файлы копируются атомарно, проходят проверку целостности и заносятся в историю."
             ),
         ),
         HelpSection(
@@ -602,7 +611,8 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Shift + Клик: выделяет весь диапазон от опорного файла до нажатого.\n"
                 "• Ctrl + Shift + Клик: добавляет диапазон к уже выделенным файлам.\n"
                 "• Ctrl + A (Cmd + A на macOS): выделяет все отображаемые карточки.\n"
-                "• Панель действий: Новые, Все, Снять и С ошибкой (N) для быстрого выбора сбойных файлов."
+                "• Список «Выделить файлы»: пункты «Все файлы», «Новые файлы», «Отсутствующие файлы» и «Снять выделение» управляют выделением карточек (при открытии нового источника фильтры сбрасываются и автоматически выбираются все новые файлы), а «С ошибкой (N)» выделяет сбойные файлы.\n"
+                "• Строка состояния и подсказки: на всю ширину нижней границы окна выведена глобальная строка состояния (слева — название и версия программы, справа — подсказки выделения или составная сводка о выбранном файле), а при наведении на любой элемент управления появляется всплывающая подсказка в пределах экрана."
             ),
         ),
         HelpSection(
@@ -631,12 +641,13 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "а внизу отображаются двухстрочный прогресс-бар, число файлов, скорость и оставшееся время.\n"
                 "• База истории (SQLite): сохраняет размер, быстрый хеш и полный хеш BLAKE2b. При повторном сканировании "
                 "такие файлы отмечены зелёным бейджем «Скачан» (а если файл отсутствует по сохранённому пути на диске — также жёлтым предупреждением «Отсутствует») и сняты с выделения.\n"
-                "• Отметить скачанными, Снять отметку и Отсутствующие: кнопка «Отметить скачанными» вносит выбранные файлы в историю по текущему шаблону без копирования, "
-                "«Снять отметку» снимает статус «Скачан» и удаляет записи из базы (оба действия также доступны по ПКМ на миниатюре), "
-                "а кнопка «Отсутствующие» рядом с «С ошибкой» выделяет все файлы с жёлтой меткой «Отсутствует».\n"
-                "• Загружать повторно: временно разрешает импорт файлов, уже отмеченных как «Скачан».\n"
-                "• Совпадение имён: переименовать (_1, _2), пропустить или перезаписать.\n"
-                "• Кэш миниатюр: в разделе Настройки → Импорт и дубликаты отображается количество и объём сохранённых "
+                "• Отметить скачанными, Снять отметку и Отсутствующие: две акцентные кнопки-иконки слева от кнопки «Импорт» "
+                "(загрузка + отмеченный чекбокс — записать выбранные файлы в историю по текущему шаблону без копирования; "
+                "загрузка + пустой чекбокс — снять статус «Скачан» и удалить записи из базы; оба действия также доступны по ПКМ на миниатюре), "
+                "а пункт «Отсутствующие файлы» в списке «Выделить файлы» выделяет все файлы с жёлтой меткой «Отсутствует».\n"
+                "• Загружать повторно: компактный двухстрочный переключатель рядом с кнопками временно разрешает импорт файлов, уже отмеченных как «Скачан».\n"
+                "• Совпадение имён: переименовать (_1, _2), пропустить или перезаписать в Настройки → Правила импорта.\n"
+                "• Кэш миниатюр: в разделе Настройки → Данные и кэш отображается количество и объём сохранённых "
                 "миниатюр на диске с кнопкой очистки; при сбросе базы истории программа также предложит очистить кэш."
             ),
         ),
@@ -652,21 +663,21 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "или при перекодировке фото «на лету» в настройках USB на Android).\n"
                 "• Пометка об ошибке: если копирование или проверка не удались, временный .part удаляется, а на карточке "
                 "появляется красная рамка и бейдж «Ошибка» (причина видна в подсказке и нижней строке состояния).\n"
-                "• Повторное копирование: нажмите «С ошибкой (N)» на панели (или выберите фильтр «С ошибкой» слева) "
-                "и снова нажмите Импортировать. После успешной записи пометка «Ошибка» снимается автоматически."
+                "• Повторное копирование: нажмите чип «С ошибкой» на верхней панели (или кнопку «С ошибкой (N)») "
+                "и снова нажмите Импорт. После успешной записи пометка «Ошибка» снимается автоматически."
             ),
         ),
         HelpSection(
             "settings_shortcuts",
             "7. Тема, язык и резервная копия настроек",
             (
-                "Дополнительные параметры находятся на вкладке Настройки → О программе:\n"
-                "• Тема (Светлая / Тёмная / Серая) и HiDPI: выберите нужную тему в списке в разделе Настройки → О программе; на экранах высокого разрешения Windows и Linux интерфейс и миниатюры масштабируются чётко без размытия.\n"
+                "Параметры разделены по боковым вкладкам окна Настройки:\n"
+                "• Тема (Светлая / Тёмная / Серая), язык и HiDPI: выберите карточку нужной темы и язык в разделе Настройки → Оформление; на экранах высокого разрешения Windows и Linux интерфейс и миниатюры масштабируются чётко без размытия.\n"
                 "• Язык интерфейса: English (по умолчанию), Français, Deutsch, Italiano, Español, Русский. "
                 "Встроенная справка всегда открывается на языке текущего интерфейса.\n"
-                "• Экспорт / Импорт / Сброс настроек: сохранение и восстановление конфигурации в JSON (база уже "
+                "• Экспорт / Импорт / Сброс настроек: в разделе Настройки → Данные и кэш — сохранение и восстановление конфигурации в JSON (база уже "
                 "импортированных файлов при этом не затрагивается; размеры и положение окон (включая окно выбора папок), состояние развёрнутого окна и позиция разделителя панелей сохраняются автоматически).\n"
-                "• История версий и обновления: кнопка «История версий» открывает список изменений до текущей установленной версии; "
+                "• История версий и обновления (Настройки → О программе): кнопка «История версий» открывает список изменений до текущей установленной версии; "
                 "кнопка «Проверить обновления» справа проверяет новые релизы на GitHub вручную, "
                 "а чекбокс «Проверять обновления при запуске» под ней (включён по умолчанию) запускает проверку при старте. "
                 "При наличии обновления в окне с историей изменений доступна кнопка «Обновить сейчас» (скачивает архив релиза без Git, "

@@ -49,22 +49,13 @@ def _finalize(img: Image.Image, target_w: int, target_h: int) -> tk.PhotoImage:
 # --------------------------------------------------------------------------- Icons
 
 
-def make_icon(
+def _render_icon_rgba(
     name: str,
     color: str,
-    size: int = 16,
-    *,
-    bg: str | None = None,
-) -> tk.PhotoImage:
-    """Render a crisp anti-aliased vector-style icon via Pillow."""
-    px = scale_px(size)
-    key = (_interp_token(None), "icon", name, color, px, bg)
-    cached = _cache_get(key)
-    if cached is not None:
-        return cached
-
-    s = px * _SS
-    base_rgba = _hex_to_rgba(bg, 255) if bg else (0, 0, 0, 0)
+    s: int,
+    base_rgba: tuple[int, int, int, int],
+) -> Image.Image:
+    """Draw a supersampled vector-style icon into an RGBA Pillow image."""
     img = Image.new("RGBA", (s, s), base_rgba)
     d = ImageDraw.Draw(img)
     c = _hex_to_rgba(color, 255)
@@ -377,6 +368,34 @@ def make_icon(
             joint="curve",
         )
 
+    elif name == "checkbox_empty":
+        p = int(s * 0.16)
+        d.rounded_rectangle(
+            (p, p, s - p, s - p),
+            radius=max(2, int(s * 0.14)),
+            outline=c,
+            width=lw,
+        )
+
+    elif name == "checkbox_checked":
+        p = int(s * 0.16)
+        d.rounded_rectangle(
+            (p, p, s - p, s - p),
+            radius=max(2, int(s * 0.14)),
+            outline=c,
+            width=lw,
+        )
+        d.line(
+            [
+                (int(s * 0.30), int(s * 0.52)),
+                (int(s * 0.45), int(s * 0.67)),
+                (int(s * 0.72), int(s * 0.35)),
+            ],
+            fill=c,
+            width=lw,
+            joint="curve",
+        )
+
     elif name == "plus":
         d.line((int(s * 0.22), s // 2, int(s * 0.78), s // 2), fill=c, width=lw)
         d.line((s // 2, int(s * 0.22), s // 2, int(s * 0.78)), fill=c, width=lw)
@@ -385,7 +404,59 @@ def make_icon(
         pad = int(s * 0.22)
         d.ellipse((pad, pad, s - pad, s - pad), fill=c)
 
+    return img
+
+
+def make_icon(
+    name: str,
+    color: str,
+    size: int = 16,
+    *,
+    bg: str | None = None,
+) -> tk.PhotoImage:
+    """Render a crisp anti-aliased vector-style icon via Pillow."""
+    px = scale_px(size)
+    key = (_interp_token(None), "icon", name, color, px, bg)
+    cached = _cache_get(key)
+    if cached is not None:
+        return cached
+
+    base_rgba = _hex_to_rgba(bg, 255) if bg else (0, 0, 0, 0)
+    img = _render_icon_rgba(name, color, px * _SS, base_rgba)
     photo = _finalize(img, px, px)
+    _IMG_CACHE[key] = photo
+    return photo
+
+
+def make_icon_pair(
+    names: Sequence[str],
+    color: str,
+    size: int = 16,
+    gap: int = 3,
+    *,
+    bg: str | None = None,
+) -> tk.PhotoImage:
+    """Render two or more outline icons side-by-side into one crisp PhotoImage."""
+    icon_names = tuple(names)
+    px = scale_px(size)
+    gap_px = scale_px(gap) if gap > 0 else 0
+    key = (_interp_token(None), "icon_pair", icon_names, color, px, gap_px, bg)
+    cached = _cache_get(key)
+    if cached is not None:
+        return cached
+
+    s = px * _SS
+    gap_s = gap_px * _SS
+    count = max(1, len(icon_names))
+    total_s = s * count + gap_s * (count - 1)
+    base_rgba = _hex_to_rgba(bg, 255) if bg else (0, 0, 0, 0)
+    canvas = Image.new("RGBA", (total_s, s), base_rgba)
+    for idx, name in enumerate(icon_names):
+        part = _render_icon_rgba(name, color, s, base_rgba)
+        canvas.paste(part, (idx * (s + gap_s), 0))
+
+    total_w = px * count + gap_px * (count - 1)
+    photo = _finalize(canvas, total_w, px)
     _IMG_CACHE[key] = photo
     return photo
 
@@ -577,6 +648,7 @@ class ToggleSwitch(tk.Frame):
         bg: str | None = None,
         switch_side: str = "left",
         font_weight: str = "normal",
+        font_size: int | None = None,
         wraplength: int = 0,
     ) -> None:
         self._var = variable
@@ -584,6 +656,7 @@ class ToggleSwitch(tk.Frame):
         self._bg_override = bg
         self._switch_side = switch_side
         self._font_weight = font_weight
+        self._font_size = font_size
         self._wraplength = wraplength
         self._disabled = False
         self._hover = False
@@ -596,7 +669,8 @@ class ToggleSwitch(tk.Frame):
         if switch_side == "right":
             self._switch_lbl.pack(side="right", padx=(scale_px(10), 0), anchor="center")
         else:
-            self._switch_lbl.pack(side="left", padx=(0, scale_px(8) if text else 0), anchor="center")
+            gap_px = scale_px(6 if "\n" in text else 8) if text else 0
+            self._switch_lbl.pack(side="left", padx=(0, gap_px), anchor="center")
 
         if text or description:
             txt_wrap = tk.Frame(self, background=bg or PALETTE["bg"], cursor="hand2")
@@ -606,12 +680,18 @@ class ToggleSwitch(tk.Frame):
                 kw: dict[str, object] = {}
                 if wraplength > 0:
                     kw["wraplength"] = scale_px(wraplength)
+                multiline_compact = not description and "\n" in text
+                eff_size = font_size if font_size is not None else (
+                    10 if description else (7 if multiline_compact else 9)
+                )
+                if multiline_compact:
+                    kw["pady"] = 0
                 self._text_lbl = tk.Label(
                     txt_wrap,
                     text=text,
                     anchor="w",
                     justify="left",
-                    font=ui_font(10 if description else 9, font_weight),
+                    font=ui_font(eff_size, font_weight),
                     cursor="hand2",
                     **kw,
                 )
@@ -811,7 +891,7 @@ class IconButton(tk.Label):
         parent: tk.Misc,
         *,
         text: str = "",
-        icon: str | None = None,
+        icon: str | Sequence[str] | None = None,
         command: Callable[[], None] | None = None,
         tooltip: str = "",
         variant: str = "ghost",  # "ghost" | "surface" | "subtle" | "accent" | "danger"
@@ -819,6 +899,7 @@ class IconButton(tk.Label):
         padx: int = 8,
         pady: int = 4,
         icon_size: int = 14,
+        icon_gap: int = 3,
         font_size: int = 9,
         bold: bool = False,
         anchor: str = "center",
@@ -829,6 +910,9 @@ class IconButton(tk.Label):
         self._variant = variant
         self._bg_override = bg
         self._icon_size = icon_size
+        self._icon_gap = icon_gap
+        self._padx = scale_px(padx)
+        self._pady = scale_px(pady)
         self._font_size = font_size
         self._bold = bold
         self._hover = False
@@ -838,8 +922,8 @@ class IconButton(tk.Label):
             parent,
             text=text,
             compound="left" if icon and text else "none",
-            padx=scale_px(padx),
-            pady=scale_px(pady),
+            padx=self._padx,
+            pady=self._pady,
             font=ui_font(font_size, "bold" if bold else "normal"),
             anchor=anchor,
             cursor="hand2",
@@ -859,7 +943,7 @@ class IconButton(tk.Label):
         self._text = text
         self.refresh()
 
-    def set_icon(self, icon: str | None) -> None:
+    def set_icon(self, icon: str | Sequence[str] | None) -> None:
         self._icon = icon
         self.refresh()
 
@@ -937,9 +1021,22 @@ class IconButton(tk.Label):
             "compound": "left" if (self._icon and self._text) else "none",
         }
         if self._icon:
-            img = make_icon(self._icon, fg, size=self._icon_size, bg=btn_bg)
+            if isinstance(self._icon, str):
+                img = make_icon(self._icon, fg, size=self._icon_size, bg=btn_bg)
+            else:
+                img = make_icon_pair(self._icon, fg, size=self._icon_size, gap=self._icon_gap, bg=btn_bg)
             kw["image"] = img
             self._img_ref = img
+            if not self._text:
+                # Tk Label ignores padx/pady for pure-image labels; apply padding in pixel width/height
+                kw["width"] = img.width() + self._padx * 2
+                kw["height"] = img.height() + self._pady * 2
+            else:
+                kw["width"] = 0
+                kw["height"] = 0
+        else:
+            kw["width"] = 0
+            kw["height"] = 0
         self.configure(**kw)
 
 
@@ -955,6 +1052,7 @@ class FilterChip(tk.Frame):
         command: Callable[[], None],
         active: bool = False,
         tone: str = "default",  # "default" | "danger" | "warning"
+        tooltip: str = "",
     ) -> None:
         self._text = text
         self._count = count
@@ -989,6 +1087,7 @@ class FilterChip(tk.Frame):
                 w.bind("<Button-1>", lambda _e: self._command())
                 w.bind("<Enter>", lambda _e: self._set_hover(True))
                 w.bind("<Leave>", lambda _e: self._set_hover(False))
+        self._tooltip = ToolTip(self, tooltip) if tooltip else None
         self.refresh()
 
     def _set_hover(self, state: bool) -> None:
@@ -1057,6 +1156,8 @@ class SearchBar(tk.Frame):
         placeholder: str = "Search filename, camera, date…",
         on_search: Callable[[], None],
         debounce_ms: int = 160,
+        tooltip: str = "",
+        clear_tooltip: str = "",
     ) -> None:
         self._var = variable
         self._placeholder = placeholder
@@ -1096,6 +1197,10 @@ class SearchBar(tk.Frame):
             padx=scale_px(2),
         )
         self._clear_lbl.bind("<Button-1>", lambda _e: self.clear())
+        if clear_tooltip:
+            self._clear_tooltip = ToolTip(self._clear_lbl, clear_tooltip)
+        else:
+            self._clear_tooltip = None
 
         self._entry.bind("<FocusIn>", lambda _e: self._set_focus(True), add="+")
         self._entry.bind("<FocusOut>", lambda _e: self._set_focus(False), add="+")
@@ -1104,6 +1209,10 @@ class SearchBar(tk.Frame):
         self._entry.bind("<Escape>", self._on_escape, add="+")
         self._icon_lbl.bind("<Button-1>", lambda _e: self._entry.focus_set())
         self.bind("<Button-1>", lambda _e: self._entry.focus_set())
+        if tooltip:
+            self._tooltip = ToolTip(self, tooltip)
+        else:
+            self._tooltip = None
 
         self._trace_id = self._var.trace_add("write", lambda *_: self._on_var_changed())
         self.bind("<Destroy>", self._on_destroy, add="+")

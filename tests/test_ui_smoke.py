@@ -222,15 +222,11 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
             assert card.subfolder_lbl.cget("text").endswith("/TestSub/")
             assert card.new_name_lbl.cget("text").endswith("_1001.JPG")
 
-            # Live theme switching via top-bar SegmentedControl & visual theme cards in Settings
+            # Main window has no theme switcher buttons; themes (light/dark/gray) switch via Settings visual cards
+            assert not hasattr(win, "_theme_switcher")
             from just_photo_copier.ui.theme import DARK_PALETTE, GRAY_PALETTE, LIGHT_PALETTE, PALETTE
 
             assert cfg.theme == "light"
-            win._theme_switcher._select("dark")
-            assert cfg.theme == "dark"
-            assert PALETTE["bg"] == DARK_PALETTE["bg"]
-            assert PALETTE["accent_soft"] == "#1b3152"
-
             dlg_theme = SettingsDialog(
                 parent=win,
                 config=cfg,
@@ -239,6 +235,11 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
                 initial_page="appearance",
             )
             assert list(dlg_theme._theme_cards.keys()) == ["light", "dark", "gray"]
+            dlg_theme._apply_theme_code("dark")
+            assert cfg.theme == "dark"
+            assert PALETTE["bg"] == DARK_PALETTE["bg"]
+            assert PALETTE["accent_soft"] == "#1b3152"
+
             dlg_theme._apply_theme_code("gray")
             assert cfg.theme == "gray"
             assert PALETTE["bg"] == GRAY_PALETTE["bg"] == "#191919"
@@ -426,6 +427,21 @@ def test_classic_ctrl_and_shift_selection(tmp_path: Path, monkeypatch: pytest.Mo
             # Ctrl+A selects all visible items
             win._on_select_all_pressed(SimpleNamespace(widget=win))
             assert len(_selected_names()) == 5
+            _assert_visual_sync()
+
+            # Selection dropdown ("Select" -> All / New / Missing / Clear selection) works and resets label
+            assert not hasattr(win, "_sel_new_btn")
+            assert not hasattr(win, "_select_missing_btn")
+            assert list(win._select_combo["values"]) == ["All", "New", "Missing", "Clear selection"]
+            assert win._select_var.get() == "Select"
+            win._select_combo.current(3)
+            win._on_select_combo_chosen()
+            assert _selected_names() == []
+            assert win._select_var.get() == "Select"
+            win._select_combo.current(0)
+            win._on_select_combo_chosen()
+            assert len(_selected_names()) == 5
+            assert win._select_var.get() == "Select"
             _assert_visual_sync()
         except Exception as exc:
             errors.append(str(exc))
@@ -1455,8 +1471,13 @@ def test_duplicate_cards_display_recorded_db_dest_instead_of_template(
         assert c1.subfolder_lbl.cget("text") == "2026/OldSubfolder/"
         assert c1.new_name_lbl.cget("text") == "→ Renamed_From_DB.JPG"
 
-        # Focusing duplicate shows recorded full path in bottom bar tooltip & preview
+        # Focusing duplicate shows recorded full path in bottom bar tooltip & preview,
+        # while composite item details go to the global status bar
         win._on_card_click(by_name["IMG_3001.JPG"], SimpleNamespace(state=0))
+        assert win._item_info_lbl.master is win._global_status_bar
+        assert win._global_status_bar.master is win
+        assert "IMG_3001.JPG" in win._item_info_full
+        assert win._dest_preview_lbl.master is win._info_col
         assert win._dest_preview_full == f"→ {recorded_p1}"
         assert win._dest_preview_tip._text == str(recorded_p1)
 
@@ -1530,8 +1551,38 @@ def test_toolbar_split_unmark_and_card_context_menu(
         # 1) Verify toolbar geometry:
         #    - top selection bar holds quick filter chips + selection actions above grid
         #    - bottom action dock holds Re-import switch + Mark + Unmark + Import in order
-        assert win._mark_dup_btn._text == "Пометить"
-        assert win._unmark_dup_btn._text == "Снять"
+        assert win._mark_dup_btn._text == ""
+        assert win._mark_dup_btn._variant == "accent"
+        assert win._mark_dup_btn._icon == ("import", "checkbox_checked")
+        assert win._unmark_dup_btn._text == ""
+        assert win._unmark_dup_btn._variant == "accent"
+        assert int(win._mark_dup_btn.cget("padx")) == int(win._import_btn.cget("padx"))
+        assert int(win._unmark_dup_btn.cget("padx")) == int(win._import_btn.cget("padx"))
+        expected_pad = 2 * int(win._import_btn.cget("padx")) + 2  # left+right padx + 1px border each side
+        assert win._mark_dup_btn.winfo_width() == win._mark_dup_btn._img_ref.width() + expected_pad
+        assert win._unmark_dup_btn.winfo_width() == win._unmark_dup_btn._img_ref.width() + expected_pad
+        assert win._unmark_dup_btn._icon == ("import", "checkbox_empty")
+        assert win._mark_dup_btn._img_ref.width() > win._mark_dup_btn._img_ref.height()
+        assert win._unmark_dup_btn._img_ref.width() > win._unmark_dup_btn._img_ref.height()
+        for theme_name in ("dark", "gray", "light"):
+            cfg.theme = theme_name
+            win.apply_current_theme()
+            assert win._mark_dup_btn._img_ref.width() > win._mark_dup_btn._img_ref.height()
+            assert win._unmark_dup_btn._img_ref.width() > win._unmark_dup_btn._img_ref.height()
+        empty_rgba = window_mod.widgets_mod._render_icon_rgba if hasattr(window_mod, "widgets_mod") else None
+        assert empty_rgba is None  # render helper lives in widgets module
+        from just_photo_copier.ui.widgets import _render_icon_rgba
+        empty_img = _render_icon_rgba("checkbox_empty", "#ffffff", 56, (0, 0, 0, 0))
+        checked_img = _render_icon_rgba("checkbox_checked", "#ffffff", 56, (0, 0, 0, 0))
+        assert checked_img.crop((16, 16, 40, 40)).getbbox() is not None
+        assert empty_img.crop((16, 16, 40, 40)).getbbox() is None
+        assert win._reimport_switch._text_lbl is not None
+        assert win._reimport_switch._text_lbl.cget("text") == "Загружать\nповторно"
+        assert win._reimport_switch.winfo_reqheight() <= win._import_btn.winfo_reqheight() + 2
+        assert win._import_btn._text.startswith("Импорт")
+        assert not win._import_btn._text.startswith("Импортировать")
+        assert win._select_var.get() == "Выделить файлы"
+        assert list(win._select_combo["values"]) == ["Все файлы", "Новые файлы", "Отсутствующие файлы", "Снять выделение"]
         assert (
             win._reimport_switch.winfo_rootx()
             < win._mark_dup_btn.winfo_rootx()
@@ -1539,6 +1590,12 @@ def test_toolbar_split_unmark_and_card_context_menu(
             < win._import_btn.winfo_rootx()
         )
         assert win._chips_row.winfo_rooty() < win._import_btn.winfo_rooty()
+        assert win._global_status_bar.winfo_rooty() > win._status_bar.winfo_rooty()
+        assert win._global_status_bar.winfo_width() > win._status_bar.winfo_width()
+        assert win._version_lbl.master is win._global_status_bar
+        assert win._version_lbl.cget("text") == f"{window_mod.APP_NAME} {window_mod.__version__}"
+        assert str(win._item_info_lbl.cget("anchor")) == "e"
+        assert win._version_lbl.winfo_rootx() < win._item_info_lbl.winfo_rootx()
 
         by_name = {it.filename: it for it in win._all_items}
         item1 = by_name["IMG_4001.JPG"]
@@ -1680,25 +1737,60 @@ def test_missing_destination_badge_and_selection_button(
         assert c_missing.missing_badge.place_info()["anchor"] == "sw"
         assert c_missing.missing_badge.winfo_rootx() < c_missing.dup_badge.winfo_rootx()
 
-        # Toolbar Missing button & FilterChip show count
+        # FilterChip shows missing count and no standalone Missing button exists on toolbar
         assert win._filter_chips["missing"]._count == 1
-        assert win._select_missing_btn._text == "Отсутствующие (1)"
-        assert win._select_missing_btn._disabled is False
-        assert win._select_missing_btn.winfo_ismapped()
+        assert not hasattr(win, "_select_missing_btn")
 
-        # Clicking Missing selects only missing items (even if filter was switched to "new")
+        # Choosing Missing from Selection dropdown selects only missing items (even if filter was "new")
         win._on_chip_selected("new")
-        win._select_missing_btn.invoke()
+        win._select_combo.current(2)
+        win._on_select_combo_chosen()
         assert win._filter_var.get() == "missing"
+        assert win._select_var.get() == "Выделить файлы"
         assert by_name["IMG_5001.JPG"].selected is False
         assert by_name["IMG_5002.JPG"].selected is True
 
-        # Unmarking clears yellow badge and hides Missing button
+        # Unmarking clears yellow badge and resets Missing chip count
         win._apply_unmark_downloaded([by_name["IMG_5002.JPG"]])
         win.update()
         c_missing = win._cards[by_name["IMG_5002.JPG"].uid]
         assert c_missing.missing_badge.winfo_ismapped() == 0
-        assert not win._select_missing_btn.winfo_ismapped()
+        assert win._filter_chips["missing"]._count == 0
+
+        # Opening a new source resets filters and auto-selects all new files (leaving duplicates unchecked)
+        src2 = tmp_path / "CARD2"
+        src2.mkdir()
+        n1 = src2 / "NEW_6001.JPG"
+        n2 = src2 / "NEW_6002.JPG"
+        dup2 = src2 / "DUP_6003.JPG"
+        for p_img, col in ((n1, (10, 80, 120)), (n2, (20, 90, 130)), (dup2, (30, 100, 140))):
+            Image.new("RGB", (80, 60), color=col).save(p_img)
+        history.record_import(
+            quick_hash=compute_quick_hash(dup2),
+            full_hash="fh6003",
+            file_size=dup2.stat().st_size,
+            orig_name=dup2.name,
+            taken_at="2026-12-22T10:00:00",
+            dest_path=str(tmp_path / "PICTURES" / "2026" / dup2.name),
+        )
+        win._on_chip_selected("missing")
+        win._search_var.set("no_match")
+        win._open_local_folder(str(src2))
+        deadline2 = time.monotonic() + 5.0
+        while (win._is_busy or len(win._cards) < 3) and time.monotonic() < deadline2:
+            win.update()
+            time.sleep(0.02)
+        win.update()
+
+        assert win._filter_var.get() == "all"
+        assert win._search_var.get() == ""
+        by2 = {it.filename: it for it in win._all_items}
+        assert by2["NEW_6001.JPG"].selected is True
+        assert by2["NEW_6002.JPG"].selected is True
+        assert by2["DUP_6003.JPG"].selected is False
+        assert win._cards[by2["NEW_6001.JPG"].uid].var.get() is True
+        assert win._cards[by2["NEW_6002.JPG"].uid].var.get() is True
+        assert win._cards[by2["DUP_6003.JPG"].uid].var.get() is False
     finally:
         win._on_close()
         exiftool.close()
@@ -2151,3 +2243,146 @@ def test_directory_picker_remembers_size_and_position(
             assert (ph.width(), ph.height()) == (12, 12)
     finally:
         root.destroy()
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")),
+    reason="No display server available",
+)
+def test_all_controls_have_hover_tooltips_and_composite_children(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    src_dir = tmp_path / "CARD" / "DCIM"
+    src_dir.mkdir(parents=True)
+    Image.new("RGB", (64, 48), color=(40, 100, 160)).save(src_dir / "IMG_5001.JPG")
+
+    cfg = AppConfig.load()
+    cfg.photo_dest_dir = str(tmp_path / "PICTURES")
+    cfg.language = "ru"
+    cfg.save()
+    set_locale("ru")
+
+    history = HistoryDB()
+    exiftool = ExifToolSession()
+    thumbs = ThumbnailService(exiftool)
+    win = MainWindow(
+        config=cfg,
+        history=history,
+        exiftool=exiftool,
+        thumbs=thumbs,
+        initial_folder=str(tmp_path / "CARD"),
+    )
+
+    try:
+        deadline = time.monotonic() + 5.0
+        while len(win._cards) < 1 and time.monotonic() < deadline:
+            win.update()
+            time.sleep(0.02)
+        win.update()
+
+        controls = [
+            win._refresh_btn,
+            win._choose_import_btn,
+            win._open_dest_btn,
+            win._choose_dest_btn,
+            win._dest_card,
+            win._source_pill,
+            win._source_copy_btn,
+            win._source_open_btn,
+            win._settings_btn,
+            win._help_btn,
+            win._search_bar,
+            win._search_bar._clear_lbl,
+            win._filters_toggle_btn,
+            win._sort_combo,
+            win._adv_type_combo,
+            win._adv_status_combo,
+            win._adv_ext_combo,
+            win._adv_cam_combo,
+            win._date_from_entry,
+            win._date_to_entry,
+            win._adv_size_combo,
+            win._reset_filters_btn,
+            *win._drawer_btns,
+            *win._filter_chips.values(),
+            win._select_combo,
+            win._empty_open_btn,
+            win._sum_pill,
+            win._reimport_switch,
+            win._mark_dup_btn,
+            win._unmark_dup_btn,
+            win._import_btn,
+            win._cancel_op_btn,
+        ]
+        for widget in controls:
+            tip = getattr(widget, "_jpc_tooltip", None)
+            assert tip is not None and bool(tip._text.strip()), f"Missing tooltip on {widget!r}"
+
+        # Composite child labels are bound while nested buttons keep their own distinct tooltips
+        assert str(win._reimport_switch._text_lbl) in win._reimport_switch._jpc_tooltip._bound_ids
+        assert str(win._reimport_switch._switch_lbl) in win._reimport_switch._jpc_tooltip._bound_ids
+        assert str(win._dest_photo_path_lbl) in win._dest_card._jpc_tooltip._bound_ids
+        assert str(win._source_path_lbl) in win._source_pill._jpc_tooltip._bound_ids
+        assert str(win._source_copy_btn) not in win._source_pill._jpc_tooltip._bound_ids
+        assert win._source_copy_btn._jpc_tooltip is not win._source_pill._jpc_tooltip
+
+        card = next(iter(win._cards.values()))
+        assert getattr(card.chk, "_jpc_tooltip", None) is not None
+        assert bool(card.chk._jpc_tooltip._text.strip())
+
+        # Delay is doubled to 840 ms and bottom-right corner tooltips clamp inside screen
+        tip_obj = win._import_btn._jpc_tooltip
+        assert tip_obj._DELAY_MS == 840
+        scr_w = max(win.winfo_screenwidth(), win.winfo_vrootwidth())
+        scr_h = max(win.winfo_screenheight(), win.winfo_vrootheight())
+        with monkeypatch.context() as mp:
+            mp.setattr(win._import_btn, "winfo_rootx", lambda: scr_w - 20)
+            mp.setattr(win._import_btn, "winfo_rooty", lambda: scr_h - 32)
+            mp.setattr(win._import_btn, "winfo_height", lambda: 28)
+            tip_obj._show()
+            assert tip_obj._tip_win is not None
+            tip_obj._tip_win.update_idletasks()
+            tx = tip_obj._tip_win.winfo_x()
+            ty = tip_obj._tip_win.winfo_y()
+            tw = tip_obj._tip_win.winfo_reqwidth()
+            th = tip_obj._tip_win.winfo_reqheight()
+            assert tx + tw <= scr_w
+            assert ty + th <= scr_h
+            assert ty < scr_h - 32  # flipped above widget instead of overflowing bottom edge
+
+            # Moving pointer onto the tooltip Toplevel itself must NOT count as inside owner
+            with monkeypatch.context() as mp2:
+                mp2.setattr(win._import_btn, "winfo_containing", lambda _x, _y: tip_obj._tip_win)
+                assert tip_obj._pointer_inside_owner() is False
+
+            # Showing a second tooltip automatically closes the previous active tooltip
+            other_tip = win._help_btn._jpc_tooltip
+            other_tip._show()
+            assert other_tip._tip_win is not None
+            assert tip_obj._tip_win is None
+            other_tip._hide()
+
+        # Settings & Help dialog controls also have tooltips
+        win._on_settings_clicked()
+        win.update()
+        assert win._settings_dlg is not None
+        assert bool(win._settings_dlg._close_btn._jpc_tooltip._text.strip())
+        assert bool(win._settings_dlg._check_updates_btn._jpc_tooltip._text.strip())
+        assert bool(win._settings_dlg._version_history_btn._jpc_tooltip._text.strip())
+        win._settings_dlg._close()
+
+        win._on_help_clicked()
+        win.update()
+        assert win._help_dlg is not None
+        assert bool(win._help_dlg._close_btn._jpc_tooltip._text.strip())
+        win._help_dlg._close()
+    finally:
+        win._on_close()
+        exiftool.close()
+        history.close()
