@@ -1,4 +1,4 @@
-"""Tkinter/ttk visual styling (light & dark themes) and tooltip helper for Just Photo Copier."""
+"""Tkinter/ttk visual styling (light, dark & gray themes) and tooltip helper for Just Photo Copier."""
 
 from __future__ import annotations
 
@@ -18,27 +18,83 @@ from ..i18n import get_locale, tr_for
 if TYPE_CHECKING:
     from ..config import AppConfig
 
+# Font family resolution cached per Tk interpreter session.
+_UI_FONT_FAMILY: str | None = None
+_MONO_FONT_FAMILY: str | None = None
+
+
+def resolve_font_families(root: tk.Misc | None = None) -> tuple[str, str]:
+    """Detect the cleanest modern UI and monospace font families available."""
+    global _UI_FONT_FAMILY, _MONO_FONT_FAMILY
+    if _UI_FONT_FAMILY is not None and _MONO_FONT_FAMILY is not None:
+        return _UI_FONT_FAMILY, _MONO_FONT_FAMILY
+
+    if sys.platform == "win32":
+        ui_candidates = ("Segoe UI Variable Text", "Segoe UI", "Arial")
+        mono_candidates = ("Cascadia Mono", "Consolas", "Courier New")
+    elif sys.platform == "darwin":
+        ui_candidates = ("SF Pro Text", "Helvetica Neue", "Helvetica")
+        mono_candidates = ("SF Mono", "Menlo", "Monaco")
+    else:
+        ui_candidates = ("Inter", "Cantarell", "Noto Sans", "Ubuntu", "DejaVu Sans", "Sans")
+        mono_candidates = ("JetBrains Mono", "Cascadia Mono", "Noto Sans Mono", "DejaVu Sans Mono", "Monospace")
+
+    try:
+        import tkinter.font as tkfont
+
+        available = set(tkfont.families(root))
+    except Exception:
+        available = set()
+
+    ui_fam = next((f for f in ui_candidates if f in available), ui_candidates[-1])
+    mono_fam = next((f for f in mono_candidates if f in available), mono_candidates[-1])
+    _UI_FONT_FAMILY = ui_fam
+    _MONO_FONT_FAMILY = mono_fam
+    return ui_fam, mono_fam
+
+
+def ui_font(size: int = 10, weight: str = "normal") -> tuple[str, ...]:
+    """Return a clean platform-native UI font tuple."""
+    fam = _UI_FONT_FAMILY or ("Segoe UI" if sys.platform == "win32" else "Sans")
+    if weight and weight != "normal":
+        return (fam, size, weight)
+    return (fam, size)
+
+
+def mono_font(size: int = 9, weight: str = "normal") -> tuple[str, ...]:
+    """Return a clean platform-native monospace font tuple."""
+    fam = _MONO_FONT_FAMILY or ("Consolas" if sys.platform == "win32" else "Monospace")
+    if weight and weight != "normal":
+        return (fam, size, weight)
+    return (fam, size)
+
+
 LIGHT_PALETTE: dict[str, str] = {
-    "bg": "#f4f5f7",
+    "bg": "#f4f6f9",
     "surface": "#ffffff",
-    "sidebar": "#eef0f4",
-    "border": "#d6dae2",
-    "text": "#1f2430",
-    "muted": "#5c6475",
+    "surface_alt": "#eef1f6",
+    "sidebar": "#eaedf2",
+    "border": "#d6dce6",
+    "border_strong": "#bac3d2",
+    "text": "#181d27",
+    "muted": "#5e677a",
     "accent": "#2563eb",
     "accent_hover": "#1d4ed8",
     "accent_soft": "#e8f0fe",
-    "thumb_bg": "#e5e7eb",
+    "accent_fg": "#ffffff",
+    "accent_text": "#1d4ed8",
+    "thumb_bg": "#e6e9ef",
     "entry_bg": "#ffffff",
-    "control_bg": "#e6e9ef",
-    "control_active": "#d6dbe4",
-    "disabled_bg": "#94a3b8",
-    "disabled_fg": "#e2e8f0",
+    "control_bg": "#e6eaf0",
+    "control_active": "#d8dee8",
+    "disabled_bg": "#cbd5e1",
+    "disabled_fg": "#94a3b8",
+    "switch_off": "#c4ccd8",
     "badge_jpg": "#374151",
     "badge_raw": "#d97706",
     "badge_pair": "#7c3aed",
     "badge_video": "#0284c7",
-    "badge_dup": "#16a34a",
+    "badge_dup": "#15803d",
     "badge_warn": "#facc15",
     "badge_warn_fg": "#111827",
     "warning": "#b45309",
@@ -47,21 +103,26 @@ LIGHT_PALETTE: dict[str, str] = {
 }
 
 DARK_PALETTE: dict[str, str] = {
-    "bg": "#181a1f",
-    "surface": "#22262e",
-    "sidebar": "#1c1f26",
-    "border": "#333945",
-    "text": "#e5e7eb",
-    "muted": "#9ca3af",
+    "bg": "#13161b",
+    "surface": "#1c2028",
+    "surface_alt": "#242933",
+    "sidebar": "#171a21",
+    "border": "#2d3340",
+    "border_strong": "#3e4657",
+    "text": "#edf0f5",
+    "muted": "#929cad",
     "accent": "#3b82f6",
     "accent_hover": "#2563eb",
-    "accent_soft": "#1e3a5f",
-    "thumb_bg": "#2b303b",
-    "entry_bg": "#2a2f3a",
-    "control_bg": "#2e3440",
-    "control_active": "#3b4252",
-    "disabled_bg": "#4b5563",
-    "disabled_fg": "#9ca3af",
+    "accent_soft": "#1b3152",
+    "accent_fg": "#ffffff",
+    "accent_text": "#60a5fa",
+    "thumb_bg": "#252a34",
+    "entry_bg": "#15181f",
+    "control_bg": "#262b35",
+    "control_active": "#323947",
+    "disabled_bg": "#323845",
+    "disabled_fg": "#6b7382",
+    "switch_off": "#3b4252",
     "badge_jpg": "#4b5563",
     "badge_raw": "#d97706",
     "badge_pair": "#7c3aed",
@@ -75,22 +136,27 @@ DARK_PALETTE: dict[str, str] = {
 }
 
 GRAY_PALETTE: dict[str, str] = {
-    "bg": "#181818",
-    "surface": "#222222",
-    "sidebar": "#1c1c1c",
+    "bg": "#191919",
+    "surface": "#232323",
+    "surface_alt": "#2c2c2c",
+    "sidebar": "#1e1e1e",
     "border": "#363636",
-    "text": "#e6e6e6",
-    "muted": "#a3a3a3",
-    "accent": "#757575",
-    "accent_hover": "#5e5e5e",
-    "accent_soft": "#2e2e2e",
-    "thumb_bg": "#282828",
-    "entry_bg": "#262626",
+    "border_strong": "#4c4c4c",
+    "text": "#ececec",
+    "muted": "#9e9e9e",
+    "accent": "#686868",
+    "accent_hover": "#7a7a7a",
+    "accent_soft": "#343434",
+    "accent_fg": "#ffffff",
+    "accent_text": "#f0f0f0",
+    "thumb_bg": "#2a2a2a",
+    "entry_bg": "#1c1c1c",
     "control_bg": "#2f2f2f",
     "control_active": "#3d3d3d",
-    "disabled_bg": "#424242",
-    "disabled_fg": "#8f8f8f",
-    "badge_jpg": "#545454",
+    "disabled_bg": "#383838",
+    "disabled_fg": "#737373",
+    "switch_off": "#454545",
+    "badge_jpg": "#525252",
     "badge_raw": "#d97706",
     "badge_pair": "#7c3aed",
     "badge_video": "#0284c7",
@@ -105,6 +171,7 @@ GRAY_PALETTE: dict[str, str] = {
 from ..platform_utils import detect_linux_xft_dpi, get_windows_system_dpi
 
 _UI_SCALE: float = 1.0
+_TTK_INDICATOR_REFS: dict[str, list[object]] = {}
 
 
 def get_ui_scale() -> float:
@@ -159,7 +226,7 @@ _ACTIVE_THEME: str = "light"
 
 
 def get_active_theme() -> str:
-    """Return the currently applied UI theme name ('light' or 'dark')."""
+    """Return the currently applied UI theme name ('light', 'dark', or 'gray')."""
     return _ACTIVE_THEME
 
 
@@ -190,8 +257,167 @@ def apply_windows_titlebar_theme(win: tk.Misc, theme_name: str | None = None) ->
         pass
 
 
+def _hex_rgba(hex_c: str, alpha: int = 255) -> tuple[int, int, int, int]:
+    s = hex_c.strip().lstrip("#")
+    if len(s) != 6:
+        return (128, 128, 128, alpha)
+    return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16), alpha)
+
+
+def _install_modern_ttk_indicators(style: ttk.Style, palette: dict[str, str]) -> None:
+    """Replace ugly default clam checkbox/radio indicators with anti-aliased Pillow images."""
+    try:
+        from PIL import Image, ImageDraw, ImageTk
+    except Exception:
+        return
+
+    px = scale_px(15)
+    ss = 4
+    s = px * ss
+
+    def _mk_chk(checked: bool, disabled: bool = False) -> ImageTk.PhotoImage:
+        img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        pad = ss
+        rad = int(s * 0.24)
+        if checked:
+            fill = palette["disabled_bg"] if disabled else palette["accent"]
+            d.rounded_rectangle((pad, pad, s - pad, s - pad), radius=rad, fill=_hex_rgba(fill))
+            ck = palette["disabled_fg"] if disabled else palette["accent_fg"]
+            d.line(
+                [(int(s * 0.24), int(s * 0.52)), (int(s * 0.43), int(s * 0.72)), (int(s * 0.76), int(s * 0.30))],
+                fill=_hex_rgba(ck),
+                width=max(ss * 2, int(s * 0.13)),
+                joint="curve",
+            )
+        else:
+            fill = palette["surface_alt"] if disabled else palette["entry_bg"]
+            bd = palette["border"] if disabled else palette["border_strong"]
+            d.rounded_rectangle(
+                (pad, pad, s - pad, s - pad),
+                radius=rad,
+                fill=_hex_rgba(fill),
+                outline=_hex_rgba(bd),
+                width=max(ss, int(ss * 1.4)),
+            )
+        return ImageTk.PhotoImage(img.resize((px, px), Image.Resampling.LANCZOS))
+
+    def _mk_rad(selected: bool, disabled: bool = False) -> ImageTk.PhotoImage:
+        img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        pad = ss
+        if selected:
+            fill = palette["disabled_bg"] if disabled else palette["accent"]
+            d.ellipse((pad, pad, s - pad, s - pad), fill=_hex_rgba(fill))
+            inner = int(s * 0.30)
+            dot = palette["disabled_fg"] if disabled else palette["accent_fg"]
+            d.ellipse((inner, inner, s - inner, s - inner), fill=_hex_rgba(dot))
+        else:
+            fill = palette["surface_alt"] if disabled else palette["entry_bg"]
+            bd = palette["border"] if disabled else palette["border_strong"]
+            d.ellipse(
+                (pad, pad, s - pad, s - pad),
+                fill=_hex_rgba(fill),
+                outline=_hex_rgba(bd),
+                width=max(ss, int(ss * 1.4)),
+            )
+        return ImageTk.PhotoImage(img.resize((px, px), Image.Resampling.LANCZOS))
+
+    theme_key = _ACTIVE_THEME
+    chk_el = f"ModernCheck_{theme_key}"
+    rad_el = f"ModernRadio_{theme_key}"
+    if theme_key not in _TTK_INDICATOR_REFS:
+        chk_off = _mk_chk(False)
+        chk_on = _mk_chk(True)
+        chk_off_d = _mk_chk(False, True)
+        chk_on_d = _mk_chk(True, True)
+        rad_off = _mk_rad(False)
+        rad_on = _mk_rad(True)
+        rad_off_d = _mk_rad(False, True)
+        rad_on_d = _mk_rad(True, True)
+        _TTK_INDICATOR_REFS[theme_key] = [chk_off, chk_on, chk_off_d, chk_on_d, rad_off, rad_on, rad_off_d, rad_on_d]
+        try:
+            style.element_create(
+                chk_el,
+                "image",
+                chk_off,
+                ("selected", "disabled", chk_on_d),
+                ("disabled", chk_off_d),
+                ("selected", chk_on),
+                sticky="w",
+            )
+        except tk.TclError:
+            pass
+        try:
+            style.element_create(
+                rad_el,
+                "image",
+                rad_off,
+                ("selected", "disabled", rad_on_d),
+                ("disabled", rad_off_d),
+                ("selected", rad_on),
+                sticky="w",
+            )
+        except tk.TclError:
+            pass
+
+    for st_name in ("TCheckbutton", "Toolbar.TCheckbutton", "Surface.TCheckbutton"):
+        try:
+            style.layout(
+                st_name,
+                [
+                    (
+                        "Checkbutton.padding",
+                        {
+                            "sticky": "nswe",
+                            "children": [
+                                (chk_el, {"side": "left", "sticky": ""}),
+                                (
+                                    "Checkbutton.focus",
+                                    {
+                                        "side": "left",
+                                        "sticky": "w",
+                                        "children": [("Checkbutton.label", {"sticky": "nswe"})],
+                                    },
+                                ),
+                            ],
+                        },
+                    )
+                ],
+            )
+        except tk.TclError:
+            pass
+
+    for st_name in ("TRadiobutton", "Sidebar.TRadiobutton"):
+        try:
+            style.layout(
+                st_name,
+                [
+                    (
+                        "Radiobutton.padding",
+                        {
+                            "sticky": "nswe",
+                            "children": [
+                                (rad_el, {"side": "left", "sticky": ""}),
+                                (
+                                    "Radiobutton.focus",
+                                    {
+                                        "side": "left",
+                                        "sticky": "w",
+                                        "children": [("Radiobutton.label", {"sticky": "nswe"})],
+                                    },
+                                ),
+                            ],
+                        },
+                    )
+                ],
+            )
+        except tk.TclError:
+            pass
+
+
 def apply_theme(root: tk.Misc, theme_name: str = "light") -> None:
-    """Configure light or dark ttk styling on top of 'clam'."""
+    """Configure light, dark, or gray ttk styling on top of 'clam' with modern fonts & indicators."""
     global _ACTIVE_THEME
     resolved_name = theme_name if theme_name in THEMES else "light"
     _ACTIVE_THEME = resolved_name
@@ -200,6 +426,7 @@ def apply_theme(root: tk.Misc, theme_name: str = "light") -> None:
     PALETTE.update(chosen)
     if isinstance(root, tk.Tk):
         configure_hidpi(root)
+    resolve_font_families(root)
     apply_windows_titlebar_theme(root, resolved_name)
     install_text_clipboard_support(root)
 
@@ -211,38 +438,48 @@ def apply_theme(root: tk.Misc, theme_name: str = "light") -> None:
     root.option_add("*TCombobox*Listbox.background", PALETTE["surface"])
     root.option_add("*TCombobox*Listbox.foreground", PALETTE["text"])
     root.option_add("*TCombobox*Listbox.selectBackground", PALETTE["accent"])
-    root.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
+    root.option_add("*TCombobox*Listbox.selectForeground", PALETTE["accent_fg"])
+    root.option_add("*TCombobox*Listbox.font", ui_font(9))
+    root.option_add("*TCombobox*Listbox.relief", "flat")
+    root.option_add("*TCombobox*Listbox.borderWidth", 1)
 
     style.configure(
         ".",
-        font=("Sans", 10),
+        font=ui_font(9),
         background=PALETTE["bg"],
         foreground=PALETTE["text"],
         fieldbackground=PALETTE["entry_bg"],
         bordercolor=PALETTE["border"],
         darkcolor=PALETTE["border"],
         lightcolor=PALETTE["border"],
-        troughcolor=PALETTE["sidebar"],
+        troughcolor=PALETTE["bg"],
+        focuscolor=PALETTE["accent"],
     )
     style.configure("TFrame", background=PALETTE["bg"])
     style.configure("Sidebar.TFrame", background=PALETTE["sidebar"])
     style.configure("Card.TFrame", background=PALETTE["surface"])
+    style.configure("SurfaceAlt.TFrame", background=PALETTE["surface_alt"])
     style.configure("Toolbar.TFrame", background=PALETTE["surface"])
     style.configure("TPanedwindow", background=PALETTE["border"])
     style.configure("TSeparator", background=PALETTE["border"])
 
-    style.configure("TLabel", background=PALETTE["bg"], foreground=PALETTE["text"])
-    style.configure("Sidebar.TLabel", background=PALETTE["sidebar"], foreground=PALETTE["text"])
-    style.configure("Section.TLabel", background=PALETTE["sidebar"], foreground=PALETTE["muted"], font=("Sans", 8, "bold"))
-    style.configure("Muted.TLabel", background=PALETTE["bg"], foreground=PALETTE["muted"], font=("Sans", 9))
-    style.configure("Surface.TLabel", background=PALETTE["surface"], foreground=PALETTE["text"])
-    style.configure("SurfaceMuted.TLabel", background=PALETTE["surface"], foreground=PALETTE["muted"], font=("Sans", 9))
-    style.configure("Mono.TLabel", background=PALETTE["surface"], foreground=PALETTE["text"], font=("Monospace", 9))
-    style.configure("Warning.TLabel", background=PALETTE["bg"], foreground=PALETTE["warning"], font=("Sans", 9))
-    style.configure("Link.TLabel", background=PALETTE["bg"], foreground=PALETTE["accent"], font=("Sans", 10, "underline"))
+    style.configure("TLabel", background=PALETTE["bg"], foreground=PALETTE["text"], font=ui_font(9))
+    style.configure("Sidebar.TLabel", background=PALETTE["sidebar"], foreground=PALETTE["text"], font=ui_font(9))
+    style.configure(
+        "Section.TLabel",
+        background=PALETTE["sidebar"],
+        foreground=PALETTE["muted"],
+        font=ui_font(8, "bold"),
+    )
+    style.configure("Muted.TLabel", background=PALETTE["bg"], foreground=PALETTE["muted"], font=ui_font(9))
+    style.configure("Surface.TLabel", background=PALETTE["surface"], foreground=PALETTE["text"], font=ui_font(9))
+    style.configure("SurfaceMuted.TLabel", background=PALETTE["surface"], foreground=PALETTE["muted"], font=ui_font(9))
+    style.configure("Mono.TLabel", background=PALETTE["surface"], foreground=PALETTE["text"], font=mono_font(9))
+    style.configure("Warning.TLabel", background=PALETTE["bg"], foreground=PALETTE["warning"], font=ui_font(9))
+    style.configure("Link.TLabel", background=PALETTE["surface"], foreground=PALETTE["accent_text"], font=ui_font(9, "underline"))
 
-    style.configure("TLabelframe", background=PALETTE["bg"], bordercolor=PALETTE["border"])
-    style.configure("TLabelframe.Label", background=PALETTE["bg"], foreground=PALETTE["text"], font=("Sans", 9, "bold"))
+    style.configure("TLabelframe", background=PALETTE["surface"], bordercolor=PALETTE["border"], relief="solid")
+    style.configure("TLabelframe.Label", background=PALETTE["surface"], foreground=PALETTE["text"], font=ui_font(9, "bold"))
 
     style.configure(
         "TEntry",
@@ -250,10 +487,17 @@ def apply_theme(root: tk.Misc, theme_name: str = "light") -> None:
         foreground=PALETTE["text"],
         insertcolor=PALETTE["text"],
         bordercolor=PALETTE["border"],
+        lightcolor=PALETTE["border"],
+        darkcolor=PALETTE["border"],
+        padding=(scale_px(8), scale_px(5)),
+        font=ui_font(9),
     )
     style.map(
         "TEntry",
-        fieldbackground=[("readonly", PALETTE["sidebar"]), ("disabled", PALETTE["sidebar"])],
+        bordercolor=[("focus", PALETTE["accent"])],
+        lightcolor=[("focus", PALETTE["accent"])],
+        darkcolor=[("focus", PALETTE["accent"])],
+        fieldbackground=[("readonly", PALETTE["surface_alt"]), ("disabled", PALETTE["surface_alt"])],
         foreground=[("disabled", PALETTE["muted"])],
     )
 
@@ -262,15 +506,23 @@ def apply_theme(root: tk.Misc, theme_name: str = "light") -> None:
         fieldbackground=PALETTE["entry_bg"],
         background=PALETTE["control_bg"],
         foreground=PALETTE["text"],
-        arrowcolor=PALETTE["text"],
+        arrowcolor=PALETTE["muted"],
         bordercolor=PALETTE["border"],
-        arrowsize=scale_px(14),
+        lightcolor=PALETTE["border"],
+        darkcolor=PALETTE["border"],
+        arrowsize=scale_px(12),
+        padding=(scale_px(8), scale_px(4)),
+        font=ui_font(9),
     )
     style.map(
         "TCombobox",
-        fieldbackground=[("readonly", PALETTE["entry_bg"]), ("disabled", PALETTE["sidebar"])],
+        bordercolor=[("focus", PALETTE["accent"]), ("active", PALETTE["border_strong"])],
+        lightcolor=[("focus", PALETTE["accent"])],
+        darkcolor=[("focus", PALETTE["accent"])],
+        fieldbackground=[("readonly", PALETTE["entry_bg"]), ("disabled", PALETTE["surface_alt"])],
         foreground=[("readonly", PALETTE["text"]), ("disabled", PALETTE["muted"])],
         background=[("active", PALETTE["control_active"])],
+        arrowcolor=[("active", PALETTE["text"]), ("disabled", PALETTE["disabled_fg"])],
     )
 
     style.configure(
@@ -278,51 +530,86 @@ def apply_theme(root: tk.Misc, theme_name: str = "light") -> None:
         background=PALETTE["control_bg"],
         foreground=PALETTE["text"],
         bordercolor=PALETTE["border"],
-        padding=(scale_px(10), scale_px(5)),
+        lightcolor=PALETTE["control_bg"],
+        darkcolor=PALETTE["control_bg"],
+        borderwidth=1,
+        relief="flat",
+        padding=(scale_px(11), scale_px(5)),
+        font=ui_font(9),
     )
     style.map(
         "TButton",
-        background=[("disabled", PALETTE["sidebar"]), ("active", PALETTE["control_active"])],
-        foreground=[("disabled", PALETTE["muted"])],
+        background=[("disabled", PALETTE["surface_alt"]), ("pressed", PALETTE["control_active"]), ("active", PALETTE["control_active"])],
+        foreground=[("disabled", PALETTE["disabled_fg"])],
+        bordercolor=[("active", PALETTE["border_strong"]), ("disabled", PALETTE["border"])],
     )
 
     style.configure(
         "Accent.TButton",
         background=PALETTE["accent"],
-        foreground="#ffffff",
-        font=("Sans", 10, "bold"),
+        foreground=PALETTE["accent_fg"],
+        font=ui_font(9, "bold"),
         padding=(scale_px(14), scale_px(6)),
         borderwidth=0,
+        relief="flat",
     )
     style.map(
         "Accent.TButton",
-        background=[("disabled", PALETTE["disabled_bg"]), ("active", PALETTE["accent_hover"])],
-        foreground=[("disabled", PALETTE["disabled_fg"]), ("active", "#ffffff")],
+        background=[("disabled", PALETTE["disabled_bg"]), ("pressed", PALETTE["accent_hover"]), ("active", PALETTE["accent_hover"])],
+        foreground=[("disabled", PALETTE["disabled_fg"]), ("active", PALETTE["accent_fg"])],
     )
 
     style.configure(
         "Danger.TButton",
         background=PALETTE["danger"],
         foreground="#ffffff",
+        font=ui_font(9, "bold"),
         padding=(scale_px(10), scale_px(5)),
         borderwidth=0,
+        relief="flat",
     )
-    style.map("Danger.TButton", background=[("active", PALETTE["danger_active"])])
+    style.map(
+        "Danger.TButton",
+        background=[("disabled", PALETTE["disabled_bg"]), ("active", PALETTE["danger_active"])],
+        foreground=[("disabled", PALETTE["disabled_fg"])],
+    )
 
-    style.configure("Tag.TButton", font=("Monospace", 9, "bold"), padding=(scale_px(6), scale_px(3)))
+    style.configure(
+        "Tag.TButton",
+        font=mono_font(9, "bold"),
+        padding=(scale_px(7), scale_px(3)),
+        background=PALETTE["surface_alt"],
+        foreground=PALETTE["accent_text"],
+        bordercolor=PALETTE["border"],
+    )
+    style.map(
+        "Tag.TButton",
+        background=[("active", PALETTE["accent_soft"])],
+        bordercolor=[("active", PALETTE["accent"])],
+    )
 
     style.configure(
         "TCheckbutton",
         background=PALETTE["bg"],
         foreground=PALETTE["text"],
-        indicatorsize=scale_px(12),
+        font=ui_font(9),
+        padding=(scale_px(2), scale_px(2)),
     )
     style.map("TCheckbutton", background=[("active", PALETTE["bg"])])
+    style.configure(
+        "Surface.TCheckbutton",
+        background=PALETTE["surface"],
+        foreground=PALETTE["text"],
+        font=ui_font(9),
+        padding=(scale_px(2), scale_px(2)),
+    )
+    style.map("Surface.TCheckbutton", background=[("active", PALETTE["surface"])])
     style.configure(
         "Toolbar.TCheckbutton",
         background=PALETTE["surface"],
         foreground=PALETTE["text"],
-        indicatorsize=scale_px(12),
+        font=ui_font(9),
+        padding=(scale_px(2), scale_px(2)),
     )
     style.map("Toolbar.TCheckbutton", background=[("active", PALETTE["surface"])])
 
@@ -331,37 +618,62 @@ def apply_theme(root: tk.Misc, theme_name: str = "light") -> None:
         background=PALETTE["sidebar"],
         foreground=PALETTE["text"],
         padding=(scale_px(4), scale_px(3)),
-        indicatorsize=scale_px(12),
+        font=ui_font(9),
     )
     style.map("Sidebar.TRadiobutton", background=[("active", PALETTE["sidebar"])])
 
-    style.configure("TNotebook", background=PALETTE["bg"], bordercolor=PALETTE["border"])
+    _install_modern_ttk_indicators(style, PALETTE)
+
+    style.configure("TNotebook", background=PALETTE["bg"], bordercolor=PALETTE["border"], borderwidth=0)
     style.configure(
         "TNotebook.Tab",
         background=PALETTE["sidebar"],
         foreground=PALETTE["muted"],
-        padding=(scale_px(12), scale_px(6)),
+        padding=(scale_px(14), scale_px(7)),
+        borderwidth=0,
+        font=ui_font(9),
     )
     style.map(
         "TNotebook.Tab",
         background=[("selected", PALETTE["surface"]), ("active", PALETTE["control_bg"])],
         foreground=[("selected", PALETTE["text"]), ("active", PALETTE["text"])],
+        font=[("selected", ui_font(9, "bold"))],
     )
 
     style.configure(
-        "TScrollbar",
-        background=PALETTE["control_bg"],
+        "Vertical.TScrollbar",
+        background=PALETTE["border_strong"],
         troughcolor=PALETTE["bg"],
-        arrowcolor=PALETTE["text"],
-        bordercolor=PALETTE["border"],
-        arrowsize=scale_px(14),
-        width=scale_px(14),
+        arrowcolor=PALETTE["bg"],
+        bordercolor=PALETTE["bg"],
+        darkcolor=PALETTE["border_strong"],
+        lightcolor=PALETTE["border_strong"],
+        gripcount=0,
+        arrowsize=scale_px(1),
+        width=scale_px(10),
+    )
+    style.map(
+        "Vertical.TScrollbar",
+        background=[("active", PALETTE["muted"]), ("pressed", PALETTE["muted"])],
+    )
+    style.configure(
+        "TScrollbar",
+        background=PALETTE["border_strong"],
+        troughcolor=PALETTE["bg"],
+        arrowcolor=PALETTE["bg"],
+        bordercolor=PALETTE["bg"],
+        gripcount=0,
+        arrowsize=scale_px(1),
+        width=scale_px(10),
     )
     style.configure(
         "TProgressbar",
         background=PALETTE["accent"],
-        troughcolor=PALETTE["control_bg"],
-        bordercolor=PALETTE["border"],
+        troughcolor=PALETTE["surface_alt"],
+        bordercolor=PALETTE["surface_alt"],
+        lightcolor=PALETTE["accent"],
+        darkcolor=PALETTE["accent"],
+        thickness=scale_px(6),
     )
 
 
@@ -380,7 +692,7 @@ class ToolTip:
 
     def _schedule(self, _event: tk.Event) -> None:
         self._cancel()
-        self._after_id = self._widget.after(450, self._show)
+        self._after_id = self._widget.after(420, self._show)
 
     def _cancel(self) -> None:
         if self._after_id is not None:
@@ -390,23 +702,24 @@ class ToolTip:
     def _show(self) -> None:
         if self._tip_win is not None or not self._text:
             return
-        x = self._widget.winfo_rootx() + scale_px(12)
+        x = self._widget.winfo_rootx() + scale_px(10)
         y = self._widget.winfo_rooty() + self._widget.winfo_height() + scale_px(4)
         win = tk.Toplevel(self._widget)
         win.wm_overrideredirect(True)
         win.wm_geometry(f"+{x}+{y}")
+        is_light = _ACTIVE_THEME == "light"
         lbl = tk.Label(
             win,
             text=self._text,
-            background="#111827",
-            foreground="#f9fafb",
+            background="#1e2430" if is_light else "#2b303b",
+            foreground="#f5f7fa",
             relief="solid",
             borderwidth=1,
-            padx=scale_px(8),
-            pady=scale_px(4),
-            font=("Sans", 9),
+            padx=scale_px(9),
+            pady=scale_px(5),
+            font=ui_font(8),
             justify="left",
-            wraplength=scale_px(320),
+            wraplength=scale_px(360),
         )
         lbl.pack()
         self._tip_win = win

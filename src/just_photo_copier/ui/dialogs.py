@@ -21,7 +21,14 @@ from ..updates import (
     install_release_update,
     relaunch_application,
 )
-from .theme import PALETTE, apply_saved_window_geometry, apply_windows_titlebar_theme, scale_px
+from .theme import (
+    PALETTE,
+    apply_saved_window_geometry,
+    apply_windows_titlebar_theme,
+    mono_font,
+    scale_px,
+    ui_font,
+)
 
 _DialogKind = Literal["info", "warning", "error", "question"]
 
@@ -113,7 +120,7 @@ class ThemedMessageDialog(tk.Toplevel):
             icon_sz // 2,
             text=glyph,
             fill="#ffffff",
-            font=("Sans", 15, "bold"),
+            font=ui_font(15, "bold"),
         )
         self._icon_canvas.pack(side="left", anchor="n", padx=(0, scale_px(14)))
 
@@ -133,7 +140,7 @@ class ThemedMessageDialog(tk.Toplevel):
                 highlightbackground=PALETTE["border"],
                 highlightthickness=1,
                 relief="flat",
-                font=("Sans", 10),
+                font=ui_font(10),
                 padx=8,
                 pady=6,
             )
@@ -150,7 +157,7 @@ class ThemedMessageDialog(tk.Toplevel):
                 text=message,
                 wraplength=scale_px(400),
                 justify="left",
-                font=("Sans", 10),
+                font=ui_font(10),
             )
             lbl.pack(side="left", anchor="w", pady=(4, 0))
             self._msg_widget = lbl
@@ -392,7 +399,7 @@ class UpdateAvailableDialog(tk.Toplevel):
         ttk.Label(
             outer,
             text=header_text,
-            font=("Sans", 11, "bold"),
+            font=ui_font(11, "bold"),
             wraplength=scale_px(630),
             justify="left",
         ).pack(anchor="w")
@@ -478,25 +485,25 @@ class UpdateAvailableDialog(tk.Toplevel):
 
     def _configure_changelog_tags(self) -> None:
         t = self._changelog_text
-        t.tag_configure("rel_hdr", font=("Sans", 13, "bold"), foreground=PALETTE["accent"])
-        t.tag_configure("rel_meta", font=("Sans", 9), foreground=PALETTE["muted"])
-        t.tag_configure("rel_sep", font=("Sans", 8), foreground=PALETTE["border"])
+        t.tag_configure("rel_hdr", font=ui_font(13, "bold"), foreground=PALETTE["accent_text"])
+        t.tag_configure("rel_meta", font=ui_font(9), foreground=PALETTE["muted"])
+        t.tag_configure("rel_sep", font=ui_font(8), foreground=PALETTE["border"])
         t.tag_configure("md_li0", lmargin1=10, lmargin2=22, spacing1=2, spacing3=2)
         t.tag_configure("md_li1", lmargin1=26, lmargin2=38, spacing1=1, spacing3=2)
         t.tag_configure(
             "md_heading",
-            font=("Sans", 10, "bold"),
+            font=ui_font(10, "bold"),
             foreground=PALETTE["text"],
             spacing1=6,
             spacing3=3,
         )
-        t.tag_configure("md_bold", font=("Sans", 10, "bold"), foreground=PALETTE["text"])
+        t.tag_configure("md_bold", font=ui_font(10, "bold"), foreground=PALETTE["text"])
         t.tag_configure(
             "md_code",
-            font=("TkFixedFont", 9),
-            foreground=PALETTE["accent"],
+            font=mono_font(9),
+            foreground=PALETTE["accent_text"],
         )
-        t.tag_configure("md_link", foreground=PALETTE["accent"], underline=True)
+        t.tag_configure("md_link", foreground=PALETTE["accent_text"], underline=True)
 
     def _populate_releases(self, result: UpdateCheckResult, loc: str) -> None:
         releases = result.history_releases if self._history_only else result.newer_releases
