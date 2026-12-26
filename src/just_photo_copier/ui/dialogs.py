@@ -312,6 +312,30 @@ class _ThemedMessageBoxNamespace:
         dlg.wait_window(dlg)
         return bool(dlg.result)
 
+    def askyesnocancel(
+        self,
+        title: str,
+        message: str,
+        *,
+        parent: tk.Misc | None = None,
+        lang: str | None = None,
+    ) -> bool | None:
+        loc = _resolve_lang(parent, lang)
+        dlg = ThemedMessageDialog(
+            parent=parent,
+            title=title,
+            message=message,
+            kind="question",
+            buttons=(
+                (tr_for(loc, "common.yes"), True, "Accent.TButton"),
+                (tr_for(loc, "common.no"), False, "TButton"),
+                (tr_for(loc, "common.cancel"), None, "TButton"),
+            ),
+            default_result=None,
+        )
+        dlg.wait_window(dlg)
+        return dlg.result  # type: ignore[return-value]
+
 
 class UpdateAvailableDialog(tk.Toplevel):
     """Theme-aware window listing newer GitHub releases and opening the releases page."""

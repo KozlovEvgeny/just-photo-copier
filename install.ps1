@@ -502,7 +502,7 @@ if (-not (Test-Path $targetPy)) {
 }
 
 if ($targetPy -and (Test-Path $IconPng)) {
-    $convScript = "from PIL import Image; Image.open(r'$IconPng').save(r'$IconIco', format='ICO', sizes=[(256,256),(64,64),(48,48),(32,32),(16,16)])"
+    $convScript = "from PIL import Image; Image.open(r'$IconPng').convert('RGBA').save(r'$IconIco', format='ICO', bitmap_format='bmp', sizes=[(64,64),(48,48),(32,32),(16,16)])"
     $icoCode = Invoke-NativeQuiet {
         if ($targetPy -eq "py -3") { & py -3 -c $convScript } else { & $targetPy -c $convScript }
     }

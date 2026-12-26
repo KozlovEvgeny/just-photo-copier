@@ -9,7 +9,7 @@ import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
-from tkinter import ttk
+from tkinter import font as tkfont, ttk
 from typing import Callable
 from urllib.parse import urlparse
 from urllib.request import url2pathname
@@ -44,11 +44,13 @@ from .theme import (
     apply_theme,
     apply_window_maximized,
     apply_windows_titlebar_theme,
+    apply_windows_window_icon,
     configure_hidpi,
     load_app_icons,
     load_windows_icon_path,
     mono_font,
     pick_directory,
+    resolve_ctrl_shortcut_key,
     scale_px,
     ui_font,
 )
@@ -404,12 +406,15 @@ class MainWindow(tk.Tk):
         self._thumb_w = scale_px(_THUMB_W)
         self._thumb_h = scale_px(_THUMB_H)
         self._app_icons = load_app_icons()
+        self._win_ico_path: Path | None = None
         win_ico_applied = False
         if sys.platform == "win32":
             ico_path = load_windows_icon_path()
+            self._win_ico_path = ico_path
             if ico_path is not None:
                 try:
                     self.iconbitmap(default=str(ico_path))
+                    self.iconbitmap(str(ico_path))
                     win_ico_applied = True
                 except tk.TclError:
                     win_ico_applied = False
@@ -472,7 +477,6 @@ class MainWindow(tk.Tk):
         self._sort_var = tk.StringVar(value="")
         self._ext_values: list[str] = []
         self._cam_values: list[str] = []
-        self._reimport_var = tk.BooleanVar(value=not config.skip_duplicates)
 
         self._build_ui()
         self._geom_tracker = WindowGeometryTracker(
@@ -489,21 +493,19 @@ class MainWindow(tk.Tk):
         )
         if config.window_maximized:
             self.after_idle(self._restore_window_maximized)
+        if sys.platform == "win32" and self._win_ico_path is not None:
+            self.after_idle(self._apply_windows_icon)
+            self.bind("<Map>", lambda _e: self._apply_windows_icon(), add="+")
         self._refresh_sources()
         self._update_dest_summary()
         self._update_source_path_bar()
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.bind("<F1>", lambda _e: self._on_help_clicked())
-        self.bind("<Control-f>", self._on_focus_search)
-        self.bind("<Control-F>", self._on_focus_search)
         self.bind("<space>", self._on_space_pressed)
-        self.bind("<Control-a>", self._on_select_all_pressed)
-        self.bind("<Control-A>", self._on_select_all_pressed)
+        self.bind("<Control-KeyPress>", self._on_ctrl_cmd_keypress)
         if sys.platform == "darwin":
-            self.bind("<Command-a>", self._on_select_all_pressed)
-            self.bind("<Command-A>", self._on_select_all_pressed)
-            self.bind("<Command-f>", self._on_focus_search)
+            self.bind("<Command-KeyPress>", self._on_ctrl_cmd_keypress)
 
         self._ui_queue_after_id = self.after(40, self._drain_ui_queue)
         self._poll_devices_after_id = self.after(4000, self._poll_devices_timer)
@@ -518,43 +520,14 @@ class MainWindow(tk.Tk):
     # ------------------------------------------------------------------ UI Layout
 
     def _build_ui(self) -> None:
-        # Global bottom status bar spans full window width (pack bottom-first so it never clips)
+        # Unified global bottom status bar spans full window width (pack bottom-first so it never clips)
         self._item_info_full = ""
-        self._global_status_bar = tk.Frame(
-            self,
-            background=PALETTE["surface_alt"],
-            padx=scale_px(12),
-            pady=scale_px(5),
-        )
+        self._dest_preview_full = ""
+        self._global_status_bar = tk.Frame(self, background=PALETTE["surface"])
         self._global_status_bar.pack(side="bottom", fill="x")
 
         self._global_status_sep = tk.Frame(self, height=1, background=PALETTE["border"])
         self._global_status_sep.pack(side="bottom", fill="x")
-
-        self._version_lbl = tk.Label(
-            self._global_status_bar,
-            text=f"{APP_NAME} {__version__}",
-            background=PALETTE["surface_alt"],
-            foreground=PALETTE["muted"],
-            font=ui_font(9),
-            anchor="w",
-        )
-        self._version_lbl.pack(side="left", padx=(0, scale_px(12)))
-
-        self._item_info_var = tk.StringVar(value=tr("main.card.hint_default"))
-        self._item_info_lbl = tk.Label(
-            self._global_status_bar,
-            textvariable=self._item_info_var,
-            background=PALETTE["surface_alt"],
-            foreground=PALETTE["text"],
-            font=ui_font(9),
-            anchor="e",
-            justify="right",
-            width=1,
-        )
-        self._item_info_lbl.pack(side="left", fill="x", expand=True)
-        self._item_info_tip = ToolTip(self._item_info_lbl, "")
-        self._item_info_lbl.bind("<Configure>", lambda e: self._fit_item_info_label(e.width), add="+")
 
         self._paned = ttk.PanedWindow(self, orient="horizontal")
         self._paned.pack(fill="both", expand=True)
@@ -564,6 +537,8 @@ class MainWindow(tk.Tk):
         self._paned.add(self._sidebar, weight=0)
         self._paned.add(self._main_area, weight=1)
 
+        self._build_global_status_contents()
+
         self._paned.bind("<Configure>", self._on_paned_configure, add="+")
         self._paned.bind(
             "<ButtonRelease-1>",
@@ -571,10 +546,16 @@ class MainWindow(tk.Tk):
             add="+",
         )
         self._sidebar.bind("<Configure>", self._on_sidebar_configure, add="+")
+        self._main_area.bind("<Configure>", self._sync_global_status_split, add="+")
+
+    def _apply_windows_icon(self) -> None:
+        if not self._closing and self.winfo_exists() and self._win_ico_path is not None:
+            apply_windows_window_icon(self, self._win_ico_path)
 
     def _restore_window_maximized(self) -> None:
         if not self._closing and self.winfo_exists():
             apply_window_maximized(self)
+            self._apply_windows_icon()
 
     def _save_window_geometry(self, w: int, h: int, x: int, y: int) -> None:
         self.config_obj.window_width = max(scale_px(960), int(w))
@@ -618,6 +599,7 @@ class MainWindow(tk.Tk):
             self._initial_sidebar_px = target
             self._paned.sashpos(0, target)
             self._update_sidebar_wraplengths(sidebar_width=target)
+            self.after_idle(self._sync_global_status_split)
         except tk.TclError:
             pass
         finally:
@@ -629,11 +611,36 @@ class MainWindow(tk.Tk):
         if not self._closing and self.winfo_exists():
             self._sash_ready = True
             self._update_sidebar_wraplengths()
+            self._sync_global_status_split()
 
     def _on_sidebar_configure(self, event: tk.Event) -> None:
-        self._update_sidebar_wraplengths(sidebar_width=getattr(event, "width", None))
+        sb_w = getattr(event, "width", None)
+        self._update_sidebar_wraplengths(sidebar_width=sb_w)
+        self._sync_global_status_split()
         if self._sash_ready:
             self._schedule_save_sidebar_width()
+
+    def _sync_global_status_split(self, _event: tk.Event | None = None) -> None:
+        if self._closing or not self.winfo_exists():
+            return
+        try:
+            left_w = 0
+            if (
+                hasattr(self, "_main_area")
+                and self._main_area.winfo_exists()
+                and self._main_area.winfo_ismapped()
+                and self.winfo_ismapped()
+            ):
+                delta = int(self._main_area.winfo_rootx()) - int(self.winfo_rootx())
+                if delta > scale_px(100):
+                    left_w = delta
+            if left_w <= 0:
+                left_w = self._current_sidebar_width() or self._initial_sidebar_px
+            if hasattr(self, "_global_status_left") and self._global_status_left.winfo_exists():
+                if int(self._global_status_left.cget("width")) != left_w:
+                    self._global_status_left.configure(width=left_w)
+        except (tk.TclError, ValueError):
+            pass
 
     def _update_sidebar_wraplengths(self, sidebar_width: int | None = None) -> None:
         if self._no_devices_lbl is not None and self._no_devices_lbl.winfo_exists():
@@ -649,6 +656,10 @@ class MainWindow(tk.Tk):
                     self._no_devices_lbl.configure(wraplength=dev_wrap)
             except (tk.TclError, ValueError):
                 pass
+        if hasattr(self, "_dest_photo_full"):
+            self._fit_label_text(self._dest_photo_path_lbl, self._dest_photo_full, mode="middle")
+        if hasattr(self, "_dest_video_full") and self._dest_video_row.winfo_ismapped():
+            self._fit_label_text(self._dest_video_path_lbl, self._dest_video_full, mode="middle")
 
     def _current_sidebar_width(self) -> int | None:
         min_sb = scale_px(210)
@@ -838,6 +849,8 @@ class MainWindow(tk.Tk):
             cursor="hand2",
         )
         self._dest_photo_tag.pack(side="left", padx=(0, scale_px(6)))
+        self._dest_photo_full = ""
+        self._dest_video_full = ""
         self._dest_photo_path_lbl = tk.Label(
             self._dest_photo_row,
             text="",
@@ -845,9 +858,15 @@ class MainWindow(tk.Tk):
             foreground=PALETTE["text"],
             font=mono_font(8),
             anchor="w",
+            width=1,
             cursor="hand2",
         )
         self._dest_photo_path_lbl.pack(side="left", fill="x", expand=True)
+        self._dest_photo_path_lbl.bind(
+            "<Configure>",
+            lambda e: self._fit_label_text(self._dest_photo_path_lbl, self._dest_photo_full, e.width, mode="middle"),
+            add="+",
+        )
 
         # Video destination row (shown only when separate_video_dir is enabled)
         self._dest_video_row = tk.Frame(self._dest_card, background=PALETTE["surface"], cursor="hand2")
@@ -869,9 +888,15 @@ class MainWindow(tk.Tk):
             foreground=PALETTE["text"],
             font=mono_font(8),
             anchor="w",
+            width=1,
             cursor="hand2",
         )
         self._dest_video_path_lbl.pack(side="left", fill="x", expand=True)
+        self._dest_video_path_lbl.bind(
+            "<Configure>",
+            lambda e: self._fit_label_text(self._dest_video_path_lbl, self._dest_video_full, e.width, mode="middle"),
+            add="+",
+        )
 
         for w in (
             self._dest_photo_row,
@@ -891,18 +916,67 @@ class MainWindow(tk.Tk):
     def _build_main_area(self, parent: tk.Misc) -> tk.Frame:
         main = tk.Frame(parent, background=PALETTE["bg"])
 
-        # ---------------- Row 1: Dedicated Source Path Bar + Theme Switch + Settings + Help
+        # ---------------- Row 1: Dedicated Source Path Bar + Mark / Unmark / Import Actions
         self._top_bar = tk.Frame(
             main,
             background=PALETTE["surface"],
             padx=scale_px(12),
-            pady=scale_px(8),
+            pady=scale_px(7),
         )
         self._top_bar.pack(fill="x")
 
-        # Pack right-side utilities FIRST so they can never be clipped by a long source path
+        # Pack right-side action buttons FIRST so they never clip against long source paths
+        top_actions = tk.Frame(self._top_bar, background=PALETTE["surface"])
+        top_actions.pack(side="right")
+        self._top_action_col = top_actions
+
+        self._mark_dup_btn = IconButton(
+            top_actions,
+            icon=("import", "checkbox_checked"),
+            variant="accent",
+            bg=PALETTE["surface"],
+            padx=14,
+            pady=6,
+            icon_size=14,
+            bold=True,
+            tooltip=tr("main.action.mark_downloaded_tip"),
+            command=self._on_mark_downloaded_clicked,
+        )
+        self._mark_dup_btn.set_disabled(True)
+        self._mark_dup_btn.pack(side="left", fill="y", padx=(0, scale_px(6)))
+
+        self._unmark_dup_btn = IconButton(
+            top_actions,
+            icon=("import", "checkbox_empty"),
+            variant="accent",
+            bg=PALETTE["surface"],
+            padx=14,
+            pady=6,
+            icon_size=14,
+            bold=True,
+            tooltip=tr("main.action.unmark_downloaded_tip"),
+            command=self._on_unmark_downloaded_clicked,
+        )
+        self._unmark_dup_btn.set_disabled(True)
+        self._unmark_dup_btn.pack(side="left", fill="y", padx=(0, scale_px(8)))
+
+        self._import_btn = IconButton(
+            top_actions,
+            text=tr("main.action.import"),
+            icon="import",
+            variant="accent",
+            bg=PALETTE["surface"],
+            padx=14,
+            pady=6,
+            bold=True,
+            tooltip=tr("main.action.import_tip"),
+            command=self._on_import_clicked,
+        )
+        self._import_btn.set_disabled(True)
+        self._import_btn.pack(side="left", fill="y")
+
         self._help_btn = IconButton(
-            self._top_bar,
+            top_actions,
             icon="help",
             variant="ghost",
             bg=PALETTE["surface"],
@@ -912,22 +986,9 @@ class MainWindow(tk.Tk):
             tooltip=tr("main.help.tip"),
             command=self._on_help_clicked,
         )
-        self._help_btn.pack(side="right")
+        self._help_btn.pack(side="left", padx=(scale_px(6), 0))
 
-        self._settings_btn = IconButton(
-            self._top_bar,
-            text=tr("main.settings.btn"),
-            icon="settings",
-            variant="subtle",
-            bg=PALETTE["surface"],
-            padx=9,
-            pady=4,
-            tooltip=tr("main.settings.tip"),
-            command=self._on_settings_clicked,
-        )
-        self._settings_btn.pack(side="right", padx=(0, scale_px(6)))
-
-        # Dedicated Source Path Pill (takes remaining width on the left)
+        # Dedicated Source Path Pill fills remaining width on the left
         self._source_pill = tk.Frame(
             self._top_bar,
             background=PALETTE["surface_alt"],
@@ -1039,12 +1100,11 @@ class MainWindow(tk.Tk):
 
         self._sort_lbl = tk.Label(
             self._search_row,
-            text=tr("main.search.sort_label"),
             background=PALETTE["surface"],
-            foreground=PALETTE["muted"],
-            font=ui_font(8, "bold"),
+            borderwidth=0,
         )
-        self._sort_lbl.pack(side="left", padx=(0, scale_px(5)))
+        self._sort_lbl.pack(side="left", padx=(0, scale_px(6)))
+        ToolTip(self._sort_lbl, tr("main.search.sort_tip"))
 
         self._sort_labels = [tr(key) for _, key in _SORT_CODES]
         self._sort_var.set(self._sort_labels[0])
@@ -1053,11 +1113,24 @@ class MainWindow(tk.Tk):
             textvariable=self._sort_var,
             values=self._sort_labels,
             state="readonly",
-            width=20,
+            width=17,
         )
         self._sort_combo.pack(side="left")
-        self._sort_combo.bind("<<ComboboxSelected>>", lambda _e: self._apply_filters())
+        self._sort_combo.bind("<<ComboboxSelected>>", self._on_sort_combo_selected)
         ToolTip(self._sort_combo, tr("main.search.sort_tip"))
+
+        self._settings_btn = IconButton(
+            self._search_row,
+            icon="settings",
+            variant="ghost",
+            bg=PALETTE["surface"],
+            padx=6,
+            pady=4,
+            icon_size=15,
+            tooltip=tr("main.settings.tip"),
+            command=self._on_settings_clicked,
+        )
+        self._settings_btn.pack(side="left", padx=(scale_px(6), 0))
 
         # ---------------- Collapsible Advanced Filters Drawer
         self._filters_drawer = tk.Frame(
@@ -1107,7 +1180,25 @@ class MainWindow(tk.Tk):
         self._select_right = tk.Frame(self._chips_row, background=PALETTE["bg"])
         self._select_right.pack(side="right")
 
-        self._select_modes = ("all", "new", "missing", "none")
+        # Keep Select combobox right-aligned directly below Sort combobox (matching Settings icon column)
+        self._select_right_spacer = tk.Frame(
+            self._select_right,
+            background=PALETTE["bg"],
+            width=self._settings_btn.winfo_reqwidth(),
+            height=1,
+        )
+        self._select_right_spacer.pack(side="right", padx=(scale_px(6), 0))
+        self._settings_btn.bind("<Configure>", self._sync_select_right_spacer, add="+")
+
+        self._select_icon_lbl = tk.Label(
+            self._select_right,
+            background=PALETTE["bg"],
+            borderwidth=0,
+        )
+        self._select_icon_lbl.pack(side="left", padx=(0, scale_px(6)))
+        ToolTip(self._select_icon_lbl, tr("main.select.dropdown_tip"))
+
+        self._select_modes = ("all", "new", "missing", "errors", "none")
         self._select_var = tk.StringVar(value=tr("main.select.dropdown"))
         self._select_combo = ttk.Combobox(
             self._select_right,
@@ -1116,10 +1207,11 @@ class MainWindow(tk.Tk):
                 tr("main.action.all"),
                 tr("main.action.new"),
                 tr("main.action.missing"),
+                tr("main.select.errors"),
                 tr("main.action.none"),
             ],
             state="readonly",
-            width=20,
+            width=17,
         )
         self._select_combo.pack(side="left")
         self._select_combo.bind("<<ComboboxSelected>>", self._on_select_combo_chosen)
@@ -1189,6 +1281,7 @@ class MainWindow(tk.Tk):
         self._canvas.pack(side="left", fill="both", expand=True)
 
         self._canvas.bind("<Configure>", self._on_canvas_resize)
+        self._canvas.bind("<Button-1>", lambda _e: self._focus_file_list(), add="+")
         self._bind_mousewheel(self._canvas)
 
         self._show_empty_state(
@@ -1196,24 +1289,56 @@ class MainWindow(tk.Tk):
             tr("main.empty.no_source_subtitle"),
         )
 
-        # ---------------- Bottom Unified Action & Status Dock
-        self._bot_sep = tk.Frame(main, height=1, background=PALETTE["border"])
-        self._bot_sep.pack(fill="x")
+        self._refresh_toolbar_icons()
+        self._refresh_empty_icon()
+        return main
 
-        self._status_bar = tk.Frame(
-            main,
+    def _refresh_toolbar_icons(self) -> None:
+        self._sort_icon_img = make_icon("sort", PALETTE["muted"], size=15, bg=PALETTE["surface"])
+        self._sort_lbl.configure(image=self._sort_icon_img, text="", background=PALETTE["surface"])
+        self._select_icon_img = make_icon("checkbox_checked", PALETTE["muted"], size=15, bg=PALETTE["bg"])
+        self._select_icon_lbl.configure(image=self._select_icon_img, text="", background=PALETTE["bg"])
+
+    # ------------------------------------------------------------------ Unified Bottom Status Bar
+
+    def _build_global_status_contents(self) -> None:
+        # Left zone under the sidebar (tracks paned sash X position)
+        self._global_status_left = tk.Frame(
+            self._global_status_bar,
+            background=PALETTE["surface"],
+            width=self._initial_sidebar_px,
+            padx=scale_px(12),
+            pady=scale_px(7),
+        )
+        self._global_status_left.pack(side="left", fill="y")
+        self._global_status_left.pack_propagate(False)
+
+        self._version_lbl = tk.Label(
+            self._global_status_left,
+            text=f"{APP_NAME} {__version__}",
+            background=PALETTE["surface"],
+            foreground=PALETTE["muted"],
+            font=ui_font(9),
+            anchor="w",
+        )
+        self._version_lbl.pack(side="left", fill="x", expand=True)
+
+        # Right zone starting at the sidebar/main-area divider
+        self._global_status_right = tk.Frame(
+            self._global_status_bar,
             background=PALETTE["surface"],
             padx=scale_px(12),
-            pady=scale_px(8),
+            pady=scale_px(7),
         )
-        self._status_bar.pack(fill="x")
+        self._global_status_right.pack(side="left", fill="both", expand=True)
+        self._status_bar = self._global_status_right
 
-        self._status_idle_frame = tk.Frame(self._status_bar, background=PALETTE["surface"])
+        self._status_idle_frame = tk.Frame(self._global_status_right, background=PALETTE["surface"])
         self._status_idle_frame.pack(fill="x")
 
-        # Pack right-side action buttons FIRST so they can never be clipped by long file paths
+        # Left-aligned action buttons right next to the panel divider
         action_col = tk.Frame(self._status_idle_frame, background=PALETTE["surface"])
-        action_col.pack(side="right")
+        action_col.pack(side="left")
         self._action_col = action_col
 
         self._selected_stats_var = tk.StringVar(value=tr("main.stats.selected_zero"))
@@ -1238,83 +1363,43 @@ class MainWindow(tk.Tk):
         self._sum_sel_lbl.pack(side="left")
         self._sum_tip = ToolTip(self._sum_pill, self._stats_var.get())
 
-        self._reimport_switch = ToggleSwitch(
-            action_col,
-            variable=self._reimport_var,
-            text=tr("main.action.reimport"),
-            bg=PALETTE["surface"],
-            switch_side="left",
-            command=self._on_reimport_toggled,
-        )
-        self._reimport_switch.pack(side="left", padx=(0, scale_px(8)))
-        ToolTip(self._reimport_switch, tr("main.action.reimport_tip"))
-
-        self._mark_dup_btn = IconButton(
-            action_col,
-            icon=("import", "checkbox_checked"),
-            variant="accent",
-            bg=PALETTE["surface"],
-            padx=14,
-            pady=6,
-            icon_size=14,
-            bold=True,
-            tooltip=tr("main.action.mark_downloaded_tip"),
-            command=self._on_mark_downloaded_clicked,
-        )
-        self._mark_dup_btn.set_disabled(True)
-        self._mark_dup_btn.pack(side="left", fill="y", padx=(0, scale_px(6)))
-
-        self._unmark_dup_btn = IconButton(
-            action_col,
-            icon=("import", "checkbox_empty"),
-            variant="accent",
-            bg=PALETTE["surface"],
-            padx=14,
-            pady=6,
-            icon_size=14,
-            bold=True,
-            tooltip=tr("main.action.unmark_downloaded_tip"),
-            command=self._on_unmark_downloaded_clicked,
-        )
-        self._unmark_dup_btn.set_disabled(True)
-        self._unmark_dup_btn.pack(side="left", fill="y", padx=(0, scale_px(8)))
-
-        self._import_btn = IconButton(
-            action_col,
-            text=tr("main.action.import"),
-            icon="import",
-            variant="accent",
-            bg=PALETTE["surface"],
-            padx=14,
-            pady=6,
-            bold=True,
-            tooltip=tr("main.action.import_tip"),
-            command=self._on_import_clicked,
-        )
-        self._import_btn.set_disabled(True)
-        self._import_btn.pack(side="left", fill="y")
-
-        # Left side of action dock: dedicated destination output path preview
+        # Right side of status bar: focused file details + destination output path preview
         info_col = tk.Frame(self._status_idle_frame, background=PALETTE["surface"])
-        info_col.pack(side="left", fill="x", expand=True, padx=(0, scale_px(12)))
+        info_col.pack(side="left", fill="x", expand=True, padx=(scale_px(12), 0))
         self._info_col = info_col
 
+        self._item_info_var = tk.StringVar(value=tr("main.card.hint_default"))
         self._dest_preview_var = tk.StringVar(value="")
+
+        self._item_info_lbl = tk.Label(
+            info_col,
+            textvariable=self._item_info_var,
+            background=PALETTE["surface"],
+            foreground=PALETTE["text"],
+            font=ui_font(9),
+            anchor="e",
+            justify="right",
+            width=1,
+        )
+        self._item_info_lbl.pack(fill="x")
+        self._item_info_tip = ToolTip(self._item_info_lbl, tr("main.card.hint_default"))
+        self._item_info_lbl.bind("<Configure>", lambda e: self._fit_item_info_label(e.width), add="+")
+
         self._dest_preview_lbl = tk.Label(
             info_col,
             textvariable=self._dest_preview_var,
             background=PALETTE["surface"],
             foreground=PALETTE["muted"],
             font=mono_font(8),
-            anchor="w",
+            anchor="e",
+            justify="right",
             width=1,
         )
-        self._dest_preview_lbl.pack(fill="x")
         self._dest_preview_tip = ToolTip(self._dest_preview_lbl, "")
         self._dest_preview_lbl.bind("<Configure>", lambda e: self._fit_dest_preview_label(e.width), add="+")
 
         # Busy progress bar frame (swaps in during scan/import)
-        self._status_busy_frame = tk.Frame(self._status_bar, background=PALETTE["surface"])
+        self._status_busy_frame = tk.Frame(self._global_status_right, background=PALETTE["surface"])
         self._progress_text_var = tk.StringVar(value="")
         self._cancel_op_btn = IconButton(
             self._status_busy_frame,
@@ -1342,9 +1427,6 @@ class MainWindow(tk.Tk):
             anchor="w",
         )
         self._progress_lbl.pack(fill="x")
-
-        self._refresh_empty_icon()
-        return main
 
     # ------------------------------------------------------------------ Advanced Search Filters Drawer
 
@@ -1376,7 +1458,7 @@ class MainWindow(tk.Tk):
         self._adv_type_var.set(self._adv_type_labels[0])
         self._adv_type_combo = ttk.Combobox(r1, textvariable=self._adv_type_var, values=self._adv_type_labels, state="readonly", width=11)
         self._adv_type_combo.pack(side="left", padx=(0, scale_px(12)))
-        self._adv_type_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_adv_filter_changed())
+        self._adv_type_combo.bind("<<ComboboxSelected>>", self._on_adv_combo_selected)
         ToolTip(self._adv_type_combo, tr("main.search.filter_type_tip"))
 
         # Status filter
@@ -1392,7 +1474,7 @@ class MainWindow(tk.Tk):
         self._adv_status_var.set(self._adv_status_labels[0])
         self._adv_status_combo = ttk.Combobox(r1, textvariable=self._adv_status_var, values=self._adv_status_labels, state="readonly", width=12)
         self._adv_status_combo.pack(side="left", padx=(0, scale_px(12)))
-        self._adv_status_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_adv_filter_changed())
+        self._adv_status_combo.bind("<<ComboboxSelected>>", self._on_adv_combo_selected)
         ToolTip(self._adv_status_combo, tr("main.search.filter_status_tip"))
 
         # Extension / Format filter
@@ -1400,7 +1482,7 @@ class MainWindow(tk.Tk):
         self._adv_ext_var.set(tr("main.search.all_formats"))
         self._adv_ext_combo = ttk.Combobox(r1, textvariable=self._adv_ext_var, values=[tr("main.search.all_formats")], state="readonly", width=12)
         self._adv_ext_combo.pack(side="left", padx=(0, scale_px(12)))
-        self._adv_ext_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_adv_filter_changed())
+        self._adv_ext_combo.bind("<<ComboboxSelected>>", self._on_adv_combo_selected)
         ToolTip(self._adv_ext_combo, tr("main.search.filter_format_tip"))
 
         # Camera model filter
@@ -1408,7 +1490,7 @@ class MainWindow(tk.Tk):
         self._adv_cam_var.set(tr("main.search.all_cameras"))
         self._adv_cam_combo = ttk.Combobox(r1, textvariable=self._adv_cam_var, values=[tr("main.search.all_cameras")], state="readonly", width=16)
         self._adv_cam_combo.pack(side="left")
-        self._adv_cam_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_adv_filter_changed())
+        self._adv_cam_combo.bind("<<ComboboxSelected>>", self._on_adv_combo_selected)
         ToolTip(self._adv_cam_combo, tr("main.search.filter_camera_tip"))
 
         # Row 2: Date range, quick presets, Min size, Reset
@@ -1464,7 +1546,7 @@ class MainWindow(tk.Tk):
         self._adv_size_var.set(self._adv_size_labels[0])
         self._adv_size_combo = ttk.Combobox(r2, textvariable=self._adv_size_var, values=self._adv_size_labels, state="readonly", width=10)
         self._adv_size_combo.pack(side="left")
-        self._adv_size_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_adv_filter_changed())
+        self._adv_size_combo.bind("<<ComboboxSelected>>", self._on_adv_combo_selected)
         ToolTip(self._adv_size_combo, tr("main.search.filter_size_tip"))
 
         self._reset_filters_btn = IconButton(
@@ -1528,6 +1610,21 @@ class MainWindow(tk.Tk):
         self._sync_filter_button_badge()
         self._apply_filters()
 
+    def _on_adv_combo_selected(self, _event: tk.Event | None = None) -> None:
+        self._on_adv_filter_changed()
+        self._focus_file_list()
+
+    def _on_sort_combo_selected(self, _event: tk.Event | None = None) -> None:
+        self._apply_filters()
+        self._focus_file_list()
+
+    def _sync_select_right_spacer(self, event: tk.Event | None = None) -> None:
+        w = int(getattr(event, "width", 0) or 0) if event is not None else 0
+        if w <= 1:
+            w = self._settings_btn.winfo_reqwidth()
+        if w > 1 and self._select_right_spacer.winfo_exists():
+            self._select_right_spacer.configure(width=w)
+
     def _clear_filter_controls(self) -> None:
         self._search_var.set("")
         self._search_bar._cancel_debounce()
@@ -1570,12 +1667,69 @@ class MainWindow(tk.Tk):
     def _on_chip_selected(self, key: str) -> None:
         self._filter_var.set(key)
         self._apply_filters()
+        self._focus_file_list()
+
+    def _focus_file_list(self) -> None:
+        target = self._canvas if self._canvas.winfo_ismapped() else self
+        try:
+            target.focus_set()
+        except tk.TclError:
+            pass
+
+    @staticmethod
+    def _is_text_input_widget(widget: object) -> bool:
+        if isinstance(widget, ttk.Combobox):
+            try:
+                return not bool(widget.instate(["readonly"]))
+            except tk.TclError:
+                return False
+        return isinstance(widget, (tk.Entry, ttk.Entry, tk.Text))
 
     def _on_focus_search(self, _event: tk.Event) -> str:
         self._search_bar.focus_input()
         return "break"
 
     # ------------------------------------------------------------------ Source Path Bar Actions
+
+    def _fit_label_text(
+        self,
+        label: tk.Label,
+        full_text: str,
+        px_width: int | None = None,
+        *,
+        mode: str = "middle",
+    ) -> None:
+        if not label.winfo_exists():
+            return
+        if not full_text:
+            label.configure(text="")
+            return
+        w = px_width if (px_width is not None and px_width > 20) else label.winfo_width()
+        if w <= 20:
+            fitted = ellipsize_middle(full_text, 22) if mode == "middle" else ellipsize_end(full_text, 22)
+            label.configure(text=fitted)
+            return
+        avail = max(16, w - scale_px(4))
+        try:
+            fnt = tkfont.Font(root=self, font=label.cget("font"))
+            if fnt.measure(full_text) <= avail:
+                label.configure(text=full_text)
+                return
+            lo, hi = 4, len(full_text)
+            best = "…"
+            while lo <= hi:
+                mid = (lo + hi) // 2
+                cand = ellipsize_middle(full_text, mid) if mode == "middle" else ellipsize_end(full_text, mid)
+                if fnt.measure(cand) <= avail:
+                    best = cand
+                    lo = mid + 1
+                else:
+                    hi = mid - 1
+            label.configure(text=best)
+        except tk.TclError:
+            max_chars = max(10, int(avail // max(5.5, scale_px(6.8))))
+            fitted = ellipsize_middle(full_text, max_chars) if mode == "middle" else ellipsize_end(full_text, max_chars)
+            label.configure(text=fitted)
 
     def _fit_source_path(self, px_width: int) -> None:
         if not self._source_path_full or px_width < 40:
@@ -1779,10 +1933,12 @@ class MainWindow(tk.Tk):
             ic_lbl.pack(side="left", padx=(0, scale_px(8)))
             tcol = tk.Frame(card, background=bg, cursor="hand2")
             tcol.pack(side="left", fill="x", expand=True)
-            n_lbl = tk.Label(tcol, text=src.name, background=bg, foreground=fg, font=ui_font(9, "bold"), anchor="w", cursor="hand2")
+            n_lbl = tk.Label(tcol, text=src.name, background=bg, foreground=fg, font=ui_font(9, "bold"), anchor="w", width=1, cursor="hand2")
             n_lbl.pack(fill="x")
-            s_lbl = tk.Label(tcol, text=ellipsize_middle(src.subtitle, 28), background=bg, foreground=PALETTE["muted"], font=ui_font(8), anchor="w", cursor="hand2")
+            n_lbl.bind("<Configure>", lambda e, l=n_lbl, txt=src.name: self._fit_label_text(l, txt, e.width, mode="end"), add="+")
+            s_lbl = tk.Label(tcol, text=ellipsize_middle(src.subtitle, 28), background=bg, foreground=PALETTE["muted"], font=ui_font(8), anchor="w", width=1, cursor="hand2")
             s_lbl.pack(fill="x")
+            s_lbl.bind("<Configure>", lambda e, l=s_lbl, txt=src.subtitle: self._fit_label_text(l, txt, e.width, mode="middle"), add="+")
             for w in (card, ic_lbl, tcol, n_lbl, s_lbl):
                 w.bind("<Button-1>", lambda _e, s=src: self._on_device_clicked(s))
             ToolTip(card, src.subtitle)
@@ -1808,16 +1964,19 @@ class MainWindow(tk.Tk):
             self._recent_img_refs.append(img)
             ic = tk.Label(row, image=img, background=bg, borderwidth=0, cursor="hand2")
             ic.pack(side="left", padx=(0, scale_px(7)))
+            display_name = p.name or folder_str
             lbl = tk.Label(
                 row,
-                text=ellipsize_end(p.name or folder_str, 24),
+                text=ellipsize_end(display_name, 24),
                 background=bg,
                 foreground=fg,
                 font=ui_font(9, "bold" if is_active else "normal"),
                 anchor="w",
+                width=1,
                 cursor="hand2",
             )
             lbl.pack(side="left", fill="x", expand=True)
+            lbl.bind("<Configure>", lambda e, l=lbl, txt=display_name: self._fit_label_text(l, txt, e.width, mode="end"), add="+")
 
             def _enter(_e: tk.Event, r: tk.Frame = row, i: tk.Label = ic, l: tk.Label = lbl, act: bool = is_active) -> None:
                 if not act:
@@ -1923,6 +2082,7 @@ class MainWindow(tk.Tk):
         self._rebuild_recent_list()
         self._apply_sources(self._sources)
         self._update_source_path_bar()
+        self._focus_file_list()
 
         self._is_busy = True
         self.thumbs.pause()
@@ -2732,6 +2892,7 @@ class MainWindow(tk.Tk):
         self._focused_item = item
         self._sync_visible_card_visuals()
         self._update_counters()
+        self._focus_file_list()
 
     def _on_card_check(self, item: MediaItem, var: tk.BooleanVar) -> None:
         item.selected = var.get()
@@ -2741,9 +2902,10 @@ class MainWindow(tk.Tk):
         if card:
             self._sync_card_visual(card)
         self._update_counters()
+        self._focus_file_list()
 
     def _on_space_pressed(self, event: tk.Event) -> None:
-        if isinstance(event.widget, (tk.Entry, ttk.Entry, ttk.Combobox, tk.Text)):
+        if self._is_text_input_widget(getattr(event, "widget", None)):
             return
         if self._focused_item is None:
             return
@@ -2754,12 +2916,31 @@ class MainWindow(tk.Tk):
             self._sync_card_visual(card)
         self._update_counters()
 
+    def _on_ctrl_cmd_keypress(self, event: tk.Event) -> str | None:
+        letter = resolve_ctrl_shortcut_key(event)
+        if not letter:
+            return None
+        shift = bool(int(getattr(event, "state", 0)) & 0x0001)
+        if letter == "a":
+            return self._on_deselect_all_pressed(event) if shift else self._on_select_all_pressed(event)
+        if letter == "f" and not shift:
+            return self._on_focus_search(event)
+        return None
+
     def _on_select_all_pressed(self, event: tk.Event) -> str | None:
-        if isinstance(event.widget, (tk.Entry, ttk.Entry, ttk.Combobox, tk.Text)):
+        if self._is_text_input_widget(getattr(event, "widget", None)):
             return None
         if not self._visible_items:
             return None
         self._set_selection_mode("all")
+        return "break"
+
+    def _on_deselect_all_pressed(self, event: tk.Event) -> str | None:
+        if self._is_text_input_widget(getattr(event, "widget", None)):
+            return None
+        if not self._visible_items:
+            return None
+        self._set_selection_mode("none")
         return "break"
 
     def _on_select_combo_chosen(self, _event: tk.Event | None = None) -> None:
@@ -2771,6 +2952,7 @@ class MainWindow(tk.Tk):
             self._select_combo.selection_clear()
         except tk.TclError:
             pass
+        self._focus_file_list()
 
     def _set_selection_mode(self, mode: str) -> None:
         if self._is_busy:
@@ -2835,7 +3017,7 @@ class MainWindow(tk.Tk):
         if err_cnt > 0 and not self._is_busy:
             self._select_errors_btn.set_text(tr("main.action.errors_count", count=err_cnt))
             if not self._select_errors_btn.winfo_ismapped():
-                self._select_errors_btn.pack(side="left", padx=(scale_px(4), 0))
+                self._select_errors_btn.pack(side="left", padx=(0, scale_px(6)), before=self._select_icon_lbl)
         else:
             self._select_errors_btn.pack_forget()
 
@@ -2866,12 +3048,15 @@ class MainWindow(tk.Tk):
     def _refresh_focused_preview(self) -> None:
         it = self._focused_item
         if it is None:
+            hint = tr("main.card.hint_default")
             self._item_info_full = ""
             self._dest_preview_full = ""
-            self._item_info_var.set(tr("main.card.hint_default"))
-            self._item_info_tip._text = ""
+            self._item_info_var.set(hint)
+            self._item_info_tip._text = hint
             self._dest_preview_var.set("")
             self._dest_preview_tip._text = ""
+            if self._dest_preview_lbl.winfo_ismapped():
+                self._dest_preview_lbl.pack_forget()
             return
 
         parts = [it.filename, format_bytes(it.total_size), it.taken_at.strftime("%Y-%m-%d %H:%M")]
@@ -2896,6 +3081,8 @@ class MainWindow(tk.Tk):
             self._fit_item_info_label(info_w)
         else:
             self._item_info_var.set(ellipsize_end(self._item_info_full, 96))
+        if not self._dest_preview_lbl.winfo_ismapped():
+            self._dest_preview_lbl.pack(fill="x", pady=(scale_px(1), 0))
         dest_w = self._dest_preview_lbl.winfo_width()
         if dest_w >= 40:
             self._fit_dest_preview_label(dest_w)
@@ -2905,25 +3092,24 @@ class MainWindow(tk.Tk):
 
     def _update_dest_summary(self) -> None:
         photo_dir = self.config_obj.photo_dest_dir
-        self._dest_photo_path_lbl.configure(text=ellipsize_middle(photo_dir, 20))
+        self._dest_photo_full = photo_dir
+        self._fit_label_text(self._dest_photo_path_lbl, photo_dir, mode="middle")
         tip_lines = [f"{tr('settings.dest.photo')} {photo_dir}"]
 
         if self.config_obj.separate_video_dir and self.config_obj.video_dest_dir.strip():
             video_dir = self.config_obj.effective_video_dest_dir()
-            self._dest_video_path_lbl.configure(text=ellipsize_middle(video_dir, 20))
+            self._dest_video_full = video_dir
             if not self._dest_video_row.winfo_ismapped():
                 self._dest_video_row.pack(fill="x", pady=(scale_px(5), 0))
+            self._fit_label_text(self._dest_video_path_lbl, video_dir, mode="middle")
             tip_lines.append(f"{tr('settings.dest.video')} {video_dir}")
         else:
+            self._dest_video_full = ""
             self._dest_video_row.pack_forget()
 
         self._dest_tip._text = "\n".join(tip_lines)
 
     # ------------------------------------------------------------------ Import & Context Menu
-
-    def _on_reimport_toggled(self) -> None:
-        self.config_obj.skip_duplicates = not self._reimport_var.get()
-        self.config_obj.save()
 
     def _prompt_custom_label_if_needed(self, selected: list[MediaItem]) -> str | None:
         active_templates: list[str] = []
@@ -3068,17 +3254,34 @@ class MainWindow(tk.Tk):
         if not selected:
             return
 
-        force_reimport = self._reimport_var.get()
-        if self.config_obj.skip_duplicates and not force_reimport and all(i.is_duplicate for i in selected):
-            if not messagebox.askyesno(
-                tr("main.reimport.confirm_title"),
-                tr("main.reimport.confirm_body", count=len(selected)),
-                parent=self,
-            ):
-                return
-            force_reimport = True
+        dup_items = [i for i in selected if i.is_duplicate]
+        force_reimport = False
+        if dup_items:
+            if len(dup_items) == len(selected):
+                if not messagebox.askyesno(
+                    tr("main.reimport.confirm_title"),
+                    tr("main.reimport.confirm_body", count=len(selected)),
+                    parent=self,
+                ):
+                    return
+                force_reimport = True
+            else:
+                ans = messagebox.askyesnocancel(
+                    tr("main.reimport.mixed_confirm_title"),
+                    tr(
+                        "main.reimport.mixed_confirm_body",
+                        dup_count=len(dup_items),
+                        total=len(selected),
+                        new_count=len(selected) - len(dup_items),
+                    ),
+                    parent=self,
+                )
+                if ans is None:
+                    return
+                force_reimport = bool(ans)
 
-        custom_label = self._prompt_custom_label_if_needed(selected)
+        label_targets = selected if force_reimport else [i for i in selected if not i.is_duplicate]
+        custom_label = self._prompt_custom_label_if_needed(label_targets)
         if custom_label is None:
             return
 
@@ -3114,6 +3317,7 @@ class MainWindow(tk.Tk):
                         gphoto_port=gphoto_port,
                         wpd_session=self.thumbs.get_wpd_session(),
                         force_reimport=force_reimport,
+                        skip_duplicates=True,
                         custom_label=custom_label,
                         cancel=cancel,
                         on_progress=_on_prog,
@@ -3251,20 +3455,23 @@ class MainWindow(tk.Tk):
         # Main top bars
         self._main_area.configure(background=PALETTE["bg"])
         self._top_bar.configure(background=PALETTE["surface"])
+        self._top_action_col.configure(background=PALETTE["surface"])
+        self._mark_dup_btn.refresh(bg=PALETTE["surface"])
+        self._unmark_dup_btn.refresh(bg=PALETTE["surface"])
+        self._import_btn.refresh(bg=PALETTE["surface"])
+        self._help_btn.refresh(bg=PALETTE["surface"])
         self._source_pill.configure(background=PALETTE["surface_alt"], highlightbackground=PALETTE["border"])
         self._source_sep_lbl.configure(background=PALETTE["surface_alt"], foreground=PALETTE["border_strong"])
         self._source_copy_btn.refresh(bg=PALETTE["surface_alt"])
         self._source_open_btn.refresh(bg=PALETTE["surface_alt"])
         self._update_source_path_bar()
-        self._settings_btn.refresh(bg=PALETTE["surface"])
-        self._help_btn.refresh(bg=PALETTE["surface"])
         self._top_sep1.configure(background=PALETTE["border"])
 
         # Search row & drawer
         self._search_row.configure(background=PALETTE["surface"])
         self._search_bar.refresh()
         self._filters_toggle_btn.refresh(bg=PALETTE["surface"])
-        self._sort_lbl.configure(background=PALETTE["surface"], foreground=PALETTE["muted"])
+        self._settings_btn.refresh(bg=PALETTE["surface"])
         self._filters_drawer.configure(background=PALETTE["surface_alt"])
         for r in self._drawer_rows:
             r.configure(background=PALETTE["surface_alt"])
@@ -3277,6 +3484,8 @@ class MainWindow(tk.Tk):
         self._chips_row.configure(background=PALETTE["bg"])
         self._chips_left.configure(background=PALETTE["bg"])
         self._select_right.configure(background=PALETTE["bg"])
+        self._select_right_spacer.configure(background=PALETTE["bg"])
+        self._refresh_toolbar_icons()
         for chip in self._filter_chips.values():
             chip.refresh()
         self._select_errors_btn.refresh(bg=PALETTE["bg"])
@@ -3292,23 +3501,19 @@ class MainWindow(tk.Tk):
         self._grid_container.configure(background=PALETTE["bg"])
         self._canvas.configure(background=PALETTE["bg"])
 
-        # Bottom dock & global bottom status bar
-        self._bot_sep.configure(background=PALETTE["border"])
-        self._status_bar.configure(background=PALETTE["surface"])
+        # Unified global bottom status bar
+        self._global_status_sep.configure(background=PALETTE["border"])
+        self._global_status_bar.configure(background=PALETTE["surface"])
+        self._global_status_left.configure(background=PALETTE["surface"])
+        self._global_status_right.configure(background=PALETTE["surface"])
+        self._version_lbl.configure(background=PALETTE["surface"], foreground=PALETTE["muted"])
         self._status_idle_frame.configure(background=PALETTE["surface"])
         self._info_col.configure(background=PALETTE["surface"])
+        self._item_info_lbl.configure(background=PALETTE["surface"], foreground=PALETTE["text"])
         self._dest_preview_lbl.configure(background=PALETTE["surface"], foreground=PALETTE["muted"])
-        self._global_status_sep.configure(background=PALETTE["border"])
-        self._global_status_bar.configure(background=PALETTE["surface_alt"])
-        self._version_lbl.configure(background=PALETTE["surface_alt"], foreground=PALETTE["muted"])
-        self._item_info_lbl.configure(background=PALETTE["surface_alt"], foreground=PALETTE["text"])
         self._action_col.configure(background=PALETTE["surface"])
         self._sum_pill.configure(background=PALETTE["surface_alt"], highlightbackground=PALETTE["border"])
         self._sum_sel_lbl.configure(background=PALETTE["surface_alt"], foreground=PALETTE["text"])
-        self._reimport_switch.refresh(bg=PALETTE["surface"])
-        self._mark_dup_btn.refresh(bg=PALETTE["surface"])
-        self._unmark_dup_btn.refresh(bg=PALETTE["surface"])
-        self._import_btn.refresh(bg=PALETTE["surface"])
         self._status_busy_frame.configure(background=PALETTE["surface"])
         self._progress_col.configure(background=PALETTE["surface"])
         self._progress_lbl.configure(background=PALETTE["surface"], foreground=PALETTE["text"])
@@ -3369,7 +3574,6 @@ class MainWindow(tk.Tk):
 
         def _changed() -> None:
             nonlocal prev_pair, prev_cam_only, prev_ignore_sys, prev_hist, prev_theme
-            self._reimport_var.set(not self.config_obj.skip_duplicates)
             self._rebuild_recent_list()
             self._update_dest_summary()
             self._refresh_focused_preview()

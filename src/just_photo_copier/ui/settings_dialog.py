@@ -48,6 +48,7 @@ from .help_dialog import HelpDialog
 from .theme import (
     DARK_PALETTE,
     GRAY_PALETTE,
+    LIGHT_GRAY_PALETTE,
     LIGHT_PALETTE,
     PALETTE,
     ToolTip,
@@ -88,7 +89,7 @@ def _group_tag_specs() -> list[tuple[str, list[TagSpec]]]:
 
 
 class _ThemePreviewCard(tk.Frame):
-    """Clickable miniature UI preview card for selecting Light, Dark, or Gray theme."""
+    """Clickable miniature UI preview card for selecting a UI theme."""
 
     def __init__(
         self,
@@ -109,11 +110,12 @@ class _ThemePreviewCard(tk.Frame):
         self._hover = False
         super().__init__(parent, highlightthickness=2, cursor="hand2", padx=scale_px(8), pady=scale_px(8))
 
-        # Mini window preview drawn on Canvas
-        pw, ph = scale_px(116), scale_px(66)
+        # Mini window preview drawn on Canvas (redraws to fill available width)
+        pw, ph = scale_px(150), scale_px(70)
         self._canvas = tk.Canvas(self, width=pw, height=ph, highlightthickness=1, bd=0, cursor="hand2")
         self._canvas.pack(fill="x", pady=(0, scale_px(8)))
         self._draw_preview(pw, ph)
+        self._canvas.bind("<Configure>", self._on_canvas_configure, add="+")
 
         row = tk.Frame(self, cursor="hand2")
         row.pack(fill="x")
@@ -132,9 +134,15 @@ class _ThemePreviewCard(tk.Frame):
             w.bind("<Leave>", lambda _e: self._set_hover(False))
         self.refresh(selected=False)
 
+    def _on_canvas_configure(self, event: tk.Event) -> None:
+        w = max(scale_px(80), int(getattr(event, "width", 0) or 0))
+        h = max(scale_px(48), int(getattr(event, "height", 0) or 0))
+        self._draw_preview(w, h)
+
     def _draw_preview(self, w: int, h: int) -> None:
         p = self._spec
         c = self._canvas
+        c.delete("all")
         c.configure(background=p["bg"], highlightbackground=p["border"])
         sb_w = int(w * 0.28)
         top_h = int(h * 0.22)
@@ -948,14 +956,12 @@ class SettingsDialog(tk.Toplevel):
         card = self._make_card(body)
 
         self._pair_var = tk.BooleanVar(value=self._config.pair_raw_jpeg)
-        self._dedup_var = tk.BooleanVar(value=self._config.skip_duplicates)
         self._verify_integrity_var = tk.BooleanVar(value=self._config.verify_integrity)
         self._camera_only_var = tk.BooleanVar(value=self._config.scan_camera_folders_only)
         self._ignore_sys_var = tk.BooleanVar(value=self._config.ignore_system_and_hidden_dirs)
 
         rules: list[tuple[tk.BooleanVar, str, str, Callable[[], None]]] = [
             (self._pair_var, tr("settings.rules.pair_raw_jpeg"), tr_for(self._session_lang, "settings.rules.pair_desc"), self._on_pair_toggled),
-            (self._dedup_var, tr("settings.rules.skip_duplicates"), tr_for(self._session_lang, "settings.rules.skip_dup_desc"), self._on_dedup_toggled),
             (self._verify_integrity_var, tr("settings.rules.verify_integrity"), tr_for(self._session_lang, "settings.rules.verify_desc"), self._on_verify_integrity_toggled),
             (self._camera_only_var, tr("settings.rules.camera_only"), tr_for(self._session_lang, "settings.rules.camera_desc"), self._on_camera_only_toggled),
             (self._ignore_sys_var, tr("settings.rules.ignore_system"), tr_for(self._session_lang, "settings.rules.ignore_sys_desc"), self._on_ignore_sys_toggled),
@@ -1016,16 +1022,17 @@ class SettingsDialog(tk.Toplevel):
             tr_for(self._session_lang, "settings.appearance.theme_desc"),
         )
 
-        # Visual Theme Cards
+        # Visual Theme Cards (2x2 grid: Light / Light Gray on top, Dark / Dark Gray below)
         theme_card = self._make_card(body, title=tr("settings.appearance.theme_label").rstrip(":"))
         cards_row = tk.Frame(theme_card, background=PALETTE["surface"])
         cards_row.pack(fill="x", pady=(scale_px(4), 0))
-        cards_row.columnconfigure((0, 1, 2), weight=1, uniform="theme_cards")
+        cards_row.columnconfigure((0, 1), weight=1, uniform="theme_cards")
         self._surface_frames.append(cards_row)
 
-        self._theme_codes = ["light", "dark", "gray"]
+        self._theme_codes = ["light", "light_gray", "dark", "gray"]
         specs = [
             ("light", tr("settings.appearance.light"), tr_for(self._session_lang, "settings.appearance.light_desc"), LIGHT_PALETTE),
+            ("light_gray", tr("settings.appearance.light_gray"), tr_for(self._session_lang, "settings.appearance.light_gray_desc"), LIGHT_GRAY_PALETTE),
             ("dark", tr("settings.appearance.dark"), tr_for(self._session_lang, "settings.appearance.dark_desc"), DARK_PALETTE),
             ("gray", tr("settings.appearance.gray"), tr_for(self._session_lang, "settings.appearance.gray_desc"), GRAY_PALETTE),
         ]
@@ -1038,7 +1045,14 @@ class SettingsDialog(tk.Toplevel):
                 palette_spec=pal,
                 on_select=self._apply_theme_code,
             )
-            tc.grid(row=0, column=idx, sticky="nsew", padx=(0 if idx == 0 else scale_px(10), 0))
+            r_idx, c_idx = divmod(idx, 2)
+            tc.grid(
+                row=r_idx,
+                column=c_idx,
+                sticky="nsew",
+                padx=(0 if c_idx == 0 else scale_px(10), 0),
+                pady=(0 if r_idx == 0 else scale_px(10), 0),
+            )
             self._theme_cards[code] = tc
         self._refresh_theme_cards()
 
@@ -1552,10 +1566,6 @@ class SettingsDialog(tk.Toplevel):
         self._config.pair_raw_jpeg = bool(self._pair_var.get())
         self._notify_change()
 
-    def _on_dedup_toggled(self) -> None:
-        self._config.skip_duplicates = bool(self._dedup_var.get())
-        self._notify_change()
-
     def _on_verify_integrity_toggled(self) -> None:
         self._config.verify_integrity = bool(self._verify_integrity_var.get())
         self._notify_change()
@@ -1706,7 +1716,6 @@ class SettingsDialog(tk.Toplevel):
         self._update_video_preview()
 
         self._pair_var.set(self._config.pair_raw_jpeg)
-        self._dedup_var.set(self._config.skip_duplicates)
         self._verify_integrity_var.set(self._config.verify_integrity)
         self._camera_only_var.set(self._config.scan_camera_folders_only)
         self._ignore_sys_var.set(self._config.ignore_system_and_hidden_dirs)

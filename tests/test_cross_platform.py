@@ -650,7 +650,7 @@ def test_windows_app_user_model_id_and_ico_generation(tmp_path: Path, monkeypatc
     assert platform_utils.set_windows_app_user_model_id() is True
     assert called == [platform_utils.APP_USER_MODEL_ID]
 
-    # Cache-fallback generates a valid multi-size ICO when bundled .ico does not exist
+    # Cache-fallback generates a valid multi-size BMP/DIB ICO (required by Tk iconbitmap)
     ui_dir = tmp_path / "ui"
     ui_dir.mkdir()
     Image.new("RGBA", (64, 64), color=(10, 120, 220, 255)).save(ui_dir / "camera-photo.png")
@@ -660,8 +660,42 @@ def test_windows_app_user_model_id_and_ico_generation(tmp_path: Path, monkeypatc
 
     ico = theme_mod.load_windows_icon_path(cache_dir=tmp_path / "cache")
     assert ico is not None and ico.is_file() and ico.suffix == ".ico"
+    assert theme_mod._ico_has_bmp_entries(ico) is True
     with Image.open(ico) as im:
         assert im.format == "ICO"
+
+    # Legacy PNG-compressed bundled .ico is rejected in favor of regenerated BMP/DIB cached .ico
+    png_ico = ui_dir / "camera-photo.ico"
+    Image.new("RGBA", (64, 64), color=(20, 80, 160, 255)).save(
+        png_ico, format="ICO", bitmap_format="png", sizes=[(64, 64), (32, 32), (16, 16)]
+    )
+    assert theme_mod._ico_has_bmp_entries(png_ico) is False
+    regen_ico = theme_mod.load_windows_icon_path(cache_dir=tmp_path / "cache2")
+    assert regen_ico is not None and regen_ico != png_ico
+    assert theme_mod._ico_has_bmp_entries(regen_ico) is True
+
+    # apply_windows_window_icon dispatches WM_SETICON for both ICON_BIG and ICON_SMALL
+    sent_msgs: list[tuple[int, int, int, int]] = []
+    fake_user32 = types.SimpleNamespace(
+        GetParent=lambda hwnd: 9999,
+        GetSystemMetrics=lambda metric: 32 if metric in (11, 12) else 16,
+        LoadImageW=lambda _h, _p, _t, cx, _cy, _f: 1001 if cx >= 32 else 1002,
+        SendMessageW=lambda hwnd, msg, wparam, lparam: sent_msgs.append((int(hwnd.value), msg, int(wparam), int(lparam))) or 0,
+        DestroyIcon=lambda _h: 1,
+    )
+    fake_win_ctypes = types.SimpleNamespace(
+        windll=types.SimpleNamespace(user32=fake_user32),
+        c_void_p=lambda v: types.SimpleNamespace(value=v),
+        c_wchar_p=object,
+        c_uint=int,
+        c_int=int,
+        c_size_t=int,
+    )
+    monkeypatch.setattr(theme_mod.sys, "platform", "win32")
+    monkeypatch.setitem(__import__("sys").modules, "ctypes", fake_win_ctypes)
+    fake_win = types.SimpleNamespace(update_idletasks=lambda: None, winfo_id=lambda: 1234)
+    assert theme_mod.apply_windows_window_icon(fake_win, regen_ico) is True
+    assert sent_msgs == [(9999, 0x0080, 1, 1001), (9999, 0x0080, 0, 1002)]
 
 
 def test_windows_dpi_awareness_and_linux_xft_detection(monkeypatch: pytest.MonkeyPatch) -> None:

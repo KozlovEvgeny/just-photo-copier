@@ -7,6 +7,7 @@ import io
 import itertools
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tkinter as tk
@@ -103,6 +104,43 @@ LIGHT_PALETTE: dict[str, str] = {
     "warning": "#b45309",
     "danger": "#dc2626",
     "danger_active": "#b91c1c",
+    "tooltip_bg": "#1e2430",
+    "tooltip_fg": "#f5f7fa",
+}
+
+LIGHT_GRAY_PALETTE: dict[str, str] = {
+    "bg": "#f3f3f3",
+    "surface": "#ffffff",
+    "surface_alt": "#ebebeb",
+    "sidebar": "#e8e8e8",
+    "border": "#d4d4d4",
+    "border_strong": "#b5b5b5",
+    "text": "#1a1a1a",
+    "muted": "#616161",
+    "accent": "#525252",
+    "accent_hover": "#3d3d3d",
+    "accent_soft": "#e2e2e2",
+    "accent_fg": "#ffffff",
+    "accent_text": "#2e2e2e",
+    "thumb_bg": "#e5e5e5",
+    "entry_bg": "#ffffff",
+    "control_bg": "#e6e6e6",
+    "control_active": "#d6d6d6",
+    "disabled_bg": "#d4d4d4",
+    "disabled_fg": "#8c8c8c",
+    "switch_off": "#c2c2c2",
+    "badge_jpg": "#525252",
+    "badge_raw": "#d97706",
+    "badge_pair": "#7c3aed",
+    "badge_video": "#0284c7",
+    "badge_dup": "#15803d",
+    "badge_warn": "#facc15",
+    "badge_warn_fg": "#1a1a1a",
+    "warning": "#b45309",
+    "danger": "#dc2626",
+    "danger_active": "#b91c1c",
+    "tooltip_bg": "#262626",
+    "tooltip_fg": "#f5f5f5",
 }
 
 DARK_PALETTE: dict[str, str] = {
@@ -136,6 +174,8 @@ DARK_PALETTE: dict[str, str] = {
     "warning": "#fbbf24",
     "danger": "#ef4444",
     "danger_active": "#dc2626",
+    "tooltip_bg": "#2b303b",
+    "tooltip_fg": "#f5f7fa",
 }
 
 GRAY_PALETTE: dict[str, str] = {
@@ -169,6 +209,8 @@ GRAY_PALETTE: dict[str, str] = {
     "warning": "#fbbf24",
     "danger": "#ef4444",
     "danger_active": "#dc2626",
+    "tooltip_bg": "#2b2b2b",
+    "tooltip_fg": "#f2f2f2",
 }
 
 from ..platform_utils import detect_linux_xft_dpi, get_windows_system_dpi
@@ -244,6 +286,7 @@ def configure_hidpi(root: tk.Misc) -> float:
 
 THEMES: dict[str, dict[str, str]] = {
     "light": LIGHT_PALETTE,
+    "light_gray": LIGHT_GRAY_PALETTE,
     "dark": DARK_PALETTE,
     "gray": GRAY_PALETTE,
 }
@@ -254,7 +297,7 @@ _ACTIVE_THEME: str = "light"
 
 
 def get_active_theme() -> str:
-    """Return the currently applied UI theme name ('light', 'dark', or 'gray')."""
+    """Return the currently applied UI theme name ('light', 'light_gray', 'dark', or 'gray')."""
     return _ACTIVE_THEME
 
 
@@ -452,7 +495,7 @@ def _install_modern_ttk_indicators(style: ttk.Style, palette: dict[str, str]) ->
 
 
 def apply_theme(root: tk.Misc, theme_name: str = "light") -> None:
-    """Configure light, dark, or gray ttk styling on top of 'clam' with modern fonts & indicators."""
+    """Configure light, light_gray, dark, or gray ttk styling on top of 'clam' with modern fonts & indicators."""
     global _ACTIVE_THEME
     resolved_name = theme_name if theme_name in THEMES else "light"
     _ACTIVE_THEME = resolved_name
@@ -866,12 +909,11 @@ class ToolTip:
         win = tk.Toplevel(self._widget)
         win.withdraw()
         win.wm_overrideredirect(True)
-        is_light = _ACTIVE_THEME == "light"
         lbl = tk.Label(
             win,
             text=self._text,
-            background="#1e2430" if is_light else "#2b303b",
-            foreground="#f5f7fa",
+            background=PALETTE.get("tooltip_bg", "#262626"),
+            foreground=PALETTE.get("tooltip_fg", "#f5f5f5"),
             relief="solid",
             borderwidth=1,
             padx=scale_px(9),
@@ -1047,20 +1089,45 @@ def load_app_icons(cache_dir: Path | None = None) -> list[tk.PhotoImage]:
     return icons
 
 
+def _ico_has_bmp_entries(path: Path) -> bool:
+    """Return True if an .ico file has classic Win32 BMP/DIB icon entries (required by Tk iconbitmap)."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return False
+    if len(data) < 22:
+        return False
+    reserved, img_type, count = struct.unpack_from("<HHH", data, 0)
+    if reserved != 0 or img_type != 1 or count < 1:
+        return False
+    if len(data) < 6 + count * 16:
+        return False
+    bmp_sizes: set[int] = set()
+    for idx in range(count):
+        w, _h, _cols, _res, _planes, _bpp, size, offset = struct.unpack_from("<BBBBHHII", data, 6 + idx * 16)
+        if offset + min(size, 8) > len(data) or size < 40:
+            return False
+        if data[offset : offset + 8].startswith(b"\x89PNG\r\n\x1a\n"):
+            # PNG-compressed ICO entries are rejected by Tk's Win32 iconbitmap loader
+            continue
+        bmp_sizes.add(w or 256)
+    return 16 in bmp_sizes and bool(bmp_sizes & {32, 48, 64})
+
+
 def load_windows_icon_path(cache_dir: Path | None = None) -> Path | None:
-    """Return path to a multi-resolution .ico for Windows taskbar/window iconbitmap."""
+    """Return path to a Tk-compatible multi-resolution BMP/DIB .ico for Windows taskbar/window icons."""
     ui_dir = Path(__file__).parent
     bundled_ico = ui_dir / "camera-photo.ico"
-    if bundled_ico.is_file():
+    if bundled_ico.is_file() and _ico_has_bmp_entries(bundled_ico):
         return bundled_ico
 
     bundled_png = ui_dir / "camera-photo.png"
     if not bundled_png.is_file():
-        return None
+        return bundled_ico if bundled_ico.is_file() else None
 
     cdir = cache_dir or default_cache_dir()
     cached_ico = cdir / "camera-photo.ico"
-    if cached_ico.is_file():
+    if cached_ico.is_file() and _ico_has_bmp_entries(cached_ico):
         return cached_ico
 
     try:
@@ -1068,58 +1135,163 @@ def load_windows_icon_path(cache_dir: Path | None = None) -> Path | None:
 
         cdir.mkdir(parents=True, exist_ok=True)
         with Image.open(bundled_png) as img:
-            img.save(
+            img.convert("RGBA").save(
                 cached_ico,
                 format="ICO",
-                sizes=[(256, 256), (64, 64), (48, 48), (32, 32), (16, 16)],
+                bitmap_format="bmp",
+                sizes=[(64, 64), (48, 48), (32, 32), (16, 16)],
             )
-        if cached_ico.is_file():
+        if cached_ico.is_file() and _ico_has_bmp_entries(cached_ico):
             return cached_ico
     except Exception:
         pass
-    return None
+    return bundled_ico if bundled_ico.is_file() else None
 
 
-_CLIPBOARD_KEYSYMS: dict[str, str] = {
+def apply_windows_window_icon(win: tk.Misc, ico_path: Path | None) -> bool:
+    """Explicitly apply ICON_BIG and ICON_SMALL via Win32 WM_SETICON so Windows taskbar shows our icon."""
+    if sys.platform != "win32" or ico_path is None or not ico_path.is_file():
+        return False
+    try:
+        import ctypes
+
+        user32 = getattr(getattr(ctypes, "windll", None), "user32", None)
+        if user32 is None:
+            return False
+
+        win.update_idletasks()
+        hwnd = int(win.winfo_id())
+        if not hwnd:
+            return False
+
+        get_parent = getattr(user32, "GetParent", None)
+        if get_parent is not None and hasattr(get_parent, "argtypes"):
+            get_parent.argtypes = [ctypes.c_void_p]
+            get_parent.restype = ctypes.c_void_p
+        parent_hwnd = int(get_parent(ctypes.c_void_p(hwnd)) or 0) if get_parent is not None else 0
+        target_hwnd = parent_hwnd or hwnd
+
+        IMAGE_ICON = 1
+        LR_LOADFROMFILE = 0x00000010
+        WM_SETICON = 0x0080
+        ICON_SMALL = 0
+        ICON_BIG = 1
+        SM_CXICON = 11
+        SM_CYICON = 12
+        SM_CXSMICON = 49
+        SM_CYSMICON = 50
+
+        load_image = user32.LoadImageW
+        if hasattr(load_image, "argtypes"):
+            load_image.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_wchar_p,
+                ctypes.c_uint,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_uint,
+            ]
+            load_image.restype = ctypes.c_void_p
+
+        send_msg = user32.SendMessageW
+        if hasattr(send_msg, "argtypes"):
+            send_msg.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_void_p]
+            send_msg.restype = ctypes.c_size_t
+
+        get_metrics = getattr(user32, "GetSystemMetrics", None)
+        cx_big = int((get_metrics(SM_CXICON) if get_metrics else 0) or 32)
+        cy_big = int((get_metrics(SM_CYICON) if get_metrics else 0) or 32)
+        cx_sm = int((get_metrics(SM_CXSMICON) if get_metrics else 0) or 16)
+        cy_sm = int((get_metrics(SM_CYSMICON) if get_metrics else 0) or 16)
+
+        hicon_big = load_image(None, str(ico_path), IMAGE_ICON, cx_big, cy_big, LR_LOADFROMFILE)
+        hicon_small = load_image(None, str(ico_path), IMAGE_ICON, cx_sm, cy_sm, LR_LOADFROMFILE)
+        if not hicon_big and not hicon_small:
+            return False
+
+        prev_icons = getattr(win, "_jpc_win_hicons", None)
+        kept: list[int] = []
+        if hicon_big:
+            send_msg(ctypes.c_void_p(target_hwnd), WM_SETICON, ICON_BIG, hicon_big)
+            kept.append(int(hicon_big))
+        if hicon_small:
+            send_msg(ctypes.c_void_p(target_hwnd), WM_SETICON, ICON_SMALL, hicon_small)
+            kept.append(int(hicon_small))
+        setattr(win, "_jpc_win_hicons", kept)
+
+        if prev_icons:
+            destroy_icon = getattr(user32, "DestroyIcon", None)
+            if destroy_icon is not None:
+                if hasattr(destroy_icon, "argtypes"):
+                    destroy_icon.argtypes = [ctypes.c_void_p]
+                for old_h in prev_icons:
+                    try:
+                        destroy_icon(ctypes.c_void_p(old_h))
+                    except Exception:
+                        pass
+        return True
+    except Exception:
+        return False
+
+
+_SHORTCUT_KEYSYMS: dict[str, str] = {
+    "c": "c",
+    "C": "c",
+    "cyrillic_es": "c",
+    "v": "v",
+    "V": "v",
+    "cyrillic_em": "v",
+    "x": "x",
+    "X": "x",
+    "cyrillic_che": "x",
+    "a": "a",
+    "A": "a",
+    "cyrillic_ef": "a",
+    "f": "f",
+    "F": "f",
+    "cyrillic_a": "f",
+}
+
+_SHORTCUT_CHARS: dict[str, str] = {
+    "\x03": "c",
+    "с": "c",
+    "С": "c",
+    "\x16": "v",
+    "м": "v",
+    "М": "v",
+    "\x18": "x",
+    "ч": "x",
+    "Ч": "x",
+    "\x01": "a",
+    "a": "a",
+    "A": "a",
+    "ф": "a",
+    "Ф": "a",
+    "\x06": "f",
+    "f": "f",
+    "F": "f",
+    "а": "f",
+    "А": "f",
+}
+
+_WIN_VK_SHORTCUTS: dict[int, str] = {
+    67: "c",  # VK_C
+    86: "v",  # VK_V
+    88: "x",  # VK_X
+    65: "a",  # VK_A
+    70: "f",  # VK_F
+}
+
+_LETTER_TO_CLIPBOARD_EVENT: dict[str, str] = {
     "c": "<<Copy>>",
-    "C": "<<Copy>>",
-    "cyrillic_es": "<<Copy>>",
     "v": "<<Paste>>",
-    "V": "<<Paste>>",
-    "cyrillic_em": "<<Paste>>",
     "x": "<<Cut>>",
-    "X": "<<Cut>>",
-    "cyrillic_che": "<<Cut>>",
     "a": "<<SelectAll>>",
-    "A": "<<SelectAll>>",
-    "cyrillic_ef": "<<SelectAll>>",
-}
-
-_CLIPBOARD_CHARS: dict[str, str] = {
-    "\x03": "<<Copy>>",
-    "с": "<<Copy>>",
-    "С": "<<Copy>>",
-    "\x16": "<<Paste>>",
-    "м": "<<Paste>>",
-    "М": "<<Paste>>",
-    "\x18": "<<Cut>>",
-    "ч": "<<Cut>>",
-    "Ч": "<<Cut>>",
-    "\x01": "<<SelectAll>>",
-    "ф": "<<SelectAll>>",
-    "Ф": "<<SelectAll>>",
-}
-
-_WIN_VK_CLIPBOARD: dict[int, str] = {
-    67: "<<Copy>>",       # VK_C
-    86: "<<Paste>>",      # VK_V
-    88: "<<Cut>>",        # VK_X
-    65: "<<SelectAll>>",  # VK_A
 }
 
 
-def _resolve_clipboard_virtual_event(event: tk.Event) -> str | None:
-    """Resolve Ctrl/Cmd key event to Copy/Paste/Cut/SelectAll across Latin & Cyrillic layouts."""
+def resolve_ctrl_shortcut_key(event: tk.Event) -> str | None:
+    """Resolve a Ctrl/Cmd KeyPress event to its logical Latin letter across OSes and layouts."""
     state = int(getattr(event, "state", 0))
     # Ignore Alt / AltGr chords per Tk backend:
     # - Win32 Tk: 0x20000 is Alt/AltGr while 0x0008 is Mod1 (NumLock)
@@ -1135,16 +1307,22 @@ def _resolve_clipboard_virtual_event(event: tk.Event) -> str | None:
         return None
     keysym = str(getattr(event, "keysym", "") or "")
     if keysym:
-        hit = _CLIPBOARD_KEYSYMS.get(keysym) or _CLIPBOARD_KEYSYMS.get(keysym.lower())
+        hit = _SHORTCUT_KEYSYMS.get(keysym) or _SHORTCUT_KEYSYMS.get(keysym.lower())
         if hit:
             return hit
     ch = str(getattr(event, "char", "") or "")
-    if ch in _CLIPBOARD_CHARS:
-        return _CLIPBOARD_CHARS[ch]
+    if ch in _SHORTCUT_CHARS:
+        return _SHORTCUT_CHARS[ch]
     if sys.platform == "win32":
         keycode = int(getattr(event, "keycode", 0) or 0)
-        return _WIN_VK_CLIPBOARD.get(keycode)
+        return _WIN_VK_SHORTCUTS.get(keycode)
     return None
+
+
+def _resolve_clipboard_virtual_event(event: tk.Event) -> str | None:
+    """Resolve Ctrl/Cmd key event to Copy/Paste/Cut/SelectAll across Latin & Cyrillic layouts."""
+    letter = resolve_ctrl_shortcut_key(event)
+    return _LETTER_TO_CLIPBOARD_EVENT.get(letter) if letter else None
 
 
 def _widget_edit_flags(widget: tk.Widget) -> tuple[bool, bool]:
@@ -1165,6 +1343,9 @@ def _on_text_clipboard_keypress(event: tk.Event) -> str | None:
     widget = event.widget
     disabled, readonly = _widget_edit_flags(widget)
     if disabled:
+        return None
+    # Readonly comboboxes (Sort / Select dropdowns) should let Ctrl+A / Ctrl+Shift+A bubble to MainWindow
+    if readonly and isinstance(widget, ttk.Combobox) and virtual_ev == "<<SelectAll>>":
         return None
     if readonly and virtual_ev in ("<<Paste>>", "<<Cut>>"):
         return "break"

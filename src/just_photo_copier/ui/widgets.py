@@ -396,6 +396,29 @@ def _render_icon_rgba(
             joint="curve",
         )
 
+    elif name == "sort":
+        x1 = int(s * 0.32)
+        x2 = int(s * 0.68)
+        y_top = int(s * 0.21)
+        y_bot = int(s * 0.79)
+        wing = int(s * 0.14)
+        # Up arrow (left)
+        d.line((x1, y_top + _SS, x1, y_bot), fill=c, width=lw)
+        d.line(
+            [(x1 - wing, y_top + wing + _SS), (x1, y_top), (x1 + wing, y_top + wing + _SS)],
+            fill=c,
+            width=lw,
+            joint="curve",
+        )
+        # Down arrow (right)
+        d.line((x2, y_top, x2, y_bot - _SS), fill=c, width=lw)
+        d.line(
+            [(x2 - wing, y_bot - wing - _SS), (x2, y_bot), (x2 + wing, y_bot - wing - _SS)],
+            fill=c,
+            width=lw,
+            joint="curve",
+        )
+
     elif name == "plus":
         d.line((int(s * 0.22), s // 2, int(s * 0.78), s // 2), fill=c, width=lw)
         d.line((s // 2, int(s * 0.22), s // 2, int(s * 0.78)), fill=c, width=lw)

@@ -283,6 +283,7 @@ def run_import(
     gphoto_port: str | None = None,
     wpd_session: WpdTransferSession | None = None,
     force_reimport: bool = False,
+    skip_duplicates: bool | None = None,
     custom_label: str = "",
     cancel: threading.Event | None = None,
     on_progress: Callable[[ImportProgress], None] | None = None,
@@ -290,7 +291,8 @@ def run_import(
     """Import selected MediaItems into configured destination directories."""
     stop = cancel or threading.Event()
     summary = ImportSummary()
-    skip_dups = config.skip_duplicates and not force_reimport
+    eff_skip = config.skip_duplicates if skip_duplicates is None else skip_duplicates
+    skip_dups = eff_skip and not force_reimport
     selected = [item for item in items if item.selected]
     if not selected:
         return summary

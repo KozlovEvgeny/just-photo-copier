@@ -199,17 +199,14 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
                 initial_tab=1,
             )
             assert dlg_tab._active_page == "rules"
+            assert not hasattr(dlg_tab, "_dedup_var")
             dlg_tab._select_page("templates")
             assert dlg_tab._active_page == "templates"
             dlg_tab._close()
 
-            # Toggle re-import duplicates switch in bottom action dock
-            assert win._reimport_var.get() is False
-            win._reimport_switch.invoke()
-            assert win._reimport_var.get() is True
-            assert cfg.skip_duplicates is False
-            win._reimport_switch.invoke()
-            assert cfg.skip_duplicates is True
+            # Re-import toggle has been removed from both Settings -> Import Rules and bottom status bar
+            assert not hasattr(win, "_reimport_switch")
+            assert not hasattr(win, "_reimport_var")
 
             # Verify preview card lines show subfolder before renamed filename dynamically
             assert len(win._cards) == 2
@@ -222,9 +219,9 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
             assert card.subfolder_lbl.cget("text").endswith("/TestSub/")
             assert card.new_name_lbl.cget("text").endswith("_1001.JPG")
 
-            # Main window has no theme switcher buttons; themes (light/dark/gray) switch via Settings visual cards
+            # Main window has no theme switcher buttons; all 4 themes switch via Settings visual cards
             assert not hasattr(win, "_theme_switcher")
-            from just_photo_copier.ui.theme import DARK_PALETTE, GRAY_PALETTE, LIGHT_PALETTE, PALETTE
+            from just_photo_copier.ui.theme import DARK_PALETTE, GRAY_PALETTE, LIGHT_GRAY_PALETTE, LIGHT_PALETTE, PALETTE
 
             assert cfg.theme == "light"
             dlg_theme = SettingsDialog(
@@ -234,7 +231,20 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
                 on_changed=win.apply_current_theme,
                 initial_page="appearance",
             )
-            assert list(dlg_theme._theme_cards.keys()) == ["light", "dark", "gray"]
+            assert list(dlg_theme._theme_cards.keys()) == ["light", "light_gray", "dark", "gray"]
+            assert tr_for("ru", "settings.appearance.gray") == "Тёмная Серая"
+            assert tr_for("ru", "settings.appearance.light_gray") == "Светлая Серая"
+
+            dlg_theme._apply_theme_code("light_gray")
+            assert cfg.theme == "light_gray"
+            assert PALETTE["bg"] == LIGHT_GRAY_PALETTE["bg"] == "#f3f3f3"
+            assert PALETTE["accent"] == "#525252"
+            assert PALETTE["accent_soft"] == "#e2e2e2"
+            # Verify all neutral tokens in Light Gray palette have strictly equal R == G == B channels
+            for tok in ("bg", "surface", "surface_alt", "sidebar", "border", "border_strong", "text", "muted", "accent", "accent_hover", "accent_soft", "accent_text", "thumb_bg", "entry_bg", "control_bg", "control_active", "disabled_bg", "disabled_fg", "switch_off", "tooltip_bg", "tooltip_fg"):
+                h = LIGHT_GRAY_PALETTE[tok].lstrip("#")
+                assert h[0:2] == h[2:4] == h[4:6], f"Non-neutral {tok}: {LIGHT_GRAY_PALETTE[tok]}"
+
             dlg_theme._apply_theme_code("dark")
             assert cfg.theme == "dark"
             assert PALETTE["bg"] == DARK_PALETTE["bg"]
@@ -424,17 +434,62 @@ def test_classic_ctrl_and_shift_selection(tmp_path: Path, monkeypatch: pytest.Mo
             assert _selected_names() == ["IMG_2000.JPG", "IMG_2001.JPG", "IMG_2002.JPG", "IMG_2004.JPG"]
             _assert_visual_sync()
 
-            # Ctrl+A selects all visible items
+            # Ctrl+A selects all visible items (direct + Cyrillic + CapsLock + live event)
             win._on_select_all_pressed(SimpleNamespace(widget=win))
             assert len(_selected_names()) == 5
             _assert_visual_sync()
 
-            # Selection dropdown ("Select" -> All / New / Missing / Clear selection) works and resets label
+            # Ctrl+Shift+A deselects all visible items (Latin + Cyrillic + Shift)
+            assert win._on_ctrl_cmd_keypress(SimpleNamespace(widget=win._canvas, state=0x0004 | 0x0001, keysym="A", char="", keycode=0)) == "break"
+            assert _selected_names() == []
+            _assert_visual_sync()
+
+            assert win._on_ctrl_cmd_keypress(SimpleNamespace(widget=win._canvas, state=0x0004, keysym="Cyrillic_ef", char="", keycode=0)) == "break"
+            assert len(_selected_names()) == 5
+            _assert_visual_sync()
+
+            assert win._on_ctrl_cmd_keypress(SimpleNamespace(widget=win._canvas, state=0x0004 | 0x0001, keysym="Cyrillic_EF", char="", keycode=0)) == "break"
+            assert _selected_names() == []
+            _assert_visual_sync()
+
+            # CapsLock + Ctrl+A still selects all (not treated as Shift+Ctrl+A)
+            assert win._on_ctrl_cmd_keypress(SimpleNamespace(widget=win._canvas, state=0x0004 | 0x0002, keysym="A", char="", keycode=0)) == "break"
+            assert len(_selected_names()) == 5
+            _assert_visual_sync()
+
+            # Live Tk event loop dispatch on canvas: Ctrl+Shift+A clears, Ctrl+A restores
+            win.focus_force()
+            win._canvas.focus_set()
+            win.update()
+            win._canvas.event_generate("<Control-Shift-A>")
+            win.update()
+            assert _selected_names() == []
+            win._canvas.event_generate("<Control-a>")
+            win.update()
+            assert len(_selected_names()) == 5
+            _assert_visual_sync()
+
+            # Readonly combobox does not hijack Ctrl+A / Ctrl+Shift+A from file list, whereas search Entry preserves input editing
+            from just_photo_copier.ui import theme as theme_mod
+            assert theme_mod._on_text_clipboard_keypress(
+                SimpleNamespace(widget=win._select_combo, state=0x0004, keysym="a", char="\x01", keycode=0)  # type: ignore[arg-type]
+            ) is None
+            assert not win._is_text_input_widget(win._select_combo)
+            assert win._is_text_input_widget(win._search_bar.entry)
+            assert win._on_ctrl_cmd_keypress(SimpleNamespace(widget=win._select_combo, state=0x0004 | 0x0001, keysym="A", char="", keycode=0)) == "break"
+            assert _selected_names() == []
+            assert win._on_ctrl_cmd_keypress(SimpleNamespace(widget=win._search_bar.entry, state=0x0004, keysym="a", char="\x01", keycode=0)) is None
+            assert _selected_names() == []
+            win._on_ctrl_cmd_keypress(SimpleNamespace(widget=win._select_combo, state=0x0004, keysym="a", char="\x01", keycode=0))
+            assert len(_selected_names()) == 5
+            _assert_visual_sync()
+
+            # Selection dropdown ("Select" -> All / New / Missing / Failed / Clear selection) works and resets label
             assert not hasattr(win, "_sel_new_btn")
             assert not hasattr(win, "_select_missing_btn")
-            assert list(win._select_combo["values"]) == ["All", "New", "Missing", "Clear selection"]
+            assert list(win._select_combo["values"]) == ["All", "New", "Missing", "Failed files", "Clear selection"]
             assert win._select_var.get() == "Select"
-            win._select_combo.current(3)
+            win._select_combo.current(4)
             win._on_select_combo_chosen()
             assert _selected_names() == []
             assert win._select_var.get() == "Select"
@@ -563,10 +618,19 @@ def test_ui_copy_error_badge_filter_and_retry_clear(tmp_path: Path, monkeypatch:
             assert win._select_errors_btn.winfo_ismapped()
             assert "1" in win._select_errors_btn._text
 
-            # Even if filtered to videos where nothing matches, clicking Failed switches & selects failed item
+            # Selecting "Failed" from the Select dropdown selects only failed items
+            win._select_combo.current(3)
+            win._on_select_combo_chosen()
+            assert bad_item.selected is True
+            assert ok_item.selected is False
+
+            # Even if filtered to videos where nothing matches, choosing Failed switches & selects failed item
+            bad_item.selected = False
+            ok_item.selected = True
             win._on_chip_selected("video")
             assert win._visible_items == []
-            win._set_selection_mode("errors")
+            win._select_combo.current(3)
+            win._on_select_combo_chosen()
             assert win._filter_var.get() == "errors"
             assert [i.filename for i in win._visible_items] == ["IMG_E1.JPG"]
             assert bad_item.selected is True
@@ -619,18 +683,24 @@ def test_entry_clipboard_shortcuts_work_across_layouts_and_context_menu(
         mp.setattr(theme_mod.sys, "platform", "linux")
         assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004 | 0x0008, keysym="v", char="", keycode=0)) is None
         assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004 | 0x0080, keysym="c", char="", keycode=0)) is None
+        assert theme_mod.resolve_ctrl_shortcut_key(SimpleNamespace(state=0x0004 | 0x0001, keysym="Cyrillic_EF", char="", keycode=0)) == "a"
+        assert theme_mod.resolve_ctrl_shortcut_key(SimpleNamespace(state=0x0004 | 0x0010, keysym="Cyrillic_a", char="", keycode=0)) == "f"
 
         mp.setattr(theme_mod.sys, "platform", "win32")
-        # Windows NumLock sets 0x0008 in Tk; must still resolve clipboard shortcuts!
+        # Windows NumLock sets 0x0008 in Tk; must still resolve clipboard & selection shortcuts!
         assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004 | 0x0008, keysym="??", char="", keycode=67)) == "<<Copy>>"
         assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004 | 0x0008, keysym="??", char="", keycode=86)) == "<<Paste>>"
         assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004, keysym="??", char="", keycode=88)) == "<<Cut>>"
         assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004, keysym="??", char="", keycode=65)) == "<<SelectAll>>"
+        assert theme_mod.resolve_ctrl_shortcut_key(SimpleNamespace(state=0x0004 | 0x0001 | 0x0008, keysym="??", char="", keycode=65)) == "a"
+        assert theme_mod.resolve_ctrl_shortcut_key(SimpleNamespace(state=0x0004, keysym="??", char="", keycode=70)) == "f"
         assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0004 | 0x20000, keysym="v", char="", keycode=86)) is None
 
         mp.setattr(theme_mod.sys, "platform", "darwin")
-        # macOS Aqua Command key sets 0x0008
+        # macOS Aqua Command key sets 0x0008; Ctrl uses 0x0004
         assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0008, keysym="Cyrillic_em", char="", keycode=0)) == "<<Paste>>"
+        assert theme_mod.resolve_ctrl_shortcut_key(SimpleNamespace(state=0x0008 | 0x0001, keysym="A", char="", keycode=0)) == "a"
+        assert theme_mod.resolve_ctrl_shortcut_key(SimpleNamespace(state=0x0004 | 0x0001, keysym="", char="Ф", keycode=0)) == "a"
         assert theme_mod._resolve_clipboard_virtual_event(SimpleNamespace(state=0x0008 | 0x0010, keysym="v", char="", keycode=0)) is None
 
     set_locale("ru")
@@ -1471,10 +1541,9 @@ def test_duplicate_cards_display_recorded_db_dest_instead_of_template(
         assert c1.subfolder_lbl.cget("text") == "2026/OldSubfolder/"
         assert c1.new_name_lbl.cget("text") == "→ Renamed_From_DB.JPG"
 
-        # Focusing duplicate shows recorded full path in bottom bar tooltip & preview,
-        # while composite item details go to the global status bar
+        # Focusing duplicate shows recorded full path & composite item details in unified status bar
         win._on_card_click(by_name["IMG_3001.JPG"], SimpleNamespace(state=0))
-        assert win._item_info_lbl.master is win._global_status_bar
+        assert win._item_info_lbl.master is win._info_col
         assert win._global_status_bar.master is win
         assert "IMG_3001.JPG" in win._item_info_full
         assert win._dest_preview_lbl.master is win._info_col
@@ -1564,11 +1633,15 @@ def test_toolbar_split_unmark_and_card_context_menu(
         assert win._unmark_dup_btn._icon == ("import", "checkbox_empty")
         assert win._mark_dup_btn._img_ref.width() > win._mark_dup_btn._img_ref.height()
         assert win._unmark_dup_btn._img_ref.width() > win._unmark_dup_btn._img_ref.height()
-        for theme_name in ("dark", "gray", "light"):
+        for theme_name in ("dark", "gray", "light", "light_gray"):
             cfg.theme = theme_name
             win.apply_current_theme()
             assert win._mark_dup_btn._img_ref.width() > win._mark_dup_btn._img_ref.height()
             assert win._unmark_dup_btn._img_ref.width() > win._unmark_dup_btn._img_ref.height()
+            assert getattr(win, "_sort_icon_img", None) is not None
+            assert getattr(win, "_select_icon_img", None) is not None
+            assert getattr(win, "_empty_icon_img", None) is not None
+        win.update()
         empty_rgba = window_mod.widgets_mod._render_icon_rgba if hasattr(window_mod, "widgets_mod") else None
         assert empty_rgba is None  # render helper lives in widgets module
         from just_photo_copier.ui.widgets import _render_icon_rgba
@@ -1576,26 +1649,59 @@ def test_toolbar_split_unmark_and_card_context_menu(
         checked_img = _render_icon_rgba("checkbox_checked", "#ffffff", 56, (0, 0, 0, 0))
         assert checked_img.crop((16, 16, 40, 40)).getbbox() is not None
         assert empty_img.crop((16, 16, 40, 40)).getbbox() is None
-        assert win._reimport_switch._text_lbl is not None
-        assert win._reimport_switch._text_lbl.cget("text") == "Загружать\nповторно"
-        assert win._reimport_switch.winfo_reqheight() <= win._import_btn.winfo_reqheight() + 2
         assert win._import_btn._text.startswith("Импорт")
         assert not win._import_btn._text.startswith("Импортировать")
         assert win._select_var.get() == "Выделить файлы"
-        assert list(win._select_combo["values"]) == ["Все файлы", "Новые файлы", "Отсутствующие файлы", "Снять выделение"]
+        assert list(win._select_combo["values"]) == ["Все файлы", "Новые файлы", "Отсутствующие файлы", "Файлы с ошибкой", "Снять выделение"]
+        assert win._sort_lbl.cget("text") == ""
+        assert getattr(win, "_sort_icon_img", None) is not None
+        assert getattr(win, "_select_icon_img", None) is not None
+        assert win._sort_lbl.winfo_rootx() < win._sort_combo.winfo_rootx()
+        assert win._select_icon_lbl.winfo_rootx() < win._select_combo.winfo_rootx()
+        assert abs(win._sort_lbl.winfo_rootx() - win._select_icon_lbl.winfo_rootx()) <= 2
+        assert win._sort_combo.winfo_width() == win._select_combo.winfo_width()
+        assert abs(win._sort_combo.winfo_rootx() - win._select_combo.winfo_rootx()) <= 2
+        assert win._settings_btn.master is win._search_row
+        assert win._settings_btn._text == ""
+        assert win._settings_btn._icon == "settings"
+        assert win._sort_combo.winfo_rootx() < win._settings_btn.winfo_rootx()
+        assert win._help_btn.master is win._top_action_col
+        assert abs(win._settings_btn.winfo_rootx() - win._help_btn.winfo_rootx()) <= 2
+        assert win._help_btn.winfo_rooty() < win._settings_btn.winfo_rooty()
+        win._settings_btn.invoke()
+        win.update()
+        assert win._settings_dlg is not None and win._settings_dlg.winfo_exists()
+        win._settings_dlg._close()
+        assert win._top_action_col.master is win._top_bar
         assert (
-            win._reimport_switch.winfo_rootx()
+            win._source_pill.winfo_rootx()
             < win._mark_dup_btn.winfo_rootx()
             < win._unmark_dup_btn.winfo_rootx()
             < win._import_btn.winfo_rootx()
+            < win._help_btn.winfo_rootx()
         )
-        assert win._chips_row.winfo_rooty() < win._import_btn.winfo_rooty()
-        assert win._global_status_bar.winfo_rooty() > win._status_bar.winfo_rooty()
-        assert win._global_status_bar.winfo_width() > win._status_bar.winfo_width()
-        assert win._version_lbl.master is win._global_status_bar
+        assert win._import_btn.winfo_rooty() < win._chips_row.winfo_rooty()
+        assert not hasattr(win, "_bot_sep")
+        assert win._status_idle_frame.master is win._global_status_right
+        assert win._global_status_bar.winfo_width() > win._main_area.winfo_width()
+        assert win._version_lbl.master is win._global_status_left
         assert win._version_lbl.cget("text") == f"{window_mod.APP_NAME} {window_mod.__version__}"
         assert str(win._item_info_lbl.cget("anchor")) == "e"
-        assert win._version_lbl.winfo_rootx() < win._item_info_lbl.winfo_rootx()
+        assert "Ctrl+A" in tr_for("ru", "main.card.hint_default")
+        assert "Ctrl+Shift+A" in tr_for("ru", "main.card.hint_default")
+        assert "Ctrl+A" in tr_for("en", "main.card.hint_default")
+        assert "Ctrl+Shift+A" in tr_for("en", "main.card.hint_default")
+        assert (
+            win._version_lbl.winfo_rootx()
+            < win._main_area.winfo_rootx()
+            <= win._sum_pill.winfo_rootx()
+            < win._item_info_lbl.winfo_rootx()
+        )
+        # Action controls align cleanly with the left side of the main area at the paned divider
+        assert abs(win._sum_pill.winfo_rootx() - win._filter_chips["all"].winfo_rootx()) <= 4
+        win._paned.sashpos(0, 320)
+        win.update()
+        assert abs(win._global_status_right.winfo_rootx() - win._main_area.winfo_rootx()) <= 2
 
         by_name = {it.filename: it for it in win._all_items}
         item1 = by_name["IMG_4001.JPG"]
@@ -1847,13 +1953,19 @@ def test_sidebar_photo_prefix_wraplength_and_sash_persistence(tmp_path: Path, mo
 
         assert win._no_devices_lbl is not None
         initial_wrap = int(win._no_devices_lbl.cget("wraplength"))
-        # Drag/move sash wider to 440px and verify wraplength grows dynamically and sash persists
+        initial_photo_txt = win._dest_photo_path_lbl.cget("text")
+        initial_video_txt = win._dest_video_path_lbl.cget("text")
+        # Drag/move sash wider to 440px and verify wraplength & destination paths expand dynamically
         win._paned.sashpos(0, 440)
         win.update()
         win.update_idletasks()
         wider_wrap = int(win._no_devices_lbl.cget("wraplength"))
         assert wider_wrap > initial_wrap + 100
         assert wider_wrap >= 380
+        wider_photo_txt = win._dest_photo_path_lbl.cget("text")
+        wider_video_txt = win._dest_video_path_lbl.cget("text")
+        assert len(wider_photo_txt) > len(initial_photo_txt)
+        assert len(wider_video_txt) > len(initial_video_txt)
 
         win._on_close()
         assert cfg.sidebar_width == 440
@@ -2300,6 +2412,7 @@ def test_all_controls_have_hover_tooltips_and_composite_children(
             win._search_bar,
             win._search_bar._clear_lbl,
             win._filters_toggle_btn,
+            win._sort_lbl,
             win._sort_combo,
             win._adv_type_combo,
             win._adv_status_combo,
@@ -2311,10 +2424,10 @@ def test_all_controls_have_hover_tooltips_and_composite_children(
             win._reset_filters_btn,
             *win._drawer_btns,
             *win._filter_chips.values(),
+            win._select_icon_lbl,
             win._select_combo,
             win._empty_open_btn,
             win._sum_pill,
-            win._reimport_switch,
             win._mark_dup_btn,
             win._unmark_dup_btn,
             win._import_btn,
@@ -2325,8 +2438,6 @@ def test_all_controls_have_hover_tooltips_and_composite_children(
             assert tip is not None and bool(tip._text.strip()), f"Missing tooltip on {widget!r}"
 
         # Composite child labels are bound while nested buttons keep their own distinct tooltips
-        assert str(win._reimport_switch._text_lbl) in win._reimport_switch._jpc_tooltip._bound_ids
-        assert str(win._reimport_switch._switch_lbl) in win._reimport_switch._jpc_tooltip._bound_ids
         assert str(win._dest_photo_path_lbl) in win._dest_card._jpc_tooltip._bound_ids
         assert str(win._source_path_lbl) in win._source_pill._jpc_tooltip._bound_ids
         assert str(win._source_copy_btn) not in win._source_pill._jpc_tooltip._bound_ids
@@ -2367,6 +2478,81 @@ def test_all_controls_have_hover_tooltips_and_composite_children(
             assert other_tip._tip_win is not None
             assert tip_obj._tip_win is None
             other_tip._hide()
+
+        # Verify direct re-import confirmation dialogs for all-duplicate & mixed import batches
+        import just_photo_copier.ui.dialogs as dialogs_mod
+
+        with monkeypatch.context() as mp:
+            captured: list[tuple[bool, bool | None]] = []
+
+            def _fake_run_import(*_args, **kwargs):
+                captured.append((bool(kwargs.get("force_reimport")), kwargs.get("skip_duplicates")))
+                from just_photo_copier.importer import ImportSummary
+
+                return ImportSummary()
+
+            mp.setattr(window_mod, "run_import", _fake_run_import)
+            mp.setattr(window_mod.messagebox, "showinfo", lambda *_a, **_kw: "ok")
+            it_only = win._all_items[0]
+            it_only.is_duplicate = True
+            it_only.selected = True
+
+            # Case 1: All selected already downloaded -> No aborts, Yes sets force_reimport=True
+            mp.setattr(window_mod.messagebox, "askyesno", lambda *_a, **_kw: False)
+            win._on_import_clicked()
+            assert captured == []
+
+            mp.setattr(window_mod.messagebox, "askyesno", lambda *_a, **_kw: True)
+            win._on_import_clicked()
+            deadline = time.monotonic() + 2.0
+            while (not captured or win._is_busy) and time.monotonic() < deadline:
+                win.update()
+                time.sleep(0.01)
+            assert captured == [(True, True)]
+            captured.clear()
+
+            # Case 2: Mixed batch (duplicate + new) -> Cancel aborts, No skips duplicates, Yes re-imports
+            from copy import copy
+
+            new_clone = copy(it_only)
+            new_clone.uid = it_only.uid + "_new"
+            new_clone.is_duplicate = False
+            new_clone.selected = True
+            win._all_items.append(new_clone)
+            it_only.is_duplicate = True
+            it_only.selected = True
+
+            mp.setattr(window_mod.messagebox, "askyesnocancel", lambda *_a, **_kw: None)
+            win._on_import_clicked()
+            assert captured == []
+
+            mp.setattr(window_mod.messagebox, "askyesnocancel", lambda *_a, **_kw: False)
+            win._on_import_clicked()
+            deadline = time.monotonic() + 2.0
+            while (not captured or win._is_busy) and time.monotonic() < deadline:
+                win.update()
+                time.sleep(0.01)
+            assert captured == [(False, True)]
+            captured.clear()
+
+            mp.setattr(window_mod.messagebox, "askyesnocancel", lambda *_a, **_kw: True)
+            win._on_import_clicked()
+            deadline = time.monotonic() + 2.0
+            while (not captured or win._is_busy) and time.monotonic() < deadline:
+                win.update()
+                time.sleep(0.01)
+            assert captured == [(True, True)]
+
+        # Also smoke-test 3-button askyesnocancel dialog
+        def _close_cancel_dlg() -> None:
+            for child in win.winfo_children():
+                if isinstance(child, dialogs_mod.ThemedMessageDialog):
+                    assert len(child._buttons) == 3
+                    child._buttons[2].invoke()  # Cancel -> None
+                    return
+
+        win.after(40, _close_cancel_dlg)
+        assert dialogs_mod.messagebox.askyesnocancel("T", "M", parent=win) is None
 
         # Settings & Help dialog controls also have tooltips
         win._on_settings_clicked()
