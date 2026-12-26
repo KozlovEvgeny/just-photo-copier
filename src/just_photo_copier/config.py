@@ -325,6 +325,17 @@ class AppConfig:
         items.insert(0, norm)
         self.recent_folders = items[:limit]
 
+    def remove_recent_folder(self, folder: str) -> bool:
+        norm = str(Path(folder))
+        updated = [f for f in self.recent_folders if f != folder and str(Path(f)) != norm]
+        if len(updated) == len(self.recent_folders):
+            return False
+        self.recent_folders = updated
+        return True
+
+    def clear_recent_folders(self) -> None:
+        self.recent_folders = []
+
     def add_custom_label(self, label: str, limit: int = 30) -> None:
         cleaned = label.strip()
         if not cleaned:

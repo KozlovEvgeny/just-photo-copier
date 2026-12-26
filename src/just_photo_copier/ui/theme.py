@@ -1356,6 +1356,179 @@ def _on_text_clipboard_keypress(event: tk.Event) -> str | None:
     return "break"
 
 
+_ACTIVE_CONTEXT_MENU: tk.Menu | None = None
+_ACTIVE_MENU_WATCH_ID: str | None = None
+_ACTIVE_MENU_WATCH_OWNER: tk.Misc | None = None
+
+
+def _cancel_context_menu_watch() -> None:
+    global _ACTIVE_MENU_WATCH_ID, _ACTIVE_MENU_WATCH_OWNER
+    watch_id = _ACTIVE_MENU_WATCH_ID
+    owner = _ACTIVE_MENU_WATCH_OWNER
+    _ACTIVE_MENU_WATCH_ID = None
+    _ACTIVE_MENU_WATCH_OWNER = None
+    if watch_id and owner is not None:
+        try:
+            owner.after_cancel(watch_id)
+        except tk.TclError:
+            pass
+
+
+def dismiss_active_context_menu() -> None:
+    """Close any currently posted Tk context menu and release its grab cleanly."""
+    global _ACTIVE_CONTEXT_MENU
+    _cancel_context_menu_watch()
+    menu = _ACTIVE_CONTEXT_MENU
+    _ACTIVE_CONTEXT_MENU = None
+    if menu is None:
+        return
+    try:
+        if menu.winfo_exists():
+            menu.unpost()
+            menu.grab_release()
+    except tk.TclError:
+        pass
+
+
+def popup_context_menu(menu: tk.Menu, parent: tk.Misc, x_root: int, y_root: int) -> None:
+    """Display a Tk context menu that cleanly dismisses on click-outside, Escape, and focus loss on all OSes."""
+    global _ACTIVE_CONTEXT_MENU, _ACTIVE_MENU_WATCH_ID, _ACTIVE_MENU_WATCH_OWNER
+    if _ACTIVE_CONTEXT_MENU is not None and _ACTIVE_CONTEXT_MENU is not menu:
+        dismiss_active_context_menu()
+    else:
+        _cancel_context_menu_watch()
+    _ACTIVE_CONTEXT_MENU = menu
+
+    # Windows (TrackPopupMenu) and macOS (Aqua NSMenu) run synchronous native menus that
+    # block until selection, click-outside, Escape, or app focus loss.
+    if sys.platform in ("win32", "darwin"):
+        if sys.platform == "win32":
+            # Ensure owning window is active before TrackPopupMenu so click-outside dismisses reliably (Win32 KB135788)
+            try:
+                top_win = parent.winfo_toplevel()
+                if top_win.focus_displayof() is None:
+                    top_win.focus_set()
+            except tk.TclError:
+                pass
+        try:
+            menu.tk_popup(x_root, y_root)
+        finally:
+            if _ACTIVE_CONTEXT_MENU is menu:
+                _ACTIVE_CONTEXT_MENU = None
+            try:
+                if menu.winfo_exists():
+                    menu.grab_release()
+            except tk.TclError:
+                pass
+        return
+
+    # Linux (X11 / XWayland): tk_popup is non-blocking and Tk's Menu class has no <FocusOut> binding.
+    # Keep Tk's grab active while posted so click-outside works, and bind FocusOut / Escape / Unmap /
+    # window Configure + a lightweight focus watchdog while open so switching apps never leaves it stuck.
+    if not getattr(menu, "_jpc_dismiss_bound", False):
+        setattr(menu, "_jpc_dismiss_bound", True)
+
+        def _dismiss(_event: tk.Event | None = None, m: tk.Menu = menu) -> None:
+            if _ACTIVE_CONTEXT_MENU is m:
+                dismiss_active_context_menu()
+            else:
+                try:
+                    if m.winfo_exists():
+                        m.unpost()
+                        m.grab_release()
+                except tk.TclError:
+                    pass
+
+        def _check_focus_and_dismiss(m: tk.Menu) -> None:
+            try:
+                if not m.winfo_exists() or not m.winfo_ismapped():
+                    _dismiss(m=m)
+                    return
+                if m.focus_displayof() is not m:
+                    _dismiss(m=m)
+            except tk.TclError:
+                _dismiss(m=m)
+
+        def _on_focus_out(_event: tk.Event | None = None, m: tk.Menu = menu) -> None:
+            try:
+                m.after(10, lambda: _check_focus_and_dismiss(m))
+            except tk.TclError:
+                _dismiss(m=m)
+
+        menu.bind("<FocusOut>", _on_focus_out, add="+")
+        menu.bind("<Escape>", _dismiss, add="+")
+        menu.bind("<Unmap>", _dismiss, add="+")
+
+    top: tk.Misc | None = None
+    try:
+        top = parent.winfo_toplevel()
+        if not getattr(top, "_jpc_menu_focus_bound", False):
+            setattr(top, "_jpc_menu_focus_bound", True)
+
+            def _on_top_focus_out(_event: tk.Event, t: tk.Misc = top) -> None:
+                def _check() -> None:
+                    active = _ACTIVE_CONTEXT_MENU
+                    if active is None:
+                        return
+                    try:
+                        if not active.winfo_exists():
+                            dismiss_active_context_menu()
+                            return
+                        if t.focus_displayof() is None:
+                            dismiss_active_context_menu()
+                    except tk.TclError:
+                        dismiss_active_context_menu()
+
+                try:
+                    t.after(15, _check)
+                except tk.TclError:
+                    dismiss_active_context_menu()
+
+            def _on_top_geometry_or_unmap(_event: tk.Event) -> None:
+                if _ACTIVE_CONTEXT_MENU is not None:
+                    dismiss_active_context_menu()
+
+            top.bind("<FocusOut>", _on_top_focus_out, add="+")
+            top.bind("<Configure>", _on_top_geometry_or_unmap, add="+")
+            top.bind("<Unmap>", _on_top_geometry_or_unmap, add="+")
+    except tk.TclError:
+        top = None
+
+    menu.tk_popup(x_root, y_root)
+    try:
+        menu.focus_set()
+    except tk.TclError:
+        pass
+
+    # Lightweight watchdog while menu is open catches Wayland/XWayland/WM focus loss even if FocusOut is dropped
+    def _watch_menu() -> None:
+        global _ACTIVE_MENU_WATCH_ID, _ACTIVE_MENU_WATCH_OWNER
+        _ACTIVE_MENU_WATCH_ID = None
+        _ACTIVE_MENU_WATCH_OWNER = None
+        if _ACTIVE_CONTEXT_MENU is not menu:
+            return
+        try:
+            if not menu.winfo_exists() or not menu.winfo_ismapped():
+                dismiss_active_context_menu()
+                return
+            if menu.focus_displayof() is None:
+                dismiss_active_context_menu()
+                return
+            if top is not None and (not top.winfo_exists() or not top.winfo_ismapped()):
+                dismiss_active_context_menu()
+                return
+            _ACTIVE_MENU_WATCH_OWNER = menu
+            _ACTIVE_MENU_WATCH_ID = menu.after(120, _watch_menu)
+        except tk.TclError:
+            dismiss_active_context_menu()
+
+    try:
+        _ACTIVE_MENU_WATCH_OWNER = menu
+        _ACTIVE_MENU_WATCH_ID = menu.after(120, _watch_menu)
+    except tk.TclError:
+        pass
+
+
 def _show_text_context_menu(event: tk.Event) -> str | None:
     widget = event.widget
     disabled, readonly = _widget_edit_flags(widget)
@@ -1436,13 +1609,7 @@ def _show_text_context_menu(event: tk.Event) -> str | None:
         state="normal" if has_text else "disabled",
         command=lambda: _emit("<<SelectAll>>"),
     )
-    try:
-        menu.tk_popup(event.x_root, event.y_root)
-    finally:
-        try:
-            menu.grab_release()
-        except tk.TclError:
-            pass
+    popup_context_menu(menu, widget, event.x_root, event.y_root)
     return "break"
 
 

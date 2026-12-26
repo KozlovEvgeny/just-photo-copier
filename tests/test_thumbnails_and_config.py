@@ -26,6 +26,11 @@ def test_config_roundtrip_and_recent(tmp_path: Path) -> None:
     assert loaded.collision_policy == "skip"
     assert loaded.theme == "dark"
     assert loaded.recent_folders == ["/media/sd1", "/media/sd2"]
+    assert loaded.remove_recent_folder("/media/sd1") is True
+    assert loaded.remove_recent_folder("/media/missing") is False
+    assert loaded.recent_folders == ["/media/sd2"]
+    loaded.clear_recent_folders()
+    assert loaded.recent_folders == []
 
     # Custom label history deduplication & reset
     loaded.add_custom_label("Отпуск")

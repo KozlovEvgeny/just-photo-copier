@@ -2609,6 +2609,7 @@ def test_settings_custom_template_presets_create_rename_and_delete(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Users can rename 'Свой шаблон', create multiple custom presets, switch, rename, and delete them."""
+    from types import SimpleNamespace
     from just_photo_copier.ui import dialogs as dialogs_mod, settings_dialog as sd_mod
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
@@ -2736,6 +2737,81 @@ def test_settings_custom_template_presets_create_rename_and_delete(
         reloaded = AppConfig.load()
         assert [p["name"] for p in reloaded.custom_subfolder_presets] == ["Студия"]
         assert [p["name"] for p in reloaded.custom_filename_presets] == ["Камера и номер", "Серия"]
+
+        # Right-click context menu on recent folders in sidebar removes one or clears all
+        f1 = tmp_path / "FolderA"
+        f2 = tmp_path / "FolderB"
+        f1.mkdir()
+        f2.mkdir()
+        cfg.add_recent_folder(str(f1))
+        cfg.add_recent_folder(str(f2))
+        cfg.save()
+        win._rebuild_recent_list()
+        win.update()
+        assert len(win._recent_container.winfo_children()) == 2
+
+        with monkeypatch.context() as mp:
+            mp.setattr(window_mod.tk.Menu, "tk_popup", lambda self_menu, *_a: None)
+            ev = SimpleNamespace(x_root=win.winfo_rootx() + 40, y_root=win.winfo_rooty() + 180)
+            assert win._on_recent_folder_context_menu(str(f2), ev) == "break"
+            menu = win._recent_context_menu
+            assert menu.entrycget(0, "label") == "Удалить из истории"
+            assert menu.entrycget(2, "label") == "Очистить историю папок"
+            menu.invoke(0)
+            win.update()
+            assert cfg.recent_folders == [str(f1)]
+            assert len(win._recent_container.winfo_children()) == 1
+            assert AppConfig.load().recent_folders == [str(f1)]
+
+            # Add a second folder again and invoke "Clear folder history"
+            cfg.add_recent_folder(str(f2))
+            win._rebuild_recent_list()
+            assert win._on_recent_folder_context_menu(str(f2), ev) == "break"
+            win._recent_context_menu.invoke(2)
+            win.update()
+            assert cfg.recent_folders == []
+            assert len(win._recent_container.winfo_children()) == 0
+            assert AppConfig.load().recent_folders == []
+
+        # Live popup_context_menu keeps grab while posted and dismisses cleanly on focus loss / Escape / all OSes
+        from just_photo_copier.ui import theme as theme_mod
+        cfg.add_recent_folder(str(f1))
+        win._rebuild_recent_list()
+        win.focus_force()
+        win.update()
+        win._on_recent_folder_context_menu(str(f1), SimpleNamespace(x_root=win.winfo_rootx() + 40, y_root=win.winfo_rooty() + 180))
+        win.update()
+        assert win._recent_context_menu.winfo_ismapped() == 1
+        assert theme_mod._ACTIVE_CONTEXT_MENU is win._recent_context_menu
+        assert theme_mod._ACTIVE_MENU_WATCH_ID is not None
+        theme_mod.dismiss_active_context_menu()
+        win.update()
+        assert win._recent_context_menu.winfo_ismapped() == 0
+        assert win.grab_current() is None
+        assert theme_mod._ACTIVE_CONTEXT_MENU is None
+        assert theme_mod._ACTIVE_MENU_WATCH_ID is None
+
+        # Verify synchronous Win32 & macOS popup paths (focus before Win32 TrackPopupMenu + cleanup)
+        for plat in ("win32", "darwin"):
+            calls: list[str] = []
+            fake_top = SimpleNamespace(
+                focus_displayof=lambda: None,
+                focus_set=lambda: calls.append("top_focus"),
+            )
+            fake_parent = SimpleNamespace(winfo_toplevel=lambda: fake_top)
+            fake_menu = SimpleNamespace(
+                tk_popup=lambda x, y: calls.append(f"popup:{x},{y}"),
+                winfo_exists=lambda: True,
+                grab_release=lambda: calls.append("grab_release"),
+            )
+            with monkeypatch.context() as mp:
+                mp.setattr(theme_mod.sys, "platform", plat)
+                theme_mod.popup_context_menu(fake_menu, fake_parent, 100, 200)  # type: ignore[arg-type]
+            if plat == "win32":
+                assert calls == ["top_focus", "popup:100,200", "grab_release"]
+            else:
+                assert calls == ["popup:100,200", "grab_release"]
+            assert theme_mod._ACTIVE_CONTEXT_MENU is None
     finally:
         win._on_close()
         exiftool.close()

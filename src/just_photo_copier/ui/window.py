@@ -50,6 +50,7 @@ from .theme import (
     load_windows_icon_path,
     mono_font,
     pick_directory,
+    popup_context_menu,
     resolve_ctrl_shortcut_key,
     scale_px,
     ui_font,
@@ -2003,11 +2004,57 @@ class MainWindow(tk.Tk):
                     i.configure(background=PALETTE["sidebar"])
                     l.configure(background=PALETTE["sidebar"])
 
+            def _on_right_click(e: tk.Event, fp: str = folder_str) -> str:
+                return self._on_recent_folder_context_menu(fp, e)
+
             for w in (row, ic, lbl):
                 w.bind("<Button-1>", lambda _e, fp=folder_str: self._open_local_folder(fp))
+                w.bind("<Button-3>", _on_right_click, add="+")
+                if sys.platform == "darwin":
+                    w.bind("<Button-2>", _on_right_click, add="+")
+                    w.bind("<Control-Button-1>", _on_right_click, add="+")
                 w.bind("<Enter>", _enter)
                 w.bind("<Leave>", _leave)
             ToolTip(row, folder_str)
+
+    def _on_recent_folder_context_menu(self, folder_str: str, event: tk.Event) -> str:
+        menu: tk.Menu | None = getattr(self, "_recent_context_menu", None)
+        if menu is None or not menu.winfo_exists():
+            menu = tk.Menu(self, tearoff=0)
+            self._recent_context_menu = menu
+
+        menu.delete(0, "end")
+        menu.configure(
+            background=PALETTE["surface"],
+            foreground=PALETTE["text"],
+            activebackground=PALETTE["accent"],
+            activeforeground=PALETTE.get("accent_fg", "#ffffff"),
+            disabledforeground=PALETTE["muted"],
+            font=ui_font(9),
+        )
+        menu.add_command(
+            label=tr("main.recent.menu.remove"),
+            command=lambda fp=folder_str: self._remove_recent_folder(fp),
+        )
+        if len(self.config_obj.recent_folders) > 1:
+            menu.add_separator()
+            menu.add_command(
+                label=tr("main.recent.menu.clear_all"),
+                command=self._clear_recent_folders,
+            )
+        popup_context_menu(menu, self, event.x_root, event.y_root)
+        return "break"
+
+    def _remove_recent_folder(self, folder_str: str) -> None:
+        if self.config_obj.remove_recent_folder(folder_str):
+            self.config_obj.save()
+            self._rebuild_recent_list()
+
+    def _clear_recent_folders(self) -> None:
+        if self.config_obj.recent_folders:
+            self.config_obj.clear_recent_folders()
+            self.config_obj.save()
+            self._rebuild_recent_list()
 
     def _on_device_clicked(self, src: MediaSource) -> None:
         if self._is_busy:
@@ -3161,13 +3208,7 @@ class MainWindow(tk.Tk):
             state="normal" if (dups and not self._is_busy) else "disabled",
             command=lambda t=list(dups): self._prompt_and_unmark_downloaded(t),
         )
-        try:
-            menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            try:
-                menu.grab_release()
-            except tk.TclError:
-                pass
+        popup_context_menu(menu, self, event.x_root, event.y_root)
         return "break"
 
     def _on_mark_downloaded_clicked(self) -> None:

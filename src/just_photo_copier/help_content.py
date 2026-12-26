@@ -41,7 +41,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "GVFS camera mounts, and gphoto2 PTP/MTP cameras.\n"
                 "• Windows: detects removable SD cards/readers, non-system DCIM drives, and MTP/PTP phones & cameras ([Camera]).\n"
                 "• macOS: detects mounted cards and camera volumes in /Volumes (plus optional gphoto2).\n"
-                "• Folders: open any directory directly; the last 8 folders are saved under Recent.\n\n"
+                "• Folders: open any directory directly; the last 8 folders are saved in the left panel (right-click a folder to remove it from history or clear folder history).\n\n"
                 "By default, cards & devices scan camera directories (DCIM, PRIVATE/AVCHD, M4ROOT, MP_ROOT) "
                 "and skip OS/hidden directories (.Trash, $RECYCLE.BIN, System Volume Information, Android, etc.). "
                 "You can change both options under Settings → Import & Duplicates."
@@ -164,7 +164,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "montages GVFS et appareils PTP/MTP via gphoto2.\n"
                 "• Windows : détecte cartes/lecteurs amovibles, lecteurs DCIM non système et téléphones/appareils MTP/WPD.\n"
                 "• macOS : détecte les cartes et volumes sous /Volumes (ainsi que gphoto2 en option).\n"
-                "• Dossiers : ouvrez n’importe quel dossier ; les 8 derniers restent accessibles sous Dossiers.\n\n"
+                "• Dossiers : ouvrez n’importe quel dossier ; les 8 derniers restent accessibles sous Dossiers (clic droit pour retirer un dossier ou effacer l’historique).\n\n"
                 "Par défaut, l’analyse cible les dossiers caméra (DCIM, PRIVATE/AVCHD, M4ROOT, MP_ROOT) et ignore les "
                 "dossiers système/cachés (.Trash, $RECYCLE.BIN, System Volume Information, Android, etc.)."
             ),
@@ -274,7 +274,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Linux: erkennt SD-Karten/USB-Laufwerke (Einhängen per Klick über udisksctl), GVFS und gphoto2.\n"
                 "• Windows: erkennt Wechseldatenträger, Nicht-System-DCIM-Laufwerke sowie MTP/PTP-Telefone & -Kameras.\n"
                 "• macOS: erkennt Speicherkarten und Kamera-Volumes unter /Volumes (plus optional gphoto2).\n"
-                "• Ordner: beliebige lokale Ordner öffnen (die letzten 8 bleiben gespeichert).\n\n"
+                "• Ordner: beliebige lokale Ordner öffnen (die letzten 8 bleiben gespeichert; Rechtsklick zum Entfernen oder Leeren des Verlaufs).\n\n"
                 "Standardmäßig werden auf Karten/Geräten nur Kameraordner (DCIM, PRIVATE/AVCHD, M4ROOT, MP_ROOT) "
                 "gescannt und System-/versteckte Ordner ignoriert."
             ),
@@ -382,7 +382,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Linux: rileva schede SD/USB (montaggio con un clic via udisksctl), dispositivi GVFS e gphoto2.\n"
                 "• Windows: rileva schede rimovibili, unità DCIM non di sistema e telefoni/fotocamere MTP/WPD.\n"
                 "• macOS: rileva schede e volumi fotocamera in /Volumes (più gphoto2 opzionale).\n"
-                "• Cartelle: apri qualsiasi cartella locale; le ultime 8 restano in Recenti.\n\n"
+                "• Cartelle: apri qualsiasi cartella locale; le ultime 8 restano nell’elenco a sinistra (clic destro per rimuoverle o svuotare la cronologia).\n\n"
                 "Per impostazione predefinita, vengono analizzate le cartelle fotocamera (DCIM, PRIVATE/AVCHD, M4ROOT, "
                 "MP_ROOT) ignorando le cartelle di sistema o nascoste."
             ),
@@ -487,7 +487,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Linux: detecta tarjetas SD/USB (montaje en un clic con udisksctl), GVFS y cámaras gphoto2.\n"
                 "• Windows: detecta unidades extraíbles, unidades con DCIM y teléfonos/cámaras MTP/WPD.\n"
                 "• macOS: detecta tarjetas y volúmenes en /Volumes (más gphoto2 opcional).\n"
-                "• Carpetas: abre cualquier carpeta local; las últimas 8 quedan guardadas.\n\n"
+                "• Carpetas: abre cualquier carpeta local; las últimas 8 quedan guardadas (clic derecho para quitar una carpeta o vaciar el historial).\n\n"
                 "De forma predeterminada, analiza carpetas de cámara (DCIM, PRIVATE/AVCHD, M4ROOT, MP_ROOT) e ignora "
                 "carpetas ocultas o del sistema."
             ),
@@ -594,7 +594,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "камеры в GVFS и камеры PTP/MTP через gphoto2.\n"
                 "• Windows: находит съёмные карты/кардридеры, несистемные диски с DCIM и телефоны/камеры по MTP/WPD ([Камера]).\n"
                 "• macOS: находит подключённые тома в /Volumes (плюс gphoto2 при наличии).\n"
-                "• Папки: можно открыть любую папку вручную (последние 8 сохраняются в быстром списке).\n\n"
+                "• Папки: можно открыть любую папку вручную (последние 8 сохраняются в быстром списке слева; по правой кнопке мыши можно удалить папку из истории или очистить весь список).\n\n"
                 "По умолчанию на картах и устройствах сканируются только папки камеры (DCIM, PRIVATE/AVCHD, M4ROOT, MP_ROOT) "
                 "и игнорируются системные/скрытые каталоги (.Trash, $RECYCLE.BIN, System Volume Information, Android и др.). "
                 "Это можно изменить в разделе Настройки → Импорт и дубликаты."
