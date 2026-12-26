@@ -11,6 +11,7 @@ import string
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import unquote
 
 from .i18n import tr
 from .models import MediaSource, SourceType
@@ -32,6 +33,9 @@ _SYSTEM_PREFIXES = (
 )
 
 _GPHOTO_LINE_RE = re.compile(r"^(.+?)\s{2,}(usb:\S+)\s*$")
+_GVFS_USB_PORT_RE = re.compile(r"usb:(\d+),(\d+)", re.IGNORECASE)
+_GIO_USB_DEV_RE = re.compile(r"unix-device:\s*'?/dev/bus/usb/(\d+)/(\d+)'?")
+_GIO_CAM_MOUNT_RE = re.compile(r"Mount\(\d+\):.*->\s*(?:mtp|gphoto2|afc)://", re.IGNORECASE)
 
 
 def _is_relevant_mount_path(path_str: str) -> bool:
@@ -327,7 +331,110 @@ def mount_block_device(device_path: str) -> Path:
     raise RuntimeError(tr("err.mount_point_unknown"))
 
 
-def discover_gphoto2_sources(already_mounted_gvfs: bool = False) -> list[MediaSource]:
+def _normalize_usb_token(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", text.lower())
+
+
+def _gvfs_mounted_usb_ports(
+    gvfs_sources: list[MediaSource],
+    *,
+    sysfs_usb_dir: Path | None = None,
+) -> set[str]:
+    """Resolve USB port IDs (e.g. 'usb:003,006') already claimed by active GVFS camera/MTP mounts."""
+    ports: set[str] = set()
+    if not gvfs_sources:
+        return ports
+
+    host_entries: list[str] = []
+    unmatched_count = 0
+    for src in gvfs_sources:
+        raw_name = src.path.name if src.path is not None else src.name
+        decoded = unquote(raw_name)
+        m = _GVFS_USB_PORT_RE.search(decoded)
+        if m:
+            ports.add(f"usb:{int(m.group(1)):03d},{int(m.group(2)):03d}")
+            continue
+        unmatched_count += 1
+        host_part = decoded.split("=", 1)[-1] if "=" in decoded else decoded
+        host_entries.append(_normalize_usb_token(host_part))
+
+    # Fast sysfs match: map GVFS host=<manuf>_<product>_<serial> to /sys/bus/usb/devices/*/busnum,devnum
+    usb_root = sysfs_usb_dir or Path("/sys/bus/usb/devices")
+    if host_entries and usb_root.is_dir():
+        try:
+            for dev_dir in usb_root.iterdir():
+                bn = dev_dir / "busnum"
+                dn = dev_dir / "devnum"
+                if not (bn.is_file() and dn.is_file()):
+                    continue
+                try:
+                    bus = int(bn.read_text(encoding="utf-8", errors="ignore").strip())
+                    dev = int(dn.read_text(encoding="utf-8", errors="ignore").strip())
+                except (OSError, ValueError):
+                    continue
+
+                def _read_attr(fname: str) -> str:
+                    p = dev_dir / fname
+                    if not p.is_file():
+                        return ""
+                    try:
+                        return p.read_text(encoding="utf-8", errors="ignore").strip()
+                    except OSError:
+                        return ""
+
+                serial_norm = _normalize_usb_token(_read_attr("serial"))
+                manuf_norm = _normalize_usb_token(_read_attr("manufacturer"))
+                prod_norm = _normalize_usb_token(_read_attr("product"))
+                combo_norm = manuf_norm + prod_norm
+
+                matched = False
+                for host_norm in host_entries:
+                    if len(serial_norm) >= 4 and serial_norm in host_norm:
+                        matched = True
+                        break
+                    if len(combo_norm) >= 6 and (combo_norm in host_norm or host_norm in combo_norm):
+                        matched = True
+                        break
+                if matched:
+                    ports.add(f"usb:{bus:03d},{dev:03d}")
+        except OSError:
+            pass
+
+    # Fallback via `gio mount -li` if any GVFS camera mount still has no resolved USB port
+    if len(ports) < len(gvfs_sources) and unmatched_count > 0:
+        gio_bin = shutil.which("gio")
+        if gio_bin:
+            try:
+                res = subprocess.run(
+                    [gio_bin, "mount", "-li"],
+                    capture_output=True,
+                    text=True,
+                    timeout=3,
+                    check=False,
+                    **subprocess_no_window_kwargs(),
+                )
+                if res.returncode == 0:
+                    cur_port: str | None = None
+                    for line in res.stdout.splitlines():
+                        stripped = line.strip()
+                        if stripped.startswith(("Drive(", "Volume(")):
+                            cur_port = None
+                        m_dev = _GIO_USB_DEV_RE.search(stripped)
+                        if m_dev:
+                            cur_port = f"usb:{int(m_dev.group(1)):03d},{int(m_dev.group(2)):03d}"
+                        elif cur_port and _GIO_CAM_MOUNT_RE.search(stripped):
+                            ports.add(cur_port)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+
+    return ports
+
+
+def discover_gphoto2_sources(
+    already_mounted_gvfs: bool = False,
+    *,
+    skip_usb_ports: set[str] | None = None,
+) -> list[MediaSource]:
     """Detect PTP/MTP cameras via gphoto2 CLI if installed."""
     gphoto_bin = shutil.which("gphoto2")
     if not gphoto_bin:
@@ -347,6 +454,7 @@ def discover_gphoto2_sources(already_mounted_gvfs: bool = False) -> list[MediaSo
     if res.returncode != 0:
         return []
 
+    skip_set = {p.lower() for p in skip_usb_ports} if skip_usb_ports else set()
     sources: list[MediaSource] = []
     for line in res.stdout.splitlines():
         match = _GPHOTO_LINE_RE.match(line.strip())
@@ -354,6 +462,8 @@ def discover_gphoto2_sources(already_mounted_gvfs: bool = False) -> list[MediaSo
             continue
         model, port = match.group(1).strip(), match.group(2).strip()
         if model.lower().startswith("model"):
+            continue
+        if port.lower() in skip_set:
             continue
         subtitle = tr("device.usb_ptp", port=port) + (
             tr("device.usb_ptp_gvfs_busy") if already_mounted_gvfs else ""
@@ -381,8 +491,12 @@ def discover_all_sources() -> list[MediaSource]:
     else:
         gvfs_sources = _discover_gvfs_sources()
         block_sources = _discover_block_sources()
-        has_gvfs_cam = bool(gvfs_sources)
-        gphoto_sources = discover_gphoto2_sources(already_mounted_gvfs=has_gvfs_cam)
+        gvfs_usb_ports = _gvfs_mounted_usb_ports(gvfs_sources)
+        has_unmatched_gvfs = len(gvfs_sources) > len(gvfs_usb_ports)
+        gphoto_sources = discover_gphoto2_sources(
+            already_mounted_gvfs=has_unmatched_gvfs,
+            skip_usb_ports=gvfs_usb_ports,
+        )
         combined = gvfs_sources + block_sources + gphoto_sources
     combined.sort(key=lambda s: (not s.has_dcim, not s.is_mounted, s.name.lower()))
     return combined

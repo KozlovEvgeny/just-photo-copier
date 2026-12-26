@@ -131,6 +131,8 @@ class AppConfig:
     check_updates_on_startup: bool = True
     last_custom_label: str = ""
     custom_label_history: list[str] = field(default_factory=list)
+    custom_subfolder_presets: list[dict[str, str]] = field(default_factory=list)
+    custom_filename_presets: list[dict[str, str]] = field(default_factory=list)
     recent_folders: list[str] = field(default_factory=list)
     window_width: int = 1180
     window_height: int = 760
@@ -241,6 +243,22 @@ class AppConfig:
         else:
             merged["custom_label_history"] = []
 
+        for preset_key in ("custom_subfolder_presets", "custom_filename_presets"):
+            raw_presets = merged.get(preset_key)
+            clean_presets: list[dict[str, str]] = []
+            if isinstance(raw_presets, list):
+                seen_names: set[str] = set()
+                for entry in raw_presets:
+                    if not isinstance(entry, dict):
+                        continue
+                    pname = str(entry.get("name", "")).strip()
+                    ptpl = str(entry.get("template", ""))
+                    pkey = pname.casefold()
+                    if pname and pkey not in seen_names:
+                        seen_names.add(pkey)
+                        clean_presets.append({"name": pname, "template": ptpl})
+            merged[preset_key] = clean_presets
+
         raw_recent = merged.get("recent_folders")
         if isinstance(raw_recent, list):
             seen_recent: set[str] = set()
@@ -279,7 +297,11 @@ class AppConfig:
     def _apply_from(self, other: AppConfig) -> None:
         for f in fields(self):
             val = getattr(other, f.name)
-            setattr(self, f.name, list(val) if isinstance(val, list) else val)
+            if isinstance(val, list):
+                copied = [dict(x) if isinstance(x, dict) else x for x in val]
+                setattr(self, f.name, copied)
+            else:
+                setattr(self, f.name, val)
 
     def export_settings(self, path: Path) -> None:
         """Export current application settings (excluding import history DB) to a JSON file."""

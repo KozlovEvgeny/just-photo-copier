@@ -520,6 +520,48 @@ def _render_icon_rgba(
         d.line((int(s * 0.22), s // 2, int(s * 0.78), s // 2), fill=c, width=lw)
         d.line((s // 2, int(s * 0.22), s // 2, int(s * 0.78)), fill=c, width=lw)
 
+    elif name == "edit":
+        # Pencil outline pointing down-left
+        d.polygon(
+            [
+                (int(s * 0.16), int(s * 0.84)),
+                (int(s * 0.22), int(s * 0.60)),
+                (int(s * 0.66), int(s * 0.16)),
+                (int(s * 0.84), int(s * 0.34)),
+                (int(s * 0.40), int(s * 0.78)),
+            ],
+            outline=c,
+            width=lw,
+        )
+        d.line((int(s * 0.56), int(s * 0.26), int(s * 0.74), int(s * 0.44)), fill=c, width=lw)
+
+    elif name == "trash":
+        # Crisp trash bin icon
+        d.line((int(s * 0.18), int(s * 0.28), int(s * 0.82), int(s * 0.28)), fill=c, width=lw)
+        d.line(
+            [
+                (int(s * 0.38), int(s * 0.28)),
+                (int(s * 0.38), int(s * 0.16)),
+                (int(s * 0.62), int(s * 0.16)),
+                (int(s * 0.62), int(s * 0.28)),
+            ],
+            fill=c,
+            width=lw,
+            joint="curve",
+        )
+        d.polygon(
+            [
+                (int(s * 0.24), int(s * 0.28)),
+                (int(s * 0.76), int(s * 0.28)),
+                (int(s * 0.70), int(s * 0.84)),
+                (int(s * 0.30), int(s * 0.84)),
+            ],
+            outline=c,
+            width=lw,
+        )
+        d.line((int(s * 0.42), int(s * 0.43), int(s * 0.44), int(s * 0.71)), fill=c, width=max(_SS, int(lw * 0.85)))
+        d.line((int(s * 0.58), int(s * 0.43), int(s * 0.56), int(s * 0.71)), fill=c, width=max(_SS, int(lw * 0.85)))
+
     else:
         pad = int(s * 0.22)
         d.ellipse((pad, pad, s - pad, s - pad), fill=c)

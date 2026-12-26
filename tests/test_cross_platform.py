@@ -762,4 +762,78 @@ def test_windows_dpi_awareness_and_linux_xft_detection(monkeypatch: pytest.Monke
     assert legacy_calls == ["legacy"]
 
 
+def test_linux_gvfs_hides_duplicate_gphoto2_source_only_for_matching_usb_port(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+    from just_photo_copier import devices as dev_mod
+    from just_photo_copier.models import MediaSource, SourceType
+
+    # 1) Direct URL-encoded USB port in GVFS directory name
+    gvfs_dir_src = MediaSource(
+        id="gvfs:/run/user/1000/gvfs/gphoto2:host=%5Busb%3A001%2C005%5D",
+        name="[usb:001,005]",
+        subtitle="Camera (MTP/PTP)",
+        source_type=SourceType.GVFS,
+        path=tmp_path / "gphoto2:host=%5Busb%3A001%2C005%5D",
+        is_mounted=True,
+        has_dcim=True,
+    )
+    assert dev_mod._gvfs_mounted_usb_ports([gvfs_dir_src], sysfs_usb_dir=tmp_path / "no_sysfs") == {"usb:001,005"}
+
+    # 2) Sysfs serial/product match (e.g. Samsung MTP phone) hides only that USB port, keeping another gphoto2 camera
+    sysfs = tmp_path / "usb_devices"
+    phone_dev = sysfs / "3-2"
+    phone_dev.mkdir(parents=True)
+    (phone_dev / "busnum").write_text("3\n", encoding="utf-8")
+    (phone_dev / "devnum").write_text("6\n", encoding="utf-8")
+    (phone_dev / "manufacturer").write_text("SAMSUNG\n", encoding="utf-8")
+    (phone_dev / "product").write_text("SAMSUNG_Android\n", encoding="utf-8")
+    (phone_dev / "serial").write_text("R5CX825PV0N\n", encoding="utf-8")
+
+    gvfs_phone = MediaSource(
+        id="gvfs:/run/user/1000/gvfs/mtp:host=SAMSUNG_SAMSUNG_Android_R5CX825PV0N",
+        name="SAMSUNG SAMSUNG Android R5CX825PV0N",
+        subtitle="Camera (MTP/PTP)",
+        source_type=SourceType.GVFS,
+        path=tmp_path / "mtp:host=SAMSUNG_SAMSUNG_Android_R5CX825PV0N",
+        is_mounted=True,
+        has_dcim=True,
+    )
+    ports = dev_mod._gvfs_mounted_usb_ports([gvfs_phone], sysfs_usb_dir=sysfs)
+    assert ports == {"usb:003,006"}
+
+    gphoto_out = (
+        "Model                          Port\n"
+        "----------------------------------------------------------\n"
+        "Samsung Galaxy models (MTP)    usb:003,006\n"
+        "Canon EOS R6                   usb:003,009\n"
+    )
+    monkeypatch.setattr(dev_mod.shutil, "which", lambda cmd: f"/usr/bin/{cmd}" if cmd == "gphoto2" else None)
+    monkeypatch.setattr(
+        dev_mod.subprocess,
+        "run",
+        lambda *_a, **_kw: subprocess.CompletedProcess(args=[], returncode=0, stdout=gphoto_out, stderr=""),
+    )
+    gphoto_sources = dev_mod.discover_gphoto2_sources(already_mounted_gvfs=False, skip_usb_ports=ports)
+    assert [s.name for s in gphoto_sources] == ["Canon EOS R6"]
+    assert [s.gphoto_port for s in gphoto_sources] == ["usb:003,009"]
+
+    # 3) Fallback to `gio mount -li` when sysfs has no match
+    gio_out = (
+        "Volume(0): SAMSUNG Android\n"
+        "  ids:\n"
+        "   unix-device: '/dev/bus/usb/004/012'\n"
+        "  Mount(0): SAMSUNG Android -> mtp://SAMSUNG_SAMSUNG_Android_OTHER/\n"
+    )
+    monkeypatch.setattr(dev_mod.shutil, "which", lambda cmd: f"/usr/bin/{cmd}" if cmd == "gio" else None)
+    monkeypatch.setattr(
+        dev_mod.subprocess,
+        "run",
+        lambda *_a, **_kw: subprocess.CompletedProcess(args=[], returncode=0, stdout=gio_out, stderr=""),
+    )
+    assert dev_mod._gvfs_mounted_usb_ports([gvfs_phone], sysfs_usb_dir=tmp_path / "empty_sysfs") == {"usb:004,012"}
+
+
+
 

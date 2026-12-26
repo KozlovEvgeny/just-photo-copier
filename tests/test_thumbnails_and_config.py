@@ -147,6 +147,35 @@ def test_export_import_and_reset_settings_preserves_history(tmp_path: Path, monk
         assert cfg.recent_folders == ["/tmp/card_a"]
         assert history.count() == 1
         assert AppConfig.load().theme == "dark"
+
+        # Custom subfolder & filename presets round-trip, deduplicate case-insensitively, and reset cleanly
+        parsed_presets = AppConfig._from_raw_dict(
+            {
+                "custom_subfolder_presets": [
+                    {"name": "Weddings", "template": "{YYYY}/{YYYY}-{MM} {label}"},
+                    {"name": "weddings", "template": "{YYYY}/dup"},
+                    {"name": "   ", "template": "ignored"},
+                    {"name": "Studio", "template": "{cam}/{YYYY}-{MM}-{DD}"},
+                ],
+                "custom_filename_presets": [
+                    {"name": "Camera + Num", "template": "{YYYY}-{MM}-{DD} {cam} {num}"},
+                ],
+            }
+        )
+        assert parsed_presets.custom_subfolder_presets == [
+            {"name": "Weddings", "template": "{YYYY}/{YYYY}-{MM} {label}"},
+            {"name": "Studio", "template": "{cam}/{YYYY}-{MM}-{DD}"},
+        ]
+        assert parsed_presets.custom_filename_presets == [
+            {"name": "Camera + Num", "template": "{YYYY}-{MM}-{DD} {cam} {num}"},
+        ]
+        parsed_presets.save()
+        reloaded_presets = AppConfig.load()
+        assert reloaded_presets.custom_subfolder_presets == parsed_presets.custom_subfolder_presets
+        assert reloaded_presets.custom_filename_presets == parsed_presets.custom_filename_presets
+        reloaded_presets.reset_to_defaults()
+        assert reloaded_presets.custom_subfolder_presets == []
+        assert reloaded_presets.custom_filename_presets == []
     finally:
         history.close()
 

@@ -336,6 +336,124 @@ class _ThemedMessageBoxNamespace:
         dlg.wait_window(dlg)
         return dlg.result  # type: ignore[return-value]
 
+    def askstring(
+        self,
+        title: str,
+        prompt: str,
+        *,
+        initialvalue: str = "",
+        parent: tk.Misc | None = None,
+        lang: str | None = None,
+    ) -> str | None:
+        loc = _resolve_lang(parent, lang)
+        dlg = ThemedInputDialog(
+            parent=parent,
+            title=title,
+            prompt=prompt,
+            initialvalue=initialvalue,
+            lang=loc,
+        )
+        dlg.wait_window(dlg)
+        return dlg.result
+
+
+class ThemedInputDialog(tk.Toplevel):
+    """Modal themed single-line text input dialog matching the active app palette."""
+
+    def __init__(
+        self,
+        *,
+        parent: tk.Misc | None,
+        title: str,
+        prompt: str,
+        initialvalue: str = "",
+        lang: str | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.result: str | None = None
+        self._lang = _resolve_lang(parent, lang)
+        self.title(title)
+        self.configure(background=PALETTE["bg"])
+        self.resizable(False, False)
+        apply_windows_titlebar_theme(self)
+        if parent is not None:
+            try:
+                self.transient(parent.winfo_toplevel())
+            except tk.TclError:
+                pass
+        self.withdraw()
+
+        outer = ttk.Frame(self, padding=(scale_px(18), scale_px(16), scale_px(18), scale_px(14)))
+        outer.pack(fill="both", expand=True)
+
+        lbl = ttk.Label(outer, text=prompt, wraplength=scale_px(400), justify="left", anchor="w")
+        lbl.pack(fill="x", pady=(0, scale_px(10)))
+
+        self._var = tk.StringVar(value=initialvalue)
+        self._entry = ttk.Entry(outer, textvariable=self._var, width=40)
+        self._entry.pack(fill="x", pady=(0, scale_px(14)))
+        self._entry.bind("<Return>", lambda _e: self._on_ok())
+        self._entry.bind("<KP_Enter>", lambda _e: self._on_ok())
+
+        btn_row = ttk.Frame(outer)
+        btn_row.pack(fill="x")
+        ttk.Button(
+            btn_row,
+            text=tr_for(self._lang, "common.cancel"),
+            style="TButton",
+            command=self._on_cancel,
+        ).pack(side="right", padx=(scale_px(6), 0))
+        ttk.Button(
+            btn_row,
+            text=tr_for(self._lang, "common.ok"),
+            style="Accent.TButton",
+            command=self._on_ok,
+        ).pack(side="right")
+
+        self.bind("<Escape>", lambda _e: self._on_cancel())
+        self.protocol("WM_DELETE_WINDOW", self._on_cancel)
+
+        self.update_idletasks()
+        w = max(self.winfo_reqwidth(), scale_px(360))
+        h = max(self.winfo_reqheight(), scale_px(130))
+        if parent is not None:
+            try:
+                top = parent.winfo_toplevel()
+                top.update_idletasks()
+                px = top.winfo_rootx() + max(0, (top.winfo_width() - w) // 2)
+                py = top.winfo_rooty() + max(0, (top.winfo_height() - h) // 2)
+                self.geometry(f"{w}x{h}+{px}+{py}")
+            except tk.TclError:
+                self.geometry(f"{w}x{h}")
+        else:
+            self.geometry(f"{w}x{h}")
+
+        self.deiconify()
+        apply_windows_titlebar_theme(self)
+        try:
+            self.lift()
+            self.grab_set()
+        except tk.TclError:
+            pass
+        self._entry.focus_set()
+        self._entry.selection_range(0, "end")
+
+    def _on_ok(self) -> None:
+        self.result = self._var.get()
+        self._finish()
+
+    def _on_cancel(self) -> None:
+        self.result = None
+        self._finish()
+
+    def _finish(self) -> None:
+        try:
+            self.grab_release()
+        except tk.TclError:
+            pass
+        if self.winfo_exists():
+            self.destroy()
+
 
 class UpdateAvailableDialog(tk.Toplevel):
     """Theme-aware window listing newer GitHub releases and opening the releases page."""

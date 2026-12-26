@@ -76,7 +76,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             (
                 "Configure where and how files are organized under Settings → Folders & Templates:\n"
                 "• Destination folders: choose or paste/edit your main Photo/RAW folder and optionally enable a separate Video folder.\n"
-                "• Presets & custom templates: choose built-in presets or edit Subfolder and Filename templates directly.\n"
+                "• Presets & custom templates: choose built-in presets, edit Subfolder and Filename templates directly, or save multiple custom presets (+ to create, ✎ to rename Custom or a saved preset, 🗑 to delete).\n"
                 "• EXIF Tag Picker ({…}): click {…} next to any template field (or open All EXIF tags) to insert tokens "
                 "such as {YYYY}, {MM}, {DD}, {HH}, {mm}, {ss}, {orig}, {num}, {cam}, {camera}, {lens}, {iso}, "
                 "{aperture}, {shutter}, {shutter_count}, and {label}.\n"
@@ -195,7 +195,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             (
                 "Dans Paramètres → Dossiers et modèles :\n"
                 "• Dossiers cibles : choisissez ou collez/saisissez le dossier Photos/RAW et éventuellement un dossier séparé pour les vidéos.\n"
-                "• Préréglages et modèles : choisissez un préréglage ou éditez les modèles de sous-dossier et de fichier.\n"
+                "• Préréglages et modèles : choisissez un préréglage intégré, éditez les modèles ou enregistrez plusieurs modèles personnalisés (+ créer, ✎ renommer « Personnalisé » ou un modèle enregistré, 🗑 supprimer).\n"
                 "• Sélecteur EXIF ({…}) : cliquez sur {…} pour insérer des balises ({YYYY}, {MM}, {DD}, {orig}, {num}, "
                 "{cam}, {camera}, {lens}, {iso}, {aperture}, {shutter}, {shutter_count}, {label}, etc.).\n"
                 "• Libellé personnalisé {label} : demandé avant l’import si utilisé ; s’il est vide, le séparateur adjacent "
@@ -305,7 +305,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             (
                 "Unter Einstellungen → Ordner & Vorlagen:\n"
                 "• Zielordner: Hauptordner für Fotos/RAW und optional separaten Ordner für Videos per Dialog wählen oder direkt einfügen/bearbeiten.\n"
-                "• Vorlagen & {…}-Auswahl: Voreinstellungen oder freie Vorlagen mit EXIF-Tags ({YYYY}, {MM}, {DD}, "
+                "• Vorlagen, eigene Presets & {…}-Auswahl: Voreinstellungen, eigene gespeicherte Vorlagen (+ neu, ✎ „Benutzerdefiniert“ oder eigene Vorlage umbenennen, 🗑 löschen) oder freie Vorlagen mit EXIF-Tags ({YYYY}, {MM}, {DD}, "
                 "{orig}, {num}, {cam}, {camera}, {lens}, {iso}, {aperture}, {shutter}, {shutter_count}, {label}).\n"
                 "• Benutzerdefiniertes {label}: wird vor dem Import abgefragt; bei leerem Feld wird das angrenzende "
                 "Trennzeichen automatisch entfernt.\n"
@@ -413,7 +413,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             (
                 "In Impostazioni → Cartelle e modelli:\n"
                 "• Cartelle: scegli o incolla/modifica la destinazione Foto/RAW ed eventualmente una cartella separata per i Video.\n"
-                "• Modelli e tag EXIF ({…}): usa i preset o personalizza i modelli con tag come {YYYY}, {MM}, {DD}, "
+                "• Modelli, preset personalizzati e tag EXIF ({…}): usa i preset integrati, crea/rinomina/elimina più preset personalizzati (+ / ✎ / 🗑, incluso rinominare «Personalizzato») o personalizza i modelli con tag come {YYYY}, {MM}, {DD}, "
                 "{orig}, {num}, {cam}, {camera}, {lens}, {iso}, {aperture}, {shutter}, {shutter_count}, {label}.\n"
                 "• Etichetta {label}: richiesta all’importazione con cronologia; se vuota, i separatori adiacenti vengono rimossi.\n"
                 "• Appunti nei campi testo: Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+A e menu contestuale clic destro funzionano con "
@@ -518,7 +518,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             (
                 "En Ajustes → Carpetas y plantillas:\n"
                 "• Destinos: elige o pega/edita la carpeta para Fotos/RAW y opcionalmente una carpeta aparte para Vídeos.\n"
-                "• Plantillas y selector EXIF ({…}): usa preajustes o inserta etiquetas ({YYYY}, {MM}, {DD}, {orig}, "
+                "• Plantillas, ajustes propios y selector EXIF ({…}): usa preajustes integrados, crea/renombra/elimina múltiples plantillas personalizadas (+ / ✎ / 🗑, incluso renombrar «Personalizado») o inserta etiquetas ({YYYY}, {MM}, {DD}, {orig}, "
                 "{num}, {cam}, {camera}, {lens}, {iso}, {aperture}, {shutter}, {shutter_count}, {label}).\n"
                 "• Etiqueta {label}: se solicita al importar con autocompletado; si queda vacía, elimina el separador.\n"
                 "• Portapapeles en campos de texto: Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+A y menú contextual con clic derecho "
@@ -627,7 +627,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             (
                 "Настраиваются в разделе Настройки → Папки и шаблоны:\n"
                 "• Папки назначения: основная папка для фото/RAW и при желании отдельная папка для видео — пути можно выбрать через «Выбрать…» или вставить/отредактировать прямо в поле (Ctrl+V / ПКМ).\n"
-                "• Пресеты и подбор тегов ({…}): готовые шаблоны или ручное редактирование с подсказкой EXIF-тегов "
+                "• Пресеты, пользовательские шаблоны и подбор тегов ({…}): готовые пресеты, создание нескольких пользовательских шаблонов подпапок и имён (+ создать, ✎ переименовать «Свой шаблон» или сохранённый пресет, 🗑 удалить) и ручное редактирование с подсказкой EXIF-тегов "
                 "({YYYY}, {MM}, {DD}, {HH}, {mm}, {ss}, {orig}, {num}, {cam}, {camera}, {lens}, {iso}, {aperture}, "
                 "{shutter}, {shutter_count}, {label}).\n"
                 "• Пользовательская метка {label}: если используется в шаблоне, перед копированием появится запрос метки "

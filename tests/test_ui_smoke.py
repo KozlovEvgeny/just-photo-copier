@@ -2593,7 +2593,149 @@ def test_all_controls_have_hover_tooltips_and_composite_children(
         win.update()
         assert win._help_dlg is not None
         assert bool(win._help_dlg._close_btn._jpc_tooltip._text.strip())
+        assert bool(win._help_dlg._check_updates_btn._jpc_tooltip._text.strip()) if hasattr(win._help_dlg, "_check_updates_btn") else True
         win._help_dlg._close()
+    finally:
+        win._on_close()
+        exiftool.close()
+        history.close()
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")),
+    reason="No display server available",
+)
+def test_settings_custom_template_presets_create_rename_and_delete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Users can rename 'Свой шаблон', create multiple custom presets, switch, rename, and delete them."""
+    from just_photo_copier.ui import dialogs as dialogs_mod, settings_dialog as sd_mod
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    cfg = AppConfig(
+        photo_dest_dir=str(tmp_path / "Photos"),
+        photo_subfolder_template="{YYYY}/{YYYY}-{MM} {label}",
+        photo_filename_template="{YYYY}-{MM}-{DD} {cam} {num}",
+        language="ru",
+        theme="gray",
+        check_updates_on_startup=False,
+    )
+    cfg.save()
+    set_locale("ru")
+
+    history = HistoryDB()
+    exiftool = ExifToolSession()
+    thumbs = ThumbnailService(exiftool)
+    win = MainWindow(config=cfg, history=history, exiftool=exiftool, thumbs=thumbs)
+    try:
+        dlg = SettingsDialog(
+            parent=win,
+            config=cfg,
+            history=history,
+            on_changed=win.apply_current_theme,
+            initial_page="templates",
+        )
+        dlg.update()
+
+        # Custom templates start on "Свой шаблон" with Rename enabled and Delete disabled
+        assert dlg._photo_sub_preset_var.get() == "Свой шаблон"
+        assert dlg._photo_name_preset_var.get() == "Свой шаблон"
+        assert dlg._photo_sub_add_btn._disabled is False
+        assert dlg._photo_sub_rename_btn._disabled is False
+        assert dlg._photo_sub_del_btn._disabled is True
+        for btn in (
+            dlg._photo_sub_add_btn,
+            dlg._photo_sub_rename_btn,
+            dlg._photo_sub_del_btn,
+            dlg._photo_name_add_btn,
+            dlg._photo_name_rename_btn,
+            dlg._photo_name_del_btn,
+        ):
+            assert getattr(btn, "_jpc_tooltip", None) is not None
+            assert bool(btn._jpc_tooltip._text.strip())
+
+        # Smoke-test ThemedInputDialog confirm flow directly
+        def _confirm_input() -> None:
+            for child in dlg.winfo_children():
+                if isinstance(child, dialogs_mod.ThemedInputDialog):
+                    child._var.set("Свадьбы")
+                    child._on_ok()
+                    return
+
+        dlg.after(40, _confirm_input)
+        dlg._on_rename_custom_preset("sub")
+        dlg.update()
+        assert cfg.custom_subfolder_presets == [{"name": "Свадьбы", "template": "{YYYY}/{YYYY}-{MM} {label}"}]
+        assert dlg._photo_sub_preset_var.get() == "Свадьбы"
+        assert dlg._photo_sub_rename_btn._disabled is False
+        assert dlg._photo_sub_del_btn._disabled is False
+
+        # Create a second custom subfolder preset and two custom filename presets
+        dlg._photo_sub_var.set("{YYYY}/{cam}/{YYYY}-{MM}-{DD}")
+        assert dlg._photo_sub_preset_var.get() == "Свой шаблон"
+        with monkeypatch.context() as mp:
+            mp.setattr(sd_mod.messagebox, "askstring", lambda *_a, **_kw: "Студия")
+            dlg._on_add_custom_preset("sub")
+        assert [p["name"] for p in cfg.custom_subfolder_presets] == ["Свадьбы", "Студия"]
+        assert dlg._photo_sub_preset_var.get() == "Студия"
+
+        with monkeypatch.context() as mp:
+            mp.setattr(sd_mod.messagebox, "askstring", lambda *_a, **_kw: "Камера и номер")
+            dlg._on_rename_custom_preset("name")
+        dlg._photo_name_var.set("{YYYY}{MM}{DD}_{cam}_{seq}")
+        with monkeypatch.context() as mp:
+            mp.setattr(sd_mod.messagebox, "askstring", lambda *_a, **_kw: "Серия")
+            dlg._on_add_custom_preset("name")
+        assert [p["name"] for p in cfg.custom_filename_presets] == ["Камера и номер", "Серия"]
+        assert dlg._photo_name_preset_var.get() == "Серия"
+
+        # Switching between custom subfolder presets restores their templates
+        wed_idx = list(dlg._photo_sub_combo["values"]).index("Свадьбы")
+        dlg._photo_sub_combo.current(wed_idx)
+        dlg._on_photo_sub_preset()
+        assert dlg._photo_sub_var.get() == "{YYYY}/{YYYY}-{MM} {label}"
+        assert cfg.photo_subfolder_template == "{YYYY}/{YYYY}-{MM} {label}"
+
+        # Rename existing custom preset "Свадьбы" -> "Свадебная съёмка"
+        with monkeypatch.context() as mp:
+            mp.setattr(sd_mod.messagebox, "askstring", lambda *_a, **_kw: "Свадебная съёмка")
+            dlg._on_rename_custom_preset("sub")
+        assert [p["name"] for p in cfg.custom_subfolder_presets] == ["Свадебная съёмка", "Студия"]
+        assert dlg._photo_sub_preset_var.get() == "Свадебная съёмка"
+
+        # Reserved names ("Свой шаблон" or built-in preset name) are rejected with warning
+        warnings: list[str] = []
+        with monkeypatch.context() as mp:
+            mp.setattr(sd_mod.messagebox, "askstring", lambda *_a, **_kw: "Свой шаблон")
+            mp.setattr(sd_mod.messagebox, "showwarning", lambda _t, m, **_kw: warnings.append(m))
+            dlg._on_rename_custom_preset("sub")
+        assert len(warnings) == 1
+        assert [p["name"] for p in cfg.custom_subfolder_presets] == ["Свадебная съёмка", "Студия"]
+
+        # Deleting a custom preset removes it while keeping the current template string in the entry
+        with monkeypatch.context() as mp:
+            mp.setattr(sd_mod.messagebox, "askyesno", lambda *_a, **_kw: True)
+            dlg._on_delete_custom_preset("sub")
+        assert [p["name"] for p in cfg.custom_subfolder_presets] == ["Студия"]
+        assert dlg._photo_sub_var.get() == "{YYYY}/{YYYY}-{MM} {label}"
+        assert dlg._photo_sub_preset_var.get() == "Свой шаблон"
+        assert dlg._photo_sub_del_btn._disabled is True
+
+        # Selecting a built-in preset disables both Rename and Delete
+        dlg._photo_sub_combo.current(0)
+        dlg._on_photo_sub_preset()
+        assert dlg._photo_sub_rename_btn._disabled is True
+        assert dlg._photo_sub_del_btn._disabled is True
+
+        dlg._close()
+
+        # Reopening SettingsDialog restores saved custom presets from config
+        reloaded = AppConfig.load()
+        assert [p["name"] for p in reloaded.custom_subfolder_presets] == ["Студия"]
+        assert [p["name"] for p in reloaded.custom_filename_presets] == ["Камера и номер", "Серия"]
     finally:
         win._on_close()
         exiftool.close()

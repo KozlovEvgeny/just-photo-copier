@@ -664,14 +664,21 @@ class SettingsDialog(tk.Toplevel):
         pgrid.columnconfigure(1, weight=1)
         self._surface_frames.append(pgrid)
 
-        sub_labels = [label for label, _ in self._sub_presets] + [tr("preset.custom")]
+        self._active_sub_custom_name: str | None = None
+        self._active_name_custom_name: str | None = None
+
         self._photo_sub_preset_var = tk.StringVar()
         l1 = tk.Label(pgrid, text=tr("settings.tpl.subfolder_preset"), font=ui_font(9), anchor="w", background=PALETTE["surface"], foreground=PALETTE["muted"])
         l1.grid(row=0, column=0, sticky="w", padx=(0, scale_px(12)), pady=scale_px(5))
         self._card_labels.append((l1, "muted"))
-        self._photo_sub_combo = ttk.Combobox(pgrid, textvariable=self._photo_sub_preset_var, values=sub_labels, state="readonly")
-        self._photo_sub_combo.grid(row=0, column=1, columnspan=2, sticky="ew", pady=scale_px(5))
+        self._photo_sub_combo = ttk.Combobox(pgrid, textvariable=self._photo_sub_preset_var, state="readonly")
+        self._photo_sub_combo.grid(row=0, column=1, sticky="ew", pady=scale_px(5))
         self._photo_sub_combo.bind("<<ComboboxSelected>>", self._on_photo_sub_preset)
+        (
+            self._photo_sub_add_btn,
+            self._photo_sub_rename_btn,
+            self._photo_sub_del_btn,
+        ) = self._build_preset_action_buttons(pgrid, kind="sub", row=0, col=2)
 
         self._photo_sub_var = tk.StringVar(value=self._config.photo_subfolder_template)
         l2 = tk.Label(pgrid, text=tr("settings.tpl.subfolder_tpl"), font=ui_font(9), anchor="w", background=PALETTE["surface"], foreground=PALETTE["muted"])
@@ -681,14 +688,18 @@ class SettingsDialog(tk.Toplevel):
         self._photo_sub_entry.grid(row=1, column=1, sticky="ew", pady=scale_px(5))
         self._attach_tag_picker(pgrid, self._photo_sub_entry, row=1, col=2)
 
-        name_labels = [label for label, _ in self._name_presets] + [tr("preset.custom")]
         self._photo_name_preset_var = tk.StringVar()
         l3 = tk.Label(pgrid, text=tr("settings.tpl.filename_preset"), font=ui_font(9), anchor="w", background=PALETTE["surface"], foreground=PALETTE["muted"])
         l3.grid(row=2, column=0, sticky="w", padx=(0, scale_px(12)), pady=scale_px(5))
         self._card_labels.append((l3, "muted"))
-        self._photo_name_combo = ttk.Combobox(pgrid, textvariable=self._photo_name_preset_var, values=name_labels, state="readonly")
-        self._photo_name_combo.grid(row=2, column=1, columnspan=2, sticky="ew", pady=scale_px(5))
+        self._photo_name_combo = ttk.Combobox(pgrid, textvariable=self._photo_name_preset_var, state="readonly")
+        self._photo_name_combo.grid(row=2, column=1, sticky="ew", pady=scale_px(5))
         self._photo_name_combo.bind("<<ComboboxSelected>>", self._on_photo_name_preset)
+        (
+            self._photo_name_add_btn,
+            self._photo_name_rename_btn,
+            self._photo_name_del_btn,
+        ) = self._build_preset_action_buttons(pgrid, kind="name", row=2, col=2)
 
         self._photo_name_var = tk.StringVar(value=self._config.photo_filename_template)
         l4 = tk.Label(pgrid, text=tr("settings.tpl.filename_tpl"), font=ui_font(9), anchor="w", background=PALETTE["surface"], foreground=PALETTE["muted"])
@@ -702,8 +713,8 @@ class SettingsDialog(tk.Toplevel):
         pbox, self._photo_preview_lbl = self._make_preview_box(photo_card)
         pbox.pack(fill="x", pady=(scale_px(10), 0))
 
-        self._sync_combo_to_value(self._sub_presets, self._photo_sub_combo, self._photo_sub_var.get())
-        self._sync_combo_to_value(self._name_presets, self._photo_name_combo, self._photo_name_var.get())
+        self._sync_preset_combo("sub", self._photo_sub_var.get())
+        self._sync_preset_combo("name", self._photo_name_var.get())
         self._photo_sub_var.trace_add("write", lambda *_: self._on_photo_tpl_changed())
         self._photo_name_var.trace_add("write", lambda *_: self._on_photo_tpl_changed())
         self._update_photo_preview()
@@ -740,6 +751,60 @@ class SettingsDialog(tk.Toplevel):
 
         # EXIF Tag Reference card
         self._build_cheatsheet(body)
+
+    def _build_preset_action_buttons(
+        self,
+        parent: tk.Misc,
+        *,
+        kind: Literal["sub", "name"],
+        row: int,
+        col: int,
+    ) -> tuple[IconButton, IconButton, IconButton]:
+        bar = tk.Frame(parent, background=PALETTE["surface"])
+        bar.grid(row=row, column=col, sticky="w", padx=(scale_px(6), 0), pady=scale_px(5))
+        self._surface_frames.append(bar)
+
+        add_btn = IconButton(
+            bar,
+            icon="plus",
+            variant="surface",
+            bg=PALETTE["surface"],
+            padx=6,
+            pady=4,
+            icon_size=12,
+            tooltip=tr("settings.tpl.add_custom_tip"),
+            command=lambda k=kind: self._on_add_custom_preset(k),
+        )
+        add_btn.pack(side="left", padx=(0, scale_px(4)))
+
+        rename_btn = IconButton(
+            bar,
+            icon="edit",
+            variant="surface",
+            bg=PALETTE["surface"],
+            padx=6,
+            pady=4,
+            icon_size=12,
+            tooltip=tr("settings.tpl.rename_custom_tip"),
+            command=lambda k=kind: self._on_rename_custom_preset(k),
+        )
+        rename_btn.pack(side="left", padx=(0, scale_px(4)))
+
+        del_btn = IconButton(
+            bar,
+            icon="trash",
+            variant="surface",
+            bg=PALETTE["surface"],
+            padx=6,
+            pady=4,
+            icon_size=12,
+            tooltip=tr("settings.tpl.delete_custom_tip"),
+            command=lambda k=kind: self._on_delete_custom_preset(k),
+        )
+        del_btn.pack(side="left")
+
+        self._action_buttons.extend([add_btn, rename_btn, del_btn])
+        return add_btn, rename_btn, del_btn
 
     def _make_preview_box(self, parent: tk.Misc) -> tuple[tk.Frame, tk.Label]:
         box = tk.Frame(
@@ -1410,17 +1475,224 @@ class SettingsDialog(tk.Toplevel):
             return
         self._update_dialog = UpdateAvailableDialog(self, result, lang=loc)
 
-    def _sync_combo_to_value(self, presets: list[tuple[str, str]], combo: ttk.Combobox, value: str) -> None:
+    def _preset_context(
+        self, kind: Literal["sub", "name"]
+    ) -> tuple[
+        list[tuple[str, str]],
+        list[dict[str, str]],
+        ttk.Combobox,
+        tk.StringVar,
+        str,
+        IconButton,
+        IconButton,
+        IconButton,
+    ]:
+        if kind == "sub":
+            return (
+                self._sub_presets,
+                self._config.custom_subfolder_presets,
+                self._photo_sub_combo,
+                self._photo_sub_var,
+                "photo_subfolder_template",
+                self._photo_sub_add_btn,
+                self._photo_sub_rename_btn,
+                self._photo_sub_del_btn,
+            )
+        return (
+            self._name_presets,
+            self._config.custom_filename_presets,
+            self._photo_name_combo,
+            self._photo_name_var,
+            "photo_filename_template",
+            self._photo_name_add_btn,
+            self._photo_name_rename_btn,
+            self._photo_name_del_btn,
+        )
+
+    def _get_active_custom_name(self, kind: Literal["sub", "name"]) -> str | None:
+        return self._active_sub_custom_name if kind == "sub" else self._active_name_custom_name
+
+    def _set_active_custom_name(self, kind: Literal["sub", "name"], name: str | None) -> None:
+        if kind == "sub":
+            self._active_sub_custom_name = name
+        else:
+            self._active_name_custom_name = name
+
+    def _selected_custom_preset_index(self, kind: Literal["sub", "name"]) -> int | None:
+        builtin, custom, combo, *_ = self._preset_context(kind)
+        idx = combo.current()
+        if len(builtin) <= idx < len(builtin) + len(custom):
+            return idx - len(builtin)
+        return None
+
+    def _sync_preset_buttons(self, kind: Literal["sub", "name"]) -> None:
+        builtin, custom, combo, _var, _attr, add_btn, rename_btn, del_btn = self._preset_context(kind)
+        idx = combo.current()
+        custom_idx = idx - len(builtin) if len(builtin) <= idx < len(builtin) + len(custom) else None
+        is_unsaved_custom = idx == len(builtin) + len(custom)
+        add_btn.set_disabled(False)
+        rename_btn.set_disabled(custom_idx is None and not is_unsaved_custom)
+        del_btn.set_disabled(custom_idx is None)
+
+    def _sync_preset_combo(
+        self,
+        kind: Literal["sub", "name"],
+        value: str,
+        *,
+        preferred_custom_name: str | None = None,
+    ) -> None:
+        builtin, custom, combo, *_ = self._preset_context(kind)
+        labels = [label for label, _ in builtin] + [p["name"] for p in custom] + [tr("preset.custom")]
         self._syncing_presets = True
         try:
-            for idx, (_, tpl) in enumerate(presets):
+            combo.configure(values=labels)
+            pref = preferred_custom_name if preferred_custom_name is not None else self._get_active_custom_name(kind)
+            if pref:
+                pref_cf = pref.casefold()
+                for cidx, entry in enumerate(custom):
+                    if entry["name"].casefold() == pref_cf and entry["template"] == value:
+                        combo.current(len(builtin) + cidx)
+                        self._set_active_custom_name(kind, entry["name"])
+                        return
+            for idx, (_, tpl) in enumerate(builtin):
                 if tpl == value:
                     combo.current(idx)
+                    self._set_active_custom_name(kind, None)
                     return
-            combo.current(len(presets))
+            for cidx, entry in enumerate(custom):
+                if entry["template"] == value:
+                    combo.current(len(builtin) + cidx)
+                    self._set_active_custom_name(kind, entry["name"])
+                    return
+            combo.current(len(builtin) + len(custom))
+            self._set_active_custom_name(kind, None)
         finally:
             self._syncing_presets = False
-        self._syncing_dest_dirs = False
+            self._syncing_dest_dirs = False
+            self._sync_preset_buttons(kind)
+
+    def _is_reserved_preset_name(self, kind: Literal["sub", "name"], name: str) -> bool:
+        builtin, *_ = self._preset_context(kind)
+        cf = name.casefold()
+        if cf == tr("preset.custom").casefold():
+            return True
+        return any(label.casefold() == cf for label, _ in builtin)
+
+    def _save_named_custom_preset(self, kind: Literal["sub", "name"], new_name: str) -> bool:
+        _builtin, custom, _combo, tpl_var, cfg_attr, *_ = self._preset_context(kind)
+        cleaned = new_name.strip()
+        if not cleaned:
+            return False
+        if self._is_reserved_preset_name(kind, cleaned):
+            messagebox.showwarning(
+                tr("settings.tpl.name_invalid_title"),
+                tr("settings.tpl.name_reserved", name=cleaned),
+                parent=self,
+                lang=self._session_lang,
+            )
+            return False
+        cur_tpl = tpl_var.get()
+        existing_idx = next((i for i, p in enumerate(custom) if p["name"].casefold() == cleaned.casefold()), None)
+        if existing_idx is not None:
+            ok = messagebox.askyesno(
+                tr("settings.tpl.name_exists_title"),
+                tr("settings.tpl.name_exists_overwrite", name=custom[existing_idx]["name"]),
+                parent=self,
+                lang=self._session_lang,
+            )
+            if not ok:
+                return False
+            custom[existing_idx]["name"] = cleaned
+            custom[existing_idx]["template"] = cur_tpl
+        else:
+            custom.append({"name": cleaned, "template": cur_tpl})
+        setattr(self._config, cfg_attr, cur_tpl)
+        self._sync_preset_combo(kind, cur_tpl, preferred_custom_name=cleaned)
+        self._notify_change()
+        return True
+
+    def _on_add_custom_preset(self, kind: Literal["sub", "name"]) -> None:
+        raw = messagebox.askstring(
+            tr("settings.tpl.add_title"),
+            tr("settings.tpl.add_prompt"),
+            initialvalue="",
+            parent=self,
+            lang=self._session_lang,
+        )
+        if raw is None:
+            return
+        self._save_named_custom_preset(kind, raw)
+
+    def _on_rename_custom_preset(self, kind: Literal["sub", "name"]) -> None:
+        builtin, custom, combo, tpl_var, _cfg_attr, *_ = self._preset_context(kind)
+        idx = combo.current()
+        if idx == len(builtin) + len(custom):
+            # Renaming "Свой шаблон" saves the current custom template under the new user-chosen name
+            raw = messagebox.askstring(
+                tr("settings.tpl.rename_title"),
+                tr("settings.tpl.rename_prompt"),
+                initialvalue="",
+                parent=self,
+                lang=self._session_lang,
+            )
+            if raw is None:
+                return
+            self._save_named_custom_preset(kind, raw)
+            return
+        custom_idx = self._selected_custom_preset_index(kind)
+        if custom_idx is None:
+            return
+        old_name = custom[custom_idx]["name"]
+        raw = messagebox.askstring(
+            tr("settings.tpl.rename_title"),
+            tr("settings.tpl.rename_prompt"),
+            initialvalue=old_name,
+            parent=self,
+            lang=self._session_lang,
+        )
+        if raw is None:
+            return
+        cleaned = raw.strip()
+        if not cleaned or cleaned == old_name:
+            return
+        if self._is_reserved_preset_name(kind, cleaned):
+            messagebox.showwarning(
+                tr("settings.tpl.name_invalid_title"),
+                tr("settings.tpl.name_reserved", name=cleaned),
+                parent=self,
+                lang=self._session_lang,
+            )
+            return
+        if any(i != custom_idx and p["name"].casefold() == cleaned.casefold() for i, p in enumerate(custom)):
+            messagebox.showwarning(
+                tr("settings.tpl.name_exists_title"),
+                tr("settings.tpl.name_duplicate_rename", name=cleaned),
+                parent=self,
+                lang=self._session_lang,
+            )
+            return
+        custom[custom_idx]["name"] = cleaned
+        self._sync_preset_combo(kind, tpl_var.get(), preferred_custom_name=cleaned)
+        self._notify_change()
+
+    def _on_delete_custom_preset(self, kind: Literal["sub", "name"]) -> None:
+        _builtin, custom, _combo, tpl_var, *_ = self._preset_context(kind)
+        custom_idx = self._selected_custom_preset_index(kind)
+        if custom_idx is None:
+            return
+        del_name = custom[custom_idx]["name"]
+        ok = messagebox.askyesno(
+            tr("settings.tpl.delete_title"),
+            tr("settings.tpl.delete_confirm", name=del_name),
+            parent=self,
+            lang=self._session_lang,
+        )
+        if not ok:
+            return
+        custom.pop(custom_idx)
+        self._set_active_custom_name(kind, None)
+        self._sync_preset_combo(kind, tpl_var.get(), preferred_custom_name=None)
+        self._notify_change()
 
     def _update_preview_label(self, label: tk.Label, sub: str, name: str, media_type: MediaType) -> None:
         example = format_example(sub, name, media_type)
@@ -1518,29 +1790,37 @@ class SettingsDialog(tk.Toplevel):
         self._sync_video_dir_state()
         self._notify_change()
 
-    def _on_photo_sub_preset(self, _event: tk.Event) -> None:
+    def _on_preset_chosen(self, kind: Literal["sub", "name"]) -> None:
         if self._syncing_presets:
             return
-        idx = self._photo_sub_combo.current()
-        if 0 <= idx < len(self._sub_presets):
-            self._syncing_presets = True
-            self._photo_sub_var.set(self._sub_presets[idx][1])
+        builtin, custom, combo, tpl_var, cfg_attr, *_ = self._preset_context(kind)
+        idx = combo.current()
+        if 0 <= idx < len(builtin):
+            tpl = builtin[idx][1]
+            self._set_active_custom_name(kind, None)
+        elif len(builtin) <= idx < len(builtin) + len(custom):
+            entry = custom[idx - len(builtin)]
+            tpl = entry["template"]
+            self._set_active_custom_name(kind, entry["name"])
+        else:
+            self._set_active_custom_name(kind, None)
+            self._sync_preset_buttons(kind)
+            return
+        self._syncing_presets = True
+        try:
+            tpl_var.set(tpl)
+        finally:
             self._syncing_presets = False
-            self._config.photo_subfolder_template = self._sub_presets[idx][1]
-            self._update_photo_preview()
-            self._notify_change()
+        setattr(self._config, cfg_attr, tpl)
+        self._sync_preset_buttons(kind)
+        self._update_photo_preview()
+        self._notify_change()
 
-    def _on_photo_name_preset(self, _event: tk.Event) -> None:
-        if self._syncing_presets:
-            return
-        idx = self._photo_name_combo.current()
-        if 0 <= idx < len(self._name_presets):
-            self._syncing_presets = True
-            self._photo_name_var.set(self._name_presets[idx][1])
-            self._syncing_presets = False
-            self._config.photo_filename_template = self._name_presets[idx][1]
-            self._update_photo_preview()
-            self._notify_change()
+    def _on_photo_sub_preset(self, _event: tk.Event | None = None) -> None:
+        self._on_preset_chosen("sub")
+
+    def _on_photo_name_preset(self, _event: tk.Event | None = None) -> None:
+        self._on_preset_chosen("name")
 
     def _on_photo_tpl_changed(self) -> None:
         if self._syncing_presets:
@@ -1549,8 +1829,8 @@ class SettingsDialog(tk.Toplevel):
         name = self._photo_name_var.get()
         self._config.photo_subfolder_template = sub
         self._config.photo_filename_template = name
-        self._sync_combo_to_value(self._sub_presets, self._photo_sub_combo, sub)
-        self._sync_combo_to_value(self._name_presets, self._photo_name_combo, name)
+        self._sync_preset_combo("sub", sub)
+        self._sync_preset_combo("name", name)
         self._update_photo_preview()
         self._notify_change()
 
@@ -1710,8 +1990,8 @@ class SettingsDialog(tk.Toplevel):
             self._syncing_presets = False
         self._syncing_dest_dirs = False
 
-        self._sync_combo_to_value(self._sub_presets, self._photo_sub_combo, self._config.photo_subfolder_template)
-        self._sync_combo_to_value(self._name_presets, self._photo_name_combo, self._config.photo_filename_template)
+        self._sync_preset_combo("sub", self._config.photo_subfolder_template, preferred_custom_name=None)
+        self._sync_preset_combo("name", self._config.photo_filename_template, preferred_custom_name=None)
         self._update_photo_preview()
         self._update_video_preview()
 
