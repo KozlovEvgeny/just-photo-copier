@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import tkinter as tk
 from typing import Callable, Sequence
 
@@ -181,7 +182,6 @@ def _render_icon_rgba(
         cx = cy = s // 2
         r_out = int(s * 0.29)
         r_in = int(s * 0.12)
-        import math
 
         for i in range(8):
             ang = math.radians(i * 45)
@@ -208,7 +208,6 @@ def _render_icon_rgba(
         cx = cy = s // 2
         r = int(s * 0.19)
         d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=c)
-        import math
 
         for i in range(8):
             ang = math.radians(i * 45)
@@ -394,6 +393,104 @@ def _render_icon_rgba(
             fill=c,
             width=lw,
             joint="curve",
+        )
+
+    elif name == "checkbox_crossed":
+        p = int(s * 0.16)
+        d.rounded_rectangle(
+            (p, p, s - p, s - p),
+            radius=max(2, int(s * 0.14)),
+            outline=c,
+            width=lw,
+        )
+        # Diagonal strikethrough across the checkbox (with subtle halo cutout for sharpness)
+        halo_w = lw + max(2, _SS * 2)
+        d.line((int(s * 0.12), int(s * 0.88), int(s * 0.88), int(s * 0.12)), fill=base_rgba, width=halo_w)
+        d.line((int(s * 0.12), int(s * 0.88), int(s * 0.88), int(s * 0.12)), fill=c, width=lw)
+
+    elif name == "media_photo":
+        d.rounded_rectangle(
+            (int(s * 0.12), int(s * 0.18), int(s * 0.88), int(s * 0.82)),
+            radius=max(2, int(s * 0.11)),
+            outline=c,
+            width=lw,
+        )
+        sun_r = max(2, int(s * 0.065))
+        sx, sy = int(s * 0.32), int(s * 0.37)
+        d.ellipse((sx - sun_r, sy - sun_r, sx + sun_r, sy + sun_r), fill=c)
+        d.line(
+            [
+                (int(s * 0.17), int(s * 0.74)),
+                (int(s * 0.42), int(s * 0.48)),
+                (int(s * 0.57), int(s * 0.63)),
+                (int(s * 0.69), int(s * 0.52)),
+                (int(s * 0.84), int(s * 0.74)),
+            ],
+            fill=c,
+            width=lw,
+            joint="curve",
+        )
+
+    elif name == "media_raw":
+        cx = cy = s // 2
+        r_out = int(s * 0.38)
+        r_in = int(s * 0.15)
+        d.ellipse((cx - r_out, cy - r_out, cx + r_out, cy + r_out), outline=c, width=lw)
+        d.ellipse((cx - r_in, cy - r_in, cx + r_in, cy + r_in), outline=c, width=max(_SS, lw - _SS // 2))
+        blade_w = max(_SS, int(round(lw * 0.85)))
+        for idx in range(6):
+            ang = idx * (math.pi / 3.0)
+            x1 = cx + int(round(math.cos(ang) * r_in))
+            y1 = cy + int(round(math.sin(ang) * r_in))
+            ang2 = ang + 0.65
+            x2 = cx + int(round(math.cos(ang2) * r_out))
+            y2 = cy + int(round(math.sin(ang2) * r_out))
+            d.line((x1, y1, x2, y2), fill=c, width=blade_w)
+
+    elif name == "media_pair":
+        rad = max(2, int(s * 0.10))
+        # Back frame (top-right)
+        d.rounded_rectangle(
+            (int(s * 0.28), int(s * 0.14), int(s * 0.88), int(s * 0.68)),
+            radius=rad,
+            outline=c,
+            width=lw,
+        )
+        # Front frame (bottom-left), masking overlap cleanly
+        d.rounded_rectangle(
+            (int(s * 0.12), int(s * 0.30), int(s * 0.72), int(s * 0.86)),
+            radius=rad,
+            fill=base_rgba,
+            outline=c,
+            width=lw,
+        )
+        d.line(
+            [
+                (int(s * 0.18), int(s * 0.78)),
+                (int(s * 0.36), int(s * 0.56)),
+                (int(s * 0.49), int(s * 0.69)),
+                (int(s * 0.58), int(s * 0.60)),
+                (int(s * 0.67), int(s * 0.78)),
+            ],
+            fill=c,
+            width=max(_SS, int(round(lw * 0.9))),
+            joint="curve",
+        )
+
+    elif name == "media_video":
+        d.rounded_rectangle(
+            (int(s * 0.10), int(s * 0.20), int(s * 0.90), int(s * 0.80)),
+            radius=max(2, int(s * 0.12)),
+            outline=c,
+            width=lw,
+        )
+        d.polygon(
+            [
+                (int(s * 0.40), int(s * 0.35)),
+                (int(s * 0.40), int(s * 0.65)),
+                (int(s * 0.67), int(s * 0.50)),
+            ],
+            fill=c,
         )
 
     elif name == "sort":

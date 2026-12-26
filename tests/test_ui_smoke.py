@@ -614,7 +614,10 @@ def test_ui_copy_error_badge_filter_and_retry_clear(tmp_path: Path, monkeypatch:
             win._sync_card_visual(win._cards[bad_item.uid])
             win._update_counters()
             win.update()
-            assert win._cards[bad_item.uid].err_badge.winfo_manager() == "place"
+            err_badge = win._cards[bad_item.uid].err_badge
+            assert err_badge.winfo_manager() == "pack"
+            assert err_badge.cget("text") == ""
+            assert bool(err_badge.cget("image"))
             assert win._select_errors_btn.winfo_ismapped()
             assert "1" in win._select_errors_btn._text
 
@@ -1831,17 +1834,39 @@ def test_missing_destination_badge_and_selection_button(
         c_present = win._cards[by_name["IMG_5001.JPG"].uid]
         c_missing = win._cards[by_name["IMG_5002.JPG"].uid]
 
-        # Present file has Downloaded badge only (no Missing warning badge)
+        # Card has zero inner padding around thumbnail, no overlay checkbox, and icons sit below thumb_box
+        assert not hasattr(c_present, "chk")
+        assert int(c_present.frame.cget("padx")) == 0
+        assert int(c_present.frame.cget("pady")) == 0
+        assert c_present.badges_row.winfo_rooty() >= c_present.thumb_box.winfo_rooty() + c_present.thumb_box.winfo_height() - 1
+        assert c_present.type_badge.winfo_ismapped() == 1
+        assert c_present.type_badge.cget("text") == ""
+        assert bool(c_present.type_badge.cget("image"))
+
+        # Present file has Downloaded checkbox icon only (no Missing crossed-checkbox icon)
         assert c_present.dup_badge.winfo_ismapped() == 1
+        assert c_present.dup_badge.cget("text") == ""
+        assert bool(c_present.dup_badge.cget("image"))
         assert c_present.missing_badge.winfo_ismapped() == 0
 
-        # Missing file has BOTH Downloaded (bottom-right) and yellow Missing warning badge (bottom-left)
+        # Missing file has BOTH Downloaded (checked checkbox) and Missing (crossed checkbox) icons below thumb_box
         assert c_missing.dup_badge.winfo_ismapped() == 1
         assert c_missing.missing_badge.winfo_ismapped() == 1
-        assert c_missing.missing_badge.cget("text") == "Отсутствует"
-        assert c_missing.missing_badge.cget("background") == PALETTE["badge_warn"]
-        assert c_missing.missing_badge.place_info()["anchor"] == "sw"
+        assert c_missing.missing_badge.cget("text") == ""
+        assert bool(c_missing.missing_badge.cget("image"))
+        assert c_missing.missing_badge.master is c_missing.badges_row
+        assert c_missing.dup_badge.master is c_missing.badges_row
+        assert c_missing.missing_badge.winfo_rooty() >= c_missing.thumb_box.winfo_rooty() + c_missing.thumb_box.winfo_height() - 1
         assert c_missing.missing_badge.winfo_rootx() < c_missing.dup_badge.winfo_rootx()
+
+        # Verify all new card vector icons render distinct non-empty shapes
+        from just_photo_copier.ui.widgets import _render_icon_rgba
+        rendered_bytes = set()
+        for icon_name in ("checkbox_checked", "checkbox_crossed", "media_photo", "media_raw", "media_pair", "media_video"):
+            im = _render_icon_rgba(icon_name, "#ffffff", 56, (0, 0, 0, 0))
+            assert im.getbbox() is not None, f"Empty icon {icon_name}"
+            rendered_bytes.add(im.tobytes())
+        assert len(rendered_bytes) == 6
 
         # FilterChip shows missing count and no standalone Missing button exists on toolbar
         assert win._filter_chips["missing"]._count == 1
@@ -2131,8 +2156,8 @@ def test_hidpi_scaling_scales_main_window_cards_and_dialogs(
     try:
         assert theme_mod.get_ui_scale() == 1.5
         assert win._card_width == 258
-        assert win._card_height == 324
-        assert win._thumb_w == 237
+        assert win._card_height == 336
+        assert win._thumb_w == 252
         assert win._thumb_h == 171
         assert win._desired_sidebar_width() == 372
 
@@ -2444,8 +2469,9 @@ def test_all_controls_have_hover_tooltips_and_composite_children(
         assert win._source_copy_btn._jpc_tooltip is not win._source_pill._jpc_tooltip
 
         card = next(iter(win._cards.values()))
-        assert getattr(card.chk, "_jpc_tooltip", None) is not None
-        assert bool(card.chk._jpc_tooltip._text.strip())
+        assert not hasattr(card, "chk")
+        assert getattr(card.type_badge, "_jpc_tooltip", None) is not None
+        assert bool(card.type_badge._jpc_tooltip._text.strip())
 
         # Delay is doubled to 840 ms and bottom-right corner tooltips clamp inside screen
         tip_obj = win._import_btn._jpc_tooltip

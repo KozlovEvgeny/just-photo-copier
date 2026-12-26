@@ -57,7 +57,6 @@ from .theme import (
 from .widgets import (
     FilterChip,
     IconButton,
-    ModernCheckbox,
     SearchBar,
     ToggleSwitch,
     ellipsize_end,
@@ -66,7 +65,7 @@ from .widgets import (
 )
 
 _CARD_WIDTH = 172
-_THUMB_W = 158
+_THUMB_W = 168
 _THUMB_H = 114
 
 _SIZE_THRESHOLDS: list[tuple[str, int]] = [
@@ -95,10 +94,15 @@ class _CardRef:
         item: MediaItem,
         seq: int,
         frame: tk.Frame,
+        thumb_box: tk.Frame,
+        body_frame: tk.Frame,
+        badges_row: tk.Frame,
         img_label: tk.Label,
         var: tk.BooleanVar,
-        chk: ModernCheckbox,
+        type_badge: tk.Label,
+        type_tip: ToolTip,
         dup_badge: tk.Label,
+        dup_tip: ToolTip,
         missing_badge: tk.Label,
         missing_tip: ToolTip,
         err_badge: tk.Label,
@@ -112,10 +116,15 @@ class _CardRef:
         self.item = item
         self.seq = seq
         self.frame = frame
+        self.thumb_box = thumb_box
+        self.body_frame = body_frame
+        self.badges_row = badges_row
         self.img_label = img_label
         self.var = var
-        self.chk = chk
+        self.type_badge = type_badge
+        self.type_tip = type_tip
         self.dup_badge = dup_badge
+        self.dup_tip = dup_tip
         self.missing_badge = missing_badge
         self.missing_tip = missing_tip
         self.err_badge = err_badge
@@ -125,6 +134,10 @@ class _CardRef:
         self.subfolder_lbl = subfolder_lbl
         self.new_name_lbl = new_name_lbl
         self.canvas_id = canvas_id
+        self._type_img: tk.PhotoImage | None = None
+        self._dup_img: tk.PhotoImage | None = None
+        self._missing_img: tk.PhotoImage | None = None
+        self._err_img: tk.PhotoImage | None = None
 
 
 class LabelPromptDialog(tk.Toplevel):
@@ -402,7 +415,7 @@ class MainWindow(tk.Tk):
         )
         apply_theme(self, config.theme)
         self._card_width = scale_px(_CARD_WIDTH)
-        self._card_height = scale_px(216)
+        self._card_height = scale_px(224)
         self._thumb_w = scale_px(_THUMB_W)
         self._thumb_h = scale_px(_THUMB_H)
         self._app_icons = load_app_icons()
@@ -2548,6 +2561,51 @@ class MainWindow(tk.Tk):
                 except tk.TclError:
                     pass
 
+    @staticmethod
+    def _card_type_icon_spec(item: MediaItem) -> tuple[str, str, str]:
+        if item.is_paired:
+            ext1 = item.ext.lstrip(".").upper()
+            ext2 = item.companion.ext.lstrip(".").upper() if item.companion else ""
+            tip = f"{item.badge_label} ({ext1} + {ext2})" if ext2 else item.badge_label
+            return "media_pair", PALETTE["badge_pair"], tip
+        if item.media_type == MediaType.RAW:
+            return "media_raw", PALETTE["badge_raw"], item.badge_label
+        if item.media_type == MediaType.VIDEO:
+            return "media_video", PALETTE["badge_video"], item.badge_label
+        return "media_photo", PALETTE["muted"], item.badge_label
+
+    def _apply_card_badge_icons(self, card: _CardRef, bg_color: str) -> None:
+        item = card.item
+        icon_name, icon_color, type_tip_text = self._card_type_icon_spec(item)
+        card._type_img = make_icon(icon_name, icon_color, size=14, bg=bg_color)
+        card.type_badge.configure(image=card._type_img, background=bg_color)
+        card.type_tip._text = type_tip_text
+
+        # Repack status icons cleanly right-to-left (Downloaded rightmost, then Missing, then Error)
+        for badge in (card.dup_badge, card.missing_badge, card.err_badge):
+            badge.pack_forget()
+
+        if item.is_duplicate:
+            card._dup_img = make_icon("checkbox_checked", PALETTE["badge_dup"], size=14, bg=bg_color)
+            card.dup_badge.configure(image=card._dup_img, background=bg_color)
+            card.dup_tip._text = tr("main.card.already_downloaded")
+            card.dup_badge.pack(side="right")
+
+        if item.is_missing_dest:
+            card._missing_img = make_icon("checkbox_crossed", PALETTE["warning"], size=14, bg=bg_color)
+            card.missing_badge.configure(image=card._missing_img, background=bg_color)
+            card.missing_tip._text = tr(
+                "main.card.missing_tip",
+                path="\n".join(item.missing_dest_paths) or item.duplicate_dest,
+            )
+            card.missing_badge.pack(side="right", padx=(0, scale_px(5)))
+
+        if item.has_copy_error:
+            card._err_img = make_icon("alert", PALETTE["danger"], size=14, bg=bg_color)
+            card.err_badge.configure(image=card._err_img, background=bg_color)
+            card.err_tip._text = item.copy_error_message or tr("main.card.copy_error")
+            card.err_badge.pack(side="right", padx=(0, scale_px(5)))
+
     def _create_card(self, item: MediaItem, seq: int = 1) -> _CardRef:
         if item.selected:
             border_color = PALETTE["accent"]
@@ -2556,8 +2614,6 @@ class MainWindow(tk.Tk):
         else:
             border_color = PALETTE["border"]
         bg_color = PALETTE["accent_soft"] if item.selected else PALETTE["surface"]
-        pad = scale_px(6)
-        edge = scale_px(5)
 
         frame = tk.Frame(
             self._canvas,
@@ -2566,14 +2622,15 @@ class MainWindow(tk.Tk):
             background=bg_color,
             highlightbackground=border_color,
             highlightthickness=scale_px(2 if item.selected else 1),
-            padx=pad,
-            pady=pad,
+            padx=0,
+            pady=0,
         )
         frame.pack_propagate(False)
 
+        # Full-bleed thumbnail area flush against the outer card border (no inner margins or overlays)
         thumb_box = tk.Frame(frame, width=self._thumb_w, height=self._thumb_h, background=PALETTE["thumb_bg"])
         thumb_box.pack_propagate(False)
-        thumb_box.pack(pady=(0, scale_px(6)))
+        thumb_box.pack(fill="x")
 
         placeholder = "VIDEO" if item.media_type == MediaType.VIDEO else item.badge_label
         img_lbl = tk.Label(
@@ -2582,6 +2639,8 @@ class MainWindow(tk.Tk):
             background=PALETTE["thumb_bg"],
             foreground=PALETTE["muted"],
             font=ui_font(10, "bold"),
+            borderwidth=0,
+            highlightthickness=0,
         )
         img_lbl.pack(fill="both", expand=True)
 
@@ -2589,90 +2648,35 @@ class MainWindow(tk.Tk):
         if cached_img is not None:
             img_lbl.configure(image=cached_img, text="")
 
-        # Modern anti-aliased checkbox top-left
         var = tk.BooleanVar(value=item.selected)
-        chk = ModernCheckbox(
-            thumb_box,
-            variable=var,
-            bg=PALETTE["thumb_bg"],
-            size=17,
-            command=lambda it=item, v=var: self._on_card_check(it, v),
-        )
-        chk.place(x=edge, y=edge)
-        ToolTip(chk, tr("main.card.checkbox_tip"))
 
-        # Type badge top-right
-        if item.is_paired:
-            badge_bg = PALETTE["badge_pair"]
-        elif item.media_type == MediaType.RAW:
-            badge_bg = PALETTE["badge_raw"]
-        elif item.media_type == MediaType.VIDEO:
-            badge_bg = PALETTE["badge_video"]
-        else:
-            badge_bg = PALETTE["badge_jpg"]
+        body = tk.Frame(frame, background=bg_color, padx=scale_px(7), pady=scale_px(5))
+        body.pack(fill="both", expand=True)
 
-        b_padx = scale_px(6)
-        b_pady = scale_px(1)
-        type_badge = tk.Label(
-            thumb_box,
-            text=item.badge_label,
-            background=badge_bg,
-            foreground="#ffffff",
-            font=ui_font(7, "bold"),
-            padx=b_padx,
-            pady=b_pady,
-        )
-        type_badge.place(relx=1.0, x=-edge, y=edge, anchor="ne")
+        # Compact icon strip directly below the thumbnail (left: media type, right: status icons)
+        badges_row = tk.Frame(body, background=bg_color)
+        badges_row.pack(fill="x", pady=(0, scale_px(3)))
 
-        # Duplicate badge bottom-right
-        dup_badge = tk.Label(
-            thumb_box,
-            text=tr("main.card.downloaded_badge"),
-            background=PALETTE["badge_dup"],
-            foreground="#ffffff",
-            font=ui_font(7, "bold"),
-            padx=b_padx,
-            pady=b_pady,
-        )
-        if item.is_duplicate:
-            dup_badge.place(relx=1.0, rely=1.0, x=-edge, y=-edge, anchor="se")
+        type_badge = tk.Label(badges_row, background=bg_color, borderwidth=0, highlightthickness=0)
+        type_badge.pack(side="left")
+        type_tip = ToolTip(type_badge, item.badge_label)
 
-        # Missing badge bottom-left
-        missing_badge = tk.Label(
-            thumb_box,
-            text=tr("main.card.missing_badge"),
-            background=PALETTE["badge_warn"],
-            foreground=PALETTE["badge_warn_fg"],
-            font=ui_font(7, "bold"),
-            padx=b_padx,
-            pady=b_pady,
-        )
+        dup_badge = tk.Label(badges_row, background=bg_color, borderwidth=0, highlightthickness=0)
+        dup_tip = ToolTip(dup_badge, tr("main.card.already_downloaded"))
+
+        missing_badge = tk.Label(badges_row, background=bg_color, borderwidth=0, highlightthickness=0)
         missing_tip_text = (
             tr("main.card.missing_tip", path="\n".join(item.missing_dest_paths))
             if item.missing_dest_paths
             else ""
         )
         missing_tip = ToolTip(missing_badge, missing_tip_text)
-        if item.is_missing_dest:
-            y_off = -scale_px(24) if item.has_copy_error else -edge
-            missing_badge.place(relx=0.0, rely=1.0, x=edge, y=y_off, anchor="sw")
 
-        # Error badge bottom-left
-        err_badge = tk.Label(
-            thumb_box,
-            text=tr("main.card.copy_error_badge"),
-            background=PALETTE["danger"],
-            foreground="#ffffff",
-            font=ui_font(7, "bold"),
-            padx=b_padx,
-            pady=b_pady,
-        )
+        err_badge = tk.Label(badges_row, background=bg_color, borderwidth=0, highlightthickness=0)
         err_tip = ToolTip(err_badge, item.copy_error_message or tr("main.card.copy_error"))
-        if item.has_copy_error:
-            err_badge.place(relx=0.0, rely=1.0, x=edge, y=-edge, anchor="sw")
 
         name_lbl = tk.Label(
-            frame,
+            body,
             text=ellipsize_end(item.filename, 23),
             background=bg_color,
             foreground=PALETTE["text"],
@@ -2683,7 +2687,7 @@ class MainWindow(tk.Tk):
         ToolTip(name_lbl, item.filename)
 
         meta_lbl = tk.Label(
-            frame,
+            body,
             text=f"{item.taken_at.strftime('%Y-%m-%d %H:%M')} • {format_bytes(item.total_size)}",
             background=bg_color,
             foreground=PALETTE["muted"],
@@ -2694,7 +2698,7 @@ class MainWindow(tk.Tk):
 
         sub_text = self._format_card_subfolder(item, seq)
         subfolder_lbl = tk.Label(
-            frame,
+            body,
             text=ellipsize_middle(sub_text, 26),
             background=bg_color,
             foreground=PALETTE["muted"],
@@ -2705,7 +2709,7 @@ class MainWindow(tk.Tk):
 
         new_text, is_renamed = self._format_card_new_name(item, seq)
         new_name_lbl = tk.Label(
-            frame,
+            body,
             text=ellipsize_end(new_text, 27),
             background=bg_color,
             foreground=PALETTE["accent_text"] if is_renamed else PALETTE["muted"],
@@ -2718,10 +2722,15 @@ class MainWindow(tk.Tk):
             item=item,
             seq=seq,
             frame=frame,
+            thumb_box=thumb_box,
+            body_frame=body,
+            badges_row=badges_row,
             img_label=img_lbl,
             var=var,
-            chk=chk,
+            type_badge=type_badge,
+            type_tip=type_tip,
             dup_badge=dup_badge,
+            dup_tip=dup_tip,
             missing_badge=missing_badge,
             missing_tip=missing_tip,
             err_badge=err_badge,
@@ -2731,6 +2740,7 @@ class MainWindow(tk.Tk):
             subfolder_lbl=subfolder_lbl,
             new_name_lbl=new_name_lbl,
         )
+        self._apply_card_badge_icons(card_ref, bg_color)
 
         def _on_click(event: tk.Event) -> None:
             self._on_card_click(item, event)
@@ -2742,14 +2752,16 @@ class MainWindow(tk.Tk):
             frame,
             thumb_box,
             img_lbl,
-            name_lbl,
-            meta_lbl,
-            subfolder_lbl,
-            new_name_lbl,
+            body,
+            badges_row,
             type_badge,
             dup_badge,
             missing_badge,
             err_badge,
+            name_lbl,
+            meta_lbl,
+            subfolder_lbl,
+            new_name_lbl,
         ):
             widget.bind("<Button-1>", _on_click, add="+")
             widget.bind("<Button-3>", _on_right_click, add="+")
@@ -2757,11 +2769,6 @@ class MainWindow(tk.Tk):
                 widget.bind("<Button-2>", _on_right_click, add="+")
                 widget.bind("<Control-Button-1>", _on_right_click, add="+")
             self._bind_mousewheel(widget)
-
-        chk.bind("<Button-3>", _on_right_click, add="+")
-        if sys.platform == "darwin":
-            chk.bind("<Button-2>", _on_right_click, add="+")
-            chk.bind("<Control-Button-1>", _on_right_click, add="+")
 
         return card_ref
 
@@ -2779,33 +2786,14 @@ class MainWindow(tk.Tk):
             highlightbackground=border_color,
             highlightthickness=scale_px(2 if item.selected else 1),
         )
+        card.body_frame.configure(background=bg_color)
+        card.badges_row.configure(background=bg_color)
         card.name_lbl.configure(background=bg_color, foreground=PALETTE["text"])
         card.meta_lbl.configure(background=bg_color, foreground=PALETTE["muted"])
         card.subfolder_lbl.configure(background=bg_color, foreground=PALETTE["muted"])
         card.new_name_lbl.configure(background=bg_color)
         card.var.set(item.selected)
-        card.chk.refresh(bg=PALETTE["thumb_bg"])
-        edge = scale_px(5)
-        if item.is_duplicate:
-            card.dup_badge.place(relx=1.0, rely=1.0, x=-edge, y=-edge, anchor="se")
-        else:
-            card.dup_badge.place_forget()
-        if item.is_missing_dest:
-            card.missing_tip._text = tr(
-                "main.card.missing_tip",
-                path="\n".join(item.missing_dest_paths) or item.duplicate_dest,
-            )
-            card.missing_badge.configure(background=PALETTE["badge_warn"], foreground=PALETTE["badge_warn_fg"])
-            y_off = -scale_px(24) if item.has_copy_error else -edge
-            card.missing_badge.place(relx=0.0, rely=1.0, x=edge, y=y_off, anchor="sw")
-        else:
-            card.missing_badge.place_forget()
-        if item.has_copy_error:
-            card.err_tip._text = item.copy_error_message or tr("main.card.copy_error")
-            card.err_badge.configure(background=PALETTE["danger"])
-            card.err_badge.place(relx=0.0, rely=1.0, x=edge, y=-edge, anchor="sw")
-        else:
-            card.err_badge.place_forget()
+        self._apply_card_badge_icons(card, bg_color)
         self._refresh_card_dest_labels(card)
 
     def _unmark_thumb_if_same_gen(self, uid: str, gen: int) -> None:
