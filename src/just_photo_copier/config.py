@@ -125,6 +125,7 @@ class AppConfig:
     verify_integrity: bool = True
     scan_camera_folders_only: bool = True
     ignore_system_and_hidden_dirs: bool = True
+    include_local_subfolders: bool = False
     collision_policy: str = "rename"  # "rename" | "skip" | "overwrite"
     theme: str = "light"  # "light" | "dark"
     language: str = DEFAULT_LOCALE  # "en" | "fr" | "de" | "it" | "es" | "ru"
@@ -181,6 +182,7 @@ class AppConfig:
             "check_updates_on_startup",
             "scan_camera_folders_only",
             "ignore_system_and_hidden_dirs",
+            "include_local_subfolders",
             "window_maximized",
         ):
             merged[bool_key] = bool(merged.get(bool_key, defaults[bool_key]))

@@ -584,3 +584,61 @@ def test_parallel_small_files_import_caches_dirs_batches_db_and_throttles_progre
     finally:
         exiftool.close()
         history.close()
+
+
+def test_scan_local_folder_subfolders_toggle(tmp_path: Path) -> None:
+    root = tmp_path / "PhotosRoot"
+    nested = root / "Day1"
+    deep = nested / "Extra"
+    _make_jpeg(root / "ROOT_01.JPG", "2026:08:01 10:00:00", (10, 20, 30))
+    _make_jpeg(nested / "SUB_01.JPG", "2026:08:01 11:00:00", (40, 50, 60))
+    _make_jpeg(deep / "DEEP_01.JPG", "2026:08:01 12:00:00", (70, 80, 90))
+
+    card = tmp_path / "CARD"
+    _make_jpeg(card / "DCIM" / "100CANON" / "CARD_01.JPG", "2026:08:01 13:00:00", (90, 80, 70))
+
+    history = HistoryDB(tmp_path / "history.db")
+    exiftool = ExifToolSession()
+    try:
+        folder_src = MediaSource(
+            id="folder:root",
+            name="PhotosRoot",
+            subtitle=str(root),
+            source_type=SourceType.FOLDER,
+            path=root,
+        )
+        with_subs = scan_source(
+            folder_src,
+            exiftool=exiftool,
+            history=history,
+            include_local_subfolders=True,
+        )
+        assert sorted(i.filename for i in with_subs) == ["DEEP_01.JPG", "ROOT_01.JPG", "SUB_01.JPG"]
+
+        without_subs = scan_source(
+            folder_src,
+            exiftool=exiftool,
+            history=history,
+            include_local_subfolders=False,
+        )
+        assert [i.filename for i in without_subs] == ["ROOT_01.JPG"]
+
+        # Mounted devices / SD cards always scan camera subfolders regardless of include_local_subfolders
+        mount_src = MediaSource(
+            id="mount:card",
+            name="CARD",
+            subtitle=str(card),
+            source_type=SourceType.MOUNT,
+            path=card,
+        )
+        mount_items = scan_source(
+            mount_src,
+            exiftool=exiftool,
+            history=history,
+            camera_folders_only=True,
+            include_local_subfolders=False,
+        )
+        assert [i.filename for i in mount_items] == ["CARD_01.JPG"]
+    finally:
+        exiftool.close()
+        history.close()

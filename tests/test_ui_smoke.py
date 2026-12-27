@@ -121,6 +121,7 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
 
             assert dlg._camera_only_var.get() is True
             assert dlg._ignore_sys_var.get() is True
+            assert dlg._local_subfolders_var.get() is False
             assert dlg._verify_integrity_var.get() is True
             dlg._verify_integrity_var.set(False)
             dlg._on_verify_integrity_toggled()
@@ -132,8 +133,11 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
             dlg._on_camera_only_toggled()
             dlg._ignore_sys_var.set(False)
             dlg._on_ignore_sys_toggled()
+            dlg._local_subfolders_var.set(True)
+            dlg._on_local_subfolders_toggled()
             assert cfg.scan_camera_folders_only is False
             assert cfg.ignore_system_and_hidden_dirs is False
+            assert cfg.include_local_subfolders is True
 
             # About tab content
             assert dlg._about_author_lbl.cget("text") == "Evgeny Kozlov"
@@ -171,6 +175,8 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
             assert dlg._photo_name_var.get() == "{orig}"
             assert cfg.scan_camera_folders_only is True
             assert dlg._camera_only_var.get() is True
+            assert cfg.include_local_subfolders is False
+            assert dlg._local_subfolders_var.get() is False
             assert history.count() == 1
 
             # Import settings restores exported values & syncs dialog widgets
@@ -1506,6 +1512,7 @@ def test_duplicate_cards_display_recorded_db_dest_instead_of_template(
     cfg.photo_dest_dir = str(dest_root)
     cfg.photo_subfolder_template = "CurrentTemplate/{YYYY}"
     cfg.photo_filename_template = "Current_{orig}"
+    cfg.include_local_subfolders = True
     cfg.save()
     set_locale(cfg.language)
 
@@ -1599,6 +1606,7 @@ def test_toolbar_split_unmark_and_card_context_menu(
     cfg = AppConfig.load()
     cfg.photo_dest_dir = str(tmp_path / "PICTURES")
     cfg.language = "ru"
+    cfg.include_local_subfolders = True
     cfg.save()
     set_locale("ru")
 
@@ -1792,6 +1800,7 @@ def test_missing_destination_badge_and_selection_button(
     cfg = AppConfig.load()
     cfg.photo_dest_dir = str(tmp_path / "PICTURES")
     cfg.language = "ru"
+    cfg.include_local_subfolders = True
     cfg.save()
     set_locale("ru")
 
@@ -2402,6 +2411,7 @@ def test_all_controls_have_hover_tooltips_and_composite_children(
     cfg = AppConfig.load()
     cfg.photo_dest_dir = str(tmp_path / "PICTURES")
     cfg.language = "ru"
+    cfg.include_local_subfolders = True
     cfg.save()
     set_locale("ru")
 
@@ -2812,6 +2822,222 @@ def test_settings_custom_template_presets_create_rename_and_delete(
             else:
                 assert calls == ["popup:100,200", "grab_release"]
             assert theme_mod._ACTIVE_CONTEXT_MENU is None
+    finally:
+        win._on_close()
+        exiftool.close()
+        history.close()
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")),
+    reason="No display server available",
+)
+def test_settings_local_subfolders_toggle_rescans_open_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Toggling 'Include subfolders (for local folders)' in Settings immediately rescans an open local folder."""
+    import time
+    from just_photo_copier.models import MediaSource, SourceType
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    root = tmp_path / "LocalParent"
+    sub = root / "ChildFolder"
+    sub.mkdir(parents=True)
+    Image.new("RGB", (80, 60), color=(40, 120, 200)).save(root / "PARENT_01.JPG")
+    Image.new("RGB", (80, 60), color=(200, 120, 40)).save(sub / "CHILD_01.JPG")
+
+    cfg = AppConfig(
+        photo_dest_dir=str(tmp_path / "dest"),
+        language="ru",
+        check_updates_on_startup=False,
+    )
+    assert cfg.include_local_subfolders is False
+    cfg.save()
+    set_locale("ru")
+    history = HistoryDB(tmp_path / "history.db")
+    exiftool = ExifToolSession(exiftool_bin="")
+    thumbs = ThumbnailService(exiftool)
+
+    def _wait_scan(win: MainWindow, expected_count: int, timeout: float = 5.0) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            win.update()
+            if not win._is_busy and len(win._all_items) == expected_count:
+                return
+            time.sleep(0.02)
+        raise AssertionError(
+            f"Timed out waiting for {expected_count} items (busy={win._is_busy}, count={len(win._all_items)})"
+        )
+
+    win = MainWindow(config=cfg, history=history, exiftool=exiftool, thumbs=thumbs)
+    try:
+        win.withdraw()
+        win.update()
+
+        src = MediaSource(
+            id=f"folder:{root}",
+            name=root.name,
+            subtitle=str(root),
+            source_type=SourceType.FOLDER,
+            path=root,
+        )
+        # Default (include_local_subfolders=False) shows only root file
+        win._start_scan(src)
+        _wait_scan(win, 1)
+        assert [i.filename for i in win._all_items] == ["PARENT_01.JPG"]
+
+        win._on_settings_clicked(initial_page="rules")
+        dlg = win._settings_dlg
+        assert dlg is not None
+        win.update()
+        assert dlg._local_subfolders_var.get() is False
+
+        # Enable local subfolders -> rescan includes subfolder file
+        dlg._local_subfolders_var.set(True)
+        dlg._on_local_subfolders_toggled()
+        _wait_scan(win, 2)
+        assert sorted(i.filename for i in win._all_items) == ["CHILD_01.JPG", "PARENT_01.JPG"]
+        assert AppConfig.load().include_local_subfolders is True
+
+        # Disable local subfolders -> rescan shows only root file again
+        dlg._local_subfolders_var.set(False)
+        dlg._on_local_subfolders_toggled()
+        _wait_scan(win, 1)
+        assert [i.filename for i in win._all_items] == ["PARENT_01.JPG"]
+        assert AppConfig.load().include_local_subfolders is False
+
+        dlg._close()
+    finally:
+        win._on_close()
+        exiftool.close()
+        history.close()
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")),
+    reason="No display server available",
+)
+def test_clicking_unmounted_gvfs_phone_mounts_and_scans(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Clicking an unmounted MTP/PTP phone mounts it via mount_gvfs_uri and scans its DCIM contents."""
+    import time
+    from just_photo_copier.models import MediaSource, SourceType
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    gvfs_mount = tmp_path / "gvfs" / "mtp:host=SAMSUNG_SAMSUNG_Android_R5CX825PV0N"
+    cam_dir = gvfs_mount / "Internal storage" / "DCIM" / "Camera"
+    cam_dir.mkdir(parents=True)
+    Image.new("RGB", (80, 60), color=(40, 160, 90)).save(cam_dir / "20261227_190000.jpg")
+
+    mounted_uris: list[str] = []
+
+    def fake_mount_gvfs(uri: str) -> Path:
+        mounted_uris.append(uri)
+        return gvfs_mount
+
+    monkeypatch.setattr(window_mod, "mount_gvfs_uri", fake_mount_gvfs)
+
+    cfg = AppConfig(
+        photo_dest_dir=str(tmp_path / "dest"),
+        language="ru",
+        check_updates_on_startup=False,
+    )
+    cfg.save()
+    set_locale("ru")
+    history = HistoryDB(tmp_path / "history.db")
+    exiftool = ExifToolSession(exiftool_bin="")
+    thumbs = ThumbnailService(exiftool)
+
+    win = MainWindow(config=cfg, history=history, exiftool=exiftool, thumbs=thumbs)
+    try:
+        win.withdraw()
+        win.update()
+
+        phone = MediaSource(
+            id="gvfs-unmounted:mtp://SAMSUNG_SAMSUNG_Android_R5CX825PV0N/",
+            name="SAMSUNG Android",
+            subtitle="Не подключено (MTP) — нажмите для подключения",
+            source_type=SourceType.GVFS,
+            uri="mtp://SAMSUNG_SAMSUNG_Android_R5CX825PV0N/",
+            gphoto_port="usb:003,009",
+            is_mounted=False,
+            has_dcim=True,
+        )
+        win._on_device_clicked(phone)
+
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            win.update()
+            if not win._is_busy and len(win._all_items) == 1:
+                break
+            time.sleep(0.02)
+
+        assert mounted_uris == ["mtp://SAMSUNG_SAMSUNG_Android_R5CX825PV0N/"]
+        assert [i.filename for i in win._all_items] == ["20261227_190000.jpg"]
+        assert win._active_source is not None
+        assert win._active_source.source_type == SourceType.GVFS
+        assert win._active_source.is_mounted is True
+        assert win._active_source.path == gvfs_mount
+
+        # Empty GVFS mount (phone locked / USB not in 'File transfer' mode) shows reminder & empty-state hint
+        locked_mount = tmp_path / "gvfs" / "mtp:host=SAMSUNG_LOCKED"
+        locked_mount.mkdir(parents=True)
+        info_calls: list[tuple[str, str]] = []
+        monkeypatch.setattr(
+            window_mod.messagebox,
+            "showinfo",
+            lambda title, body, **_kw: info_calls.append((title, body)),
+        )
+        locked_phone = MediaSource(
+            id=f"gvfs:{locked_mount}",
+            name="SAMSUNG Android",
+            subtitle="Камера (MTP/PTP)",
+            source_type=SourceType.GVFS,
+            path=locked_mount,
+            is_mounted=True,
+            has_dcim=True,
+        )
+        win._start_scan(locked_phone)
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            win.update()
+            if not win._is_busy and info_calls:
+                break
+            time.sleep(0.02)
+        assert len(info_calls) == 1
+        assert info_calls[0][0] == "Требуется доступ по USB"
+        assert "Передача файлов" in info_calls[0][1]
+        assert win._empty_title_var.get() == "Нет доступа к памяти устройства"
+
+        # Unlocked phone with accessible storage folder that simply has 0 photos does NOT trigger USB reminder
+        unlocked_empty = tmp_path / "gvfs" / "mtp:host=SAMSUNG_EMPTY_STORAGE"
+        (unlocked_empty / "Internal storage" / "DCIM").mkdir(parents=True)
+        unlocked_phone = MediaSource(
+            id=f"gvfs:{unlocked_empty}",
+            name="SAMSUNG Android",
+            subtitle="Камера (MTP/PTP)",
+            source_type=SourceType.GVFS,
+            path=unlocked_empty,
+            is_mounted=True,
+            has_dcim=True,
+        )
+        win._start_scan(unlocked_phone)
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            win.update()
+            if not win._is_busy and win._active_source is unlocked_phone:
+                break
+            time.sleep(0.02)
+        win.update()
+        assert len(info_calls) == 1  # no additional USB reminder
+        assert win._empty_title_var.get() == "Медиафайлы не найдены"
     finally:
         win._on_close()
         exiftool.close()

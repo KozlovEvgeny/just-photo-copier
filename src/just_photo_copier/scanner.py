@@ -122,8 +122,9 @@ def _walk_local_media(
     cancel: threading.Event,
     *,
     ignore_system_hidden: bool = True,
+    recursive: bool = True,
 ) -> list[Path]:
-    """Recursively collect supported media files under the given local/GVFS root directories."""
+    """Collect supported media files under the given local/GVFS root directories."""
     found: list[Path] = []
     stack: list[Path] = list(reversed(roots))
     while stack:
@@ -145,7 +146,8 @@ def _walk_local_media(
                 continue
             try:
                 if entry.is_dir(follow_symlinks=False):
-                    subdirs.append(Path(entry.path))
+                    if recursive:
+                        subdirs.append(Path(entry.path))
                 elif entry.is_file(follow_symlinks=False):
                     ext = Path(name).suffix
                     if classify_extension(ext) is not None:
@@ -458,6 +460,7 @@ def scan_source(
     pair_raw_jpeg: bool = True,
     camera_folders_only: bool = True,
     ignore_system_hidden: bool = True,
+    include_local_subfolders: bool = True,
     cancel: threading.Event | None = None,
     on_progress: Callable[[str, int, int], None] | None = None,
 ) -> list[MediaItem]:
@@ -504,7 +507,13 @@ def scan_source(
     else:
         roots = [source.path]
 
-    paths = _walk_local_media(roots, stop, ignore_system_hidden=ignore_system_hidden)
+    recursive = True if is_device else include_local_subfolders
+    paths = _walk_local_media(
+        roots,
+        stop,
+        ignore_system_hidden=ignore_system_hidden,
+        recursive=recursive,
+    )
     if stop.is_set():
         return []
 

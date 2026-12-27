@@ -75,6 +75,7 @@ def test_export_import_and_reset_settings_preserves_history(tmp_path: Path, monk
             verify_integrity=False,
             scan_camera_folders_only=False,
             ignore_system_and_hidden_dirs=False,
+            include_local_subfolders=True,
             collision_policy="overwrite",
             theme="dark",
             language="de",
@@ -109,6 +110,7 @@ def test_export_import_and_reset_settings_preserves_history(tmp_path: Path, monk
         assert cfg.photo_subfolder_template == "{YYYY}/{YYYY}-{MM}-{DD}"
         assert cfg.collision_policy == "rename"
         assert cfg.verify_integrity is True
+        assert cfg.include_local_subfolders is False
         assert cfg.theme == "light"
         assert cfg.language == "en"
         assert cfg.settings_x is None and cfg.help_x is None
@@ -134,6 +136,7 @@ def test_export_import_and_reset_settings_preserves_history(tmp_path: Path, monk
         assert cfg.pair_raw_jpeg is False
         assert cfg.skip_duplicates is False
         assert cfg.verify_integrity is False
+        assert cfg.include_local_subfolders is True
         assert cfg.collision_policy == "overwrite"
         assert cfg.theme == "dark"
         assert cfg.language == "de"

@@ -38,13 +38,15 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             (
                 "Devices & Cameras (top-left list) automatically refreshes every few seconds or via the ↻ button:\n"
                 "• Linux: detects mounted/unmounted SD cards & USB drives (click an unmounted drive to mount via udisksctl), "
-                "GVFS camera mounts, and gphoto2 PTP/MTP cameras.\n"
+                "mounted and unmounted GVFS MTP/PTP/AFC phones & cameras (click to mount via gio mount, synced with your file manager), and gphoto2 PTP/MTP cameras.\n"
                 "• Windows: detects removable SD cards/readers, non-system DCIM drives, and MTP/PTP phones & cameras ([Camera]).\n"
                 "• macOS: detects mounted cards and camera volumes in /Volumes (plus optional gphoto2).\n"
-                "• Folders: open any directory directly; the last 8 folders are saved in the left panel (right-click a folder to remove it from history or clear folder history).\n\n"
+                "• USB access reminder: if a phone is connected while locked or in Charging-only mode, the app reminds you to enable USB “File transfer” (MTP) mode.\n"
+                "• Folders: open any directory directly; the last 8 folders are saved in the left panel (right-click a folder to remove it from history or clear folder history). "
+                "By default, local folders show only files directly inside the opened folder; enable Include subfolders (for local folders) in Settings → Import Rules to include nested subfolders.\n\n"
                 "By default, cards & devices scan camera directories (DCIM, PRIVATE/AVCHD, M4ROOT, MP_ROOT) "
                 "and skip OS/hidden directories (.Trash, $RECYCLE.BIN, System Volume Information, Android, etc.). "
-                "You can change both options under Settings → Import & Duplicates."
+                "You can change these options under Settings → Import Rules."
             ),
         ),
         HelpSection(
@@ -161,11 +163,13 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             (
                 "La section Périphériques et appareils photo se met à jour automatiquement ou via le bouton ↻ :\n"
                 "• Linux : détecte cartes SD et disques USB (montage en un clic via udisksctl si non monté), "
-                "montages GVFS et appareils PTP/MTP via gphoto2.\n"
+                "téléphones/appareils MTP/PTP/AFC GVFS (montage en un clic via gio mount, synchronisé avec le gestionnaire de fichiers) et appareils PTP/MTP via gphoto2.\n"
                 "• Windows : détecte cartes/lecteurs amovibles, lecteurs DCIM non système et téléphones/appareils MTP/WPD.\n"
                 "• macOS : détecte les cartes et volumes sous /Volumes (ainsi que gphoto2 en option).\n"
-                "• Dossiers : ouvrez n’importe quel dossier ; les 8 derniers restent accessibles sous Dossiers (clic droit pour retirer un dossier ou effacer l’historique).\n\n"
-                "Par défaut, l’analyse cible les dossiers caméra (DCIM, PRIVATE/AVCHD, M4ROOT, MP_ROOT) et ignore les "
+                "• Accès USB : si un téléphone est verrouillé ou en mode charge uniquement, l’application vous rappelle d’activer « Transfert de fichiers » (MTP).\n"
+                "• Dossiers : ouvrez n’importe quel dossier ; les 8 derniers restent accessibles sous Dossiers (clic droit pour retirer un dossier ou effacer l’historique). "
+                "Par défaut, seuls les fichiers situés directement dans le dossier local sont affichés ; activez « Inclure les sous-dossiers (pour les dossiers locaux) » dans Paramètres → Règles d’importation si nécessaire.\n\n"
+                "Par défaut, l’analyse sur cartes/appareils cible les dossiers caméra (DCIM, PRIVATE/AVCHD, M4ROOT, MP_ROOT) et ignore les "
                 "dossiers système/cachés (.Trash, $RECYCLE.BIN, System Volume Information, Android, etc.)."
             ),
         ),
@@ -271,10 +275,12 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "2. Quellen & verbundene Geräte",
             (
                 "Die Geräteliste aktualisiert sich automatisch alle paar Sekunden oder über ↻:\n"
-                "• Linux: erkennt SD-Karten/USB-Laufwerke (Einhängen per Klick über udisksctl), GVFS und gphoto2.\n"
+                "• Linux: erkennt SD-Karten/USB-Laufwerke (Einhängen per Klick über udisksctl), eingehängte und nicht eingehängte GVFS-MTP/PTP/AFC-Telefone & -Kameras (Einhängen per Klick über gio mount) sowie gphoto2.\n"
                 "• Windows: erkennt Wechseldatenträger, Nicht-System-DCIM-Laufwerke sowie MTP/PTP-Telefone & -Kameras.\n"
                 "• macOS: erkennt Speicherkarten und Kamera-Volumes unter /Volumes (plus optional gphoto2).\n"
-                "• Ordner: beliebige lokale Ordner öffnen (die letzten 8 bleiben gespeichert; Rechtsklick zum Entfernen oder Leeren des Verlaufs).\n\n"
+                "• USB-Hinweis: Wenn ein verbundenes Telefon gesperrt ist oder nicht im Modus „Dateiübertragung“ (MTP) steht, erinnert die App an die Freigabe.\n"
+                "• Ordner: beliebige lokale Ordner öffnen (die letzten 8 bleiben gespeichert; Rechtsklick zum Entfernen oder Leeren des Verlaufs). "
+                "Standardmäßig werden bei lokalen Ordnern keine Unterordner einbezogen; dies lässt sich unter Einstellungen → Importregeln mit „Unterordner einbeziehen (für lokale Ordner)“ einschalten.\n\n"
                 "Standardmäßig werden auf Karten/Geräten nur Kameraordner (DCIM, PRIVATE/AVCHD, M4ROOT, MP_ROOT) "
                 "gescannt und System-/versteckte Ordner ignoriert."
             ),
@@ -379,11 +385,13 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "2. Origini e dispositivi collegati",
             (
                 "L’elenco Dispositivi e fotocamere si aggiorna automaticamente o tramite il pulsante ↻:\n"
-                "• Linux: rileva schede SD/USB (montaggio con un clic via udisksctl), dispositivi GVFS e gphoto2.\n"
+                "• Linux: rileva schede SD/USB (montaggio con un clic via udisksctl), telefoni e fotocamere MTP/PTP/AFC GVFS (montaggio con un clic via gio mount, sincronizzato con il file manager) e gphoto2.\n"
                 "• Windows: rileva schede rimovibili, unità DCIM non di sistema e telefoni/fotocamere MTP/WPD.\n"
                 "• macOS: rileva schede e volumi fotocamera in /Volumes (più gphoto2 opzionale).\n"
-                "• Cartelle: apri qualsiasi cartella locale; le ultime 8 restano nell’elenco a sinistra (clic destro per rimuoverle o svuotare la cronologia).\n\n"
-                "Per impostazione predefinita, vengono analizzate le cartelle fotocamera (DCIM, PRIVATE/AVCHD, M4ROOT, "
+                "• Promemoria USB: se un telefono collegato è bloccato o in modalità solo ricarica, l’app ricorda di attivare «Trasferimento file» (MTP).\n"
+                "• Cartelle: apri qualsiasi cartella locale; le ultime 8 restano nell’elenco a sinistra (clic destro per rimuoverle o svuotare la cronologia). "
+                "Per impostazione predefinita le cartelle locali mostrano solo i file nella cartella aperta; attiva «Includi sottocartelle (per cartelle locali)» in Impostazioni → Regole di importazione se desideri includere le sottocartelle.\n\n"
+                "Per impostazione predefinita, su schede e dispositivi vengono analizzate le cartelle fotocamera (DCIM, PRIVATE/AVCHD, M4ROOT, "
                 "MP_ROOT) ignorando le cartelle di sistema o nascoste."
             ),
         ),
@@ -484,11 +492,13 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "2. Orígenes y dispositivos conectados",
             (
                 "La lista Dispositivos y cámaras se actualiza automáticamente o con el botón ↻:\n"
-                "• Linux: detecta tarjetas SD/USB (montaje en un clic con udisksctl), GVFS y cámaras gphoto2.\n"
+                "• Linux: detecta tarjetas SD/USB (montaje en un clic con udisksctl), teléfonos/cámaras MTP/PTP/AFC GVFS (montaje en un clic con gio mount, sincronizado con el gestor de archivos) y cámaras gphoto2.\n"
                 "• Windows: detecta unidades extraíbles, unidades con DCIM y teléfonos/cámaras MTP/WPD.\n"
                 "• macOS: detecta tarjetas y volúmenes en /Volumes (más gphoto2 opcional).\n"
-                "• Carpetas: abre cualquier carpeta local; las últimas 8 quedan guardadas (clic derecho para quitar una carpeta o vaciar el historial).\n\n"
-                "De forma predeterminada, analiza carpetas de cámara (DCIM, PRIVATE/AVCHD, M4ROOT, MP_ROOT) e ignora "
+                "• Aviso USB: si un teléfono conectado está bloqueado o en modo solo carga, la aplicación recuerda activar «Transferencia de archivos» (MTP).\n"
+                "• Carpetas: abre cualquier carpeta local; las últimas 8 quedan guardadas (clic derecho para quitar una carpeta o vaciar el historial). "
+                "De forma predeterminada, las carpetas locales muestran solo los archivos de la carpeta abierta; activa «Incluir subcarpetas (para carpetas locales)» en Ajustes → Reglas de importación si deseas incluir subcarpetas.\n\n"
+                "De forma predeterminada, en tarjetas y dispositivos se analizan carpetas de cámara (DCIM, PRIVATE/AVCHD, M4ROOT, MP_ROOT) e ignoran "
                 "carpetas ocultas o del sistema."
             ),
         ),
@@ -591,13 +601,15 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             (
                 "Список «Устройства и камеры» обновляется автоматически каждые несколько секунд или кнопкой ↻:\n"
                 "• Linux: находит SD-карты и USB-диски (непримонтированные подключаются в один клик через udisksctl), "
-                "камеры в GVFS и камеры PTP/MTP через gphoto2.\n"
+                "примонтированные и непримонтированные смартфоны/камеры MTP/PTP/AFC через GVFS (подключение в один клик через gio mount с отметкой в файловом менеджере) и камеры PTP/MTP через gphoto2.\n"
                 "• Windows: находит съёмные карты/кардридеры, несистемные диски с DCIM и телефоны/камеры по MTP/WPD ([Камера]).\n"
                 "• macOS: находит подключённые тома в /Volumes (плюс gphoto2 при наличии).\n"
-                "• Папки: можно открыть любую папку вручную (последние 8 сохраняются в быстром списке слева; по правой кнопке мыши можно удалить папку из истории или очистить весь список).\n\n"
+                "• Напоминание о доступе по USB: если телефон подключён, но экран заблокирован или не выбран режим «Передача файлов / данных» (MTP), программа уведомит об этом и покажет подсказку.\n"
+                "• Папки: можно открыть любую папку вручную (последние 8 сохраняются в быстром списке слева; по правой кнопке мыши можно удалить папку из истории или очистить весь список). "
+                "По умолчанию при открытии локальной папки отображаются только файлы непосредственно внутри неё — чтобы показывать вложенные папки, включите переключатель «Содержимое подпапок (для локальных папок)» в Настройки → Правила импорта.\n\n"
                 "По умолчанию на картах и устройствах сканируются только папки камеры (DCIM, PRIVATE/AVCHD, M4ROOT, MP_ROOT) "
                 "и игнорируются системные/скрытые каталоги (.Trash, $RECYCLE.BIN, System Volume Information, Android и др.). "
-                "Это можно изменить в разделе Настройки → Импорт и дубликаты."
+                "Эти параметры можно изменить в разделе Настройки → Правила импорта."
             ),
         ),
         HelpSection(

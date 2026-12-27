@@ -835,5 +835,89 @@ def test_linux_gvfs_hides_duplicate_gphoto2_source_only_for_matching_usb_port(
     assert dev_mod._gvfs_mounted_usb_ports([gvfs_phone], sysfs_usb_dir=tmp_path / "empty_sysfs") == {"usb:004,012"}
 
 
+def test_linux_unmounted_gvfs_mtp_volume_discovery_dedup_and_mount(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+    from just_photo_copier import devices as dev_mod
+    from just_photo_copier.models import MediaSource, SourceType
+
+    gio_unmounted = (
+        "Drive(0): KBG50ZNT256G LS KIOXIA\n"
+        "  ids:\n"
+        "   unix-device: '/dev/nvme0n1'\n"
+        "Volume(0): SAMSUNG Android\n"
+        "  Type: GProxyVolume (GProxyVolumeMonitorMTP)\n"
+        "  ids:\n"
+        "   unix-device: '/dev/bus/usb/003/009'\n"
+        "  activation_root=mtp://SAMSUNG_SAMSUNG_Android_R5CX825PV0N/\n"
+        "  can_mount=1\n"
+        "  can_eject=0\n"
+    )
+    unmounted, claimed_ports = dev_mod._parse_gio_unmounted_camera_volumes(gio_unmounted, [])
+    assert len(unmounted) == 1
+    src = unmounted[0]
+    assert src.name == "SAMSUNG Android"
+    assert src.source_type == SourceType.GVFS
+    assert src.is_mounted is False
+    assert src.uri == "mtp://SAMSUNG_SAMSUNG_Android_R5CX825PV0N/"
+    assert src.gphoto_port == "usb:003,009"
+    assert claimed_ports == {"usb:003,009"}
+
+    # Once mounted in gio output, it is NOT returned as unmounted again
+    gio_mounted = (
+        gio_unmounted
+        + "  Mount(0): SAMSUNG Android -> mtp://SAMSUNG_SAMSUNG_Android_R5CX825PV0N/\n"
+    )
+    unmounted_after, claimed_after = dev_mod._parse_gio_unmounted_camera_volumes(gio_mounted, [])
+    assert unmounted_after == []
+    assert claimed_after == {"usb:003,009"}
+
+    # Full discover_all_sources on Linux shows unmounted GVFS phone and hides duplicate gphoto2 entry
+    monkeypatch.setattr(dev_mod.sys, "platform", "linux")
+    monkeypatch.setattr(dev_mod, "_discover_gvfs_sources", lambda: [])
+    monkeypatch.setattr(dev_mod, "_discover_block_sources", lambda: [])
+    monkeypatch.setattr(dev_mod, "_run_gio_mount_list", lambda: gio_unmounted)
+    gphoto_out = (
+        "Model                          Port\n"
+        "----------------------------------------------------------\n"
+        "Samsung Galaxy models (MTP)    usb:003,009\n"
+    )
+    monkeypatch.setattr(dev_mod.shutil, "which", lambda cmd: f"/usr/bin/{cmd}" if cmd == "gphoto2" else None)
+    monkeypatch.setattr(
+        dev_mod.subprocess,
+        "run",
+        lambda *_a, **_kw: subprocess.CompletedProcess(args=[], returncode=0, stdout=gphoto_out, stderr=""),
+    )
+    discovered = dev_mod.discover_all_sources()
+    assert len(discovered) == 1
+    assert discovered[0].name == "SAMSUNG Android"
+    assert discovered[0].source_type == SourceType.GVFS
+    assert discovered[0].is_mounted is False
+
+    # mount_gvfs_uri runs `gio mount <uri>` and resolves the FUSE directory
+    gvfs_dir = tmp_path / "gvfs"
+    gvfs_dir.mkdir()
+    mounted_fuse = gvfs_dir / "mtp:host=SAMSUNG_SAMSUNG_Android_R5CX825PV0N"
+    mount_cmds: list[list[str]] = []
+
+    def fake_run(cmd, **_kw):
+        mount_cmds.append(list(cmd))
+        if cmd[1] == "mount":
+            mounted_fuse.mkdir(parents=True, exist_ok=True)
+            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+        return subprocess.CompletedProcess(args=cmd, returncode=1, stdout="", stderr="unexpected")
+
+    monkeypatch.setattr(dev_mod.shutil, "which", lambda cmd: f"/usr/bin/{cmd}" if cmd == "gio" else None)
+    monkeypatch.setattr(dev_mod.subprocess, "run", fake_run)
+    resolved = dev_mod.mount_gvfs_uri(
+        "mtp://SAMSUNG_SAMSUNG_Android_R5CX825PV0N/",
+        gvfs_dir=gvfs_dir,
+        wait_timeout=0.5,
+    )
+    assert resolved == mounted_fuse
+    assert mount_cmds == [["/usr/bin/gio", "mount", "mtp://SAMSUNG_SAMSUNG_Android_R5CX825PV0N/"]]
+
+
 
 

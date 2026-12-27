@@ -1024,12 +1024,14 @@ class SettingsDialog(tk.Toplevel):
         self._verify_integrity_var = tk.BooleanVar(value=self._config.verify_integrity)
         self._camera_only_var = tk.BooleanVar(value=self._config.scan_camera_folders_only)
         self._ignore_sys_var = tk.BooleanVar(value=self._config.ignore_system_and_hidden_dirs)
+        self._local_subfolders_var = tk.BooleanVar(value=self._config.include_local_subfolders)
 
         rules: list[tuple[tk.BooleanVar, str, str, Callable[[], None]]] = [
             (self._pair_var, tr("settings.rules.pair_raw_jpeg"), tr_for(self._session_lang, "settings.rules.pair_desc"), self._on_pair_toggled),
             (self._verify_integrity_var, tr("settings.rules.verify_integrity"), tr_for(self._session_lang, "settings.rules.verify_desc"), self._on_verify_integrity_toggled),
             (self._camera_only_var, tr("settings.rules.camera_only"), tr_for(self._session_lang, "settings.rules.camera_desc"), self._on_camera_only_toggled),
             (self._ignore_sys_var, tr("settings.rules.ignore_system"), tr_for(self._session_lang, "settings.rules.ignore_sys_desc"), self._on_ignore_sys_toggled),
+            (self._local_subfolders_var, tr("settings.rules.local_subfolders"), tr_for(self._session_lang, "settings.rules.local_subfolders_desc"), self._on_local_subfolders_toggled),
         ]
 
         for idx, (var, title, desc, cmd) in enumerate(rules):
@@ -1858,6 +1860,10 @@ class SettingsDialog(tk.Toplevel):
         self._config.ignore_system_and_hidden_dirs = bool(self._ignore_sys_var.get())
         self._notify_change()
 
+    def _on_local_subfolders_toggled(self) -> None:
+        self._config.include_local_subfolders = bool(self._local_subfolders_var.get())
+        self._notify_change()
+
     def _on_collision_changed(self, _event: tk.Event) -> None:
         idx = self._collision_combo.current()
         if 0 <= idx < len(self._collision_policies):
@@ -1999,6 +2005,7 @@ class SettingsDialog(tk.Toplevel):
         self._verify_integrity_var.set(self._config.verify_integrity)
         self._camera_only_var.set(self._config.scan_camera_folders_only)
         self._ignore_sys_var.set(self._config.ignore_system_and_hidden_dirs)
+        self._local_subfolders_var.set(self._config.include_local_subfolders)
 
         col_idx = (
             self._collision_policies.index(self._config.collision_policy)

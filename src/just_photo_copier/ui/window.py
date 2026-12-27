@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import queue
 import sys
 import threading
@@ -16,7 +17,7 @@ from urllib.request import url2pathname
 
 from .. import APP_NAME, APP_REPO_URL, __version__
 from ..config import AppConfig
-from ..devices import discover_all_sources, format_bytes, format_eta, mount_block_device
+from ..devices import discover_all_sources, format_bytes, format_eta, mount_block_device, mount_gvfs_uri
 from ..history import HistoryDB
 from ..i18n import tr
 from ..importer import (
@@ -85,6 +86,23 @@ _SORT_CODES: list[tuple[str, str]] = [
     ("size_desc", "main.search.sort_size_desc"),
     ("size_asc", "main.search.sort_size_asc"),
 ]
+
+
+def _is_device_usb_access_missing(source: MediaSource, items: list[MediaItem]) -> bool:
+    """Detect a mounted phone/camera whose storage is inaccessible (e.g. USB 'File transfer' not enabled)."""
+    if items:
+        return False
+    if source.source_type == SourceType.GVFS:
+        if source.path is None or not source.path.exists():
+            return True
+        try:
+            with os.scandir(source.path) as it:
+                return next(it, None) is None
+        except OSError:
+            return True
+    if source.source_type in (SourceType.WPD, SourceType.GPHOTO2):
+        return True
+    return False
 
 
 class _CardRef:
@@ -467,6 +485,7 @@ class MainWindow(tk.Tk):
         self._sources: list[MediaSource] = []
         self._last_source_sig: list[tuple[str, bool]] = []
         self._active_source: MediaSource | None = None
+        self._usb_access_missing: bool = False
         self._all_items: list[MediaItem] = []
         self._visible_items: list[MediaItem] = []
         self._focused_item: MediaItem | None = None
@@ -2060,12 +2079,16 @@ class MainWindow(tk.Tk):
         if self._is_busy:
             return
         if not src.is_mounted and src.uri:
+            self._is_busy = True
             self._show_progress(tr("main.status.connecting", name=src.name), 0.0, indeterminate=True)
 
             def _mount_worker() -> None:
                 try:
-                    mnt_path = mount_block_device(src.uri or "")
-                    self._post_ui(lambda: self._on_mount_success(src.name, mnt_path))
+                    if src.source_type == SourceType.GVFS:
+                        mnt_path = mount_gvfs_uri(src.uri or "")
+                    else:
+                        mnt_path = mount_block_device(src.uri or "")
+                    self._post_ui(lambda: self._on_mount_success(src, mnt_path))
                 except Exception as exc:
                     self._post_ui(lambda err=str(exc): self._on_mount_error(err))
 
@@ -2074,22 +2097,34 @@ class MainWindow(tk.Tk):
 
         self._start_scan(src)
 
-    def _on_mount_success(self, name: str, mnt_path: Path) -> None:
+    def _on_mount_success(self, src: MediaSource, mnt_path: Path) -> None:
+        self._is_busy = False
         self._hide_progress()
         self._refresh_sources()
-        self._start_scan(
-            MediaSource(
+        if src.source_type == SourceType.GVFS:
+            mounted = MediaSource(
+                id=f"gvfs:{mnt_path}",
+                name=src.name,
+                subtitle=tr("device.mtp_ptp"),
+                source_type=SourceType.GVFS,
+                path=mnt_path,
+                is_mounted=True,
+                has_dcim=True,
+            )
+        else:
+            mounted = MediaSource(
                 id=f"mount:{mnt_path}",
-                name=name,
+                name=src.name,
                 subtitle=str(mnt_path),
                 source_type=SourceType.MOUNT,
                 path=mnt_path,
                 is_mounted=True,
                 has_dcim=(mnt_path / "DCIM").is_dir(),
             )
-        )
+        self._start_scan(mounted)
 
     def _on_mount_error(self, err: str) -> None:
+        self._is_busy = False
         self._hide_progress()
         messagebox.showerror(tr("main.err.connect_title"), err, parent=self)
 
@@ -2136,6 +2171,7 @@ class MainWindow(tk.Tk):
             return
         is_new_source = self._active_source is None or self._active_source.id != source.id
         self._active_source = source
+        self._usb_access_missing = False
         self._scan_generation += 1
         gen = self._scan_generation
 
@@ -2167,6 +2203,7 @@ class MainWindow(tk.Tk):
         def _worker() -> None:
             items: list[MediaItem] = []
             err_msg: str | None = None
+            usb_access_missing = False
             try:
                 if source.source_type == SourceType.WPD:
                     self.thumbs.wait_until_wpd_idle(timeout=15.0, cancel=cancel)
@@ -2178,9 +2215,12 @@ class MainWindow(tk.Tk):
                         pair_raw_jpeg=self.config_obj.pair_raw_jpeg,
                         camera_folders_only=self.config_obj.scan_camera_folders_only,
                         ignore_system_hidden=self.config_obj.ignore_system_and_hidden_dirs,
+                        include_local_subfolders=self.config_obj.include_local_subfolders,
                         cancel=cancel,
                         on_progress=_progress,
                     )
+                    if not cancel.is_set():
+                        usb_access_missing = _is_device_usb_access_missing(source, items)
             except Exception as exc:
                 err_msg = str(exc) or exc.__class__.__name__
 
@@ -2196,6 +2236,7 @@ class MainWindow(tk.Tk):
                     messagebox.showerror(tr("main.err.scan_title"), err_msg, parent=self)
                 for it in items:
                     it.selected = not it.is_duplicate
+                self._usb_access_missing = usb_access_missing
                 self._all_items = items
                 self._focused_item = None
                 self._selection_anchor = None
@@ -2205,6 +2246,12 @@ class MainWindow(tk.Tk):
                 if is_new_source:
                     self._clear_filter_controls()
                 self._apply_filters()
+                if usb_access_missing and not err_msg and not self._closing:
+                    messagebox.showinfo(
+                        tr("main.usb_access.title"),
+                        tr("main.usb_access.body", name=source.name),
+                        parent=self,
+                    )
 
             self._post_ui(_finish)
 
@@ -2443,10 +2490,16 @@ class MainWindow(tk.Tk):
 
         if not self._visible_items:
             self._update_scrollregion()
-            self._show_empty_state(
-                tr("main.empty.no_media_title"),
-                tr("main.empty.no_media_subtitle"),
-            )
+            if not self._all_items and self._usb_access_missing:
+                self._show_empty_state(
+                    tr("main.empty.usb_access_title"),
+                    tr("main.empty.usb_access_subtitle"),
+                )
+            else:
+                self._show_empty_state(
+                    tr("main.empty.no_media_title"),
+                    tr("main.empty.no_media_subtitle"),
+                )
             return
 
         self._show_grid_state()
@@ -3598,11 +3651,12 @@ class MainWindow(tk.Tk):
         prev_pair = self.config_obj.pair_raw_jpeg
         prev_cam_only = self.config_obj.scan_camera_folders_only
         prev_ignore_sys = self.config_obj.ignore_system_and_hidden_dirs
+        prev_local_subfolders = self.config_obj.include_local_subfolders
         prev_hist = self.history.count()
         prev_theme = self.config_obj.theme
 
         def _changed() -> None:
-            nonlocal prev_pair, prev_cam_only, prev_ignore_sys, prev_hist, prev_theme
+            nonlocal prev_pair, prev_cam_only, prev_ignore_sys, prev_local_subfolders, prev_hist, prev_theme
             self._rebuild_recent_list()
             self._update_dest_summary()
             self._refresh_focused_preview()
@@ -3625,13 +3679,22 @@ class MainWindow(tk.Tk):
                 self.config_obj.pair_raw_jpeg != prev_pair
                 or self.config_obj.scan_camera_folders_only != prev_cam_only
                 or self.config_obj.ignore_system_and_hidden_dirs != prev_ignore_sys
+                or self.config_obj.include_local_subfolders != prev_local_subfolders
             )
             if need_rescan:
+                local_only_change = (
+                    self.config_obj.include_local_subfolders != prev_local_subfolders
+                    and self.config_obj.pair_raw_jpeg == prev_pair
+                    and self.config_obj.scan_camera_folders_only == prev_cam_only
+                    and self.config_obj.ignore_system_and_hidden_dirs == prev_ignore_sys
+                )
                 prev_pair = self.config_obj.pair_raw_jpeg
                 prev_cam_only = self.config_obj.scan_camera_folders_only
                 prev_ignore_sys = self.config_obj.ignore_system_and_hidden_dirs
+                prev_local_subfolders = self.config_obj.include_local_subfolders
                 if self._active_source and not self._is_busy:
-                    self._start_scan(self._active_source)
+                    if not local_only_change or self._active_source.source_type == SourceType.FOLDER:
+                        self._start_scan(self._active_source)
 
         self._settings_dlg = SettingsDialog(
             parent=self,
