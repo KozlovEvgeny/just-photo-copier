@@ -919,5 +919,114 @@ def test_linux_unmounted_gvfs_mtp_volume_discovery_dedup_and_mount(
     assert mount_cmds == [["/usr/bin/gio", "mount", "mtp://SAMSUNG_SAMSUNG_Android_R5CX825PV0N/"]]
 
 
+def test_wpd_and_gphoto2_exact_storage_access_detection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+    import subprocess
+    from just_photo_copier import scanner as scan_mod, wpd as wpd_mod
+    from just_photo_copier.history import HistoryDB
+    from just_photo_copier.metadata import ExifToolSession
+    from just_photo_copier.models import MediaSource, SourceType
+    from just_photo_copier.ui.window import _is_device_usb_access_missing
+
+    assert "'root_status'" in wpd_mod._PS_SCAN_SCRIPT
+    assert "has_storage" in wpd_mod._PS_SCAN_SCRIPT
+
+    class _FakeProc:
+        def __init__(self, stdout_text: str, returncode: int = 0) -> None:
+            self.stdout = io.BytesIO(stdout_text.encode("utf-8"))
+            self.stderr = io.BytesIO(b"")
+            self.returncode = returncode
+
+        def wait(self, timeout: float | None = None) -> int:
+            return self.returncode
+
+        def kill(self) -> None:
+            pass
+
+    wpd_src = MediaSource(
+        id="wpd:dev1",
+        name="Galaxy A25",
+        subtitle="Mobile Phone",
+        source_type=SourceType.WPD,
+        wpd_device_path=r"\\?\usb#vid_04e8&pid_6860#1234",
+        is_mounted=True,
+        has_dcim=True,
+    )
+    history = HistoryDB(tmp_path / "hist.db")
+    exif = ExifToolSession(exiftool_bin="")
+    try:
+        monkeypatch.setattr(wpd_mod, "_powershell_bin", lambda: "powershell.exe")
+
+        # 1) WPD locked / Charging-only: PowerShell reports has_storage=false -> reminder triggered
+        monkeypatch.setattr(
+            wpd_mod.subprocess,
+            "Popen",
+            lambda *_a, **_kw: _FakeProc('{"_meta":"root_status","has_storage":false}\n'),
+        )
+        meta_locked: dict[str, object] = {}
+        items_locked = scan_mod.scan_source(wpd_src, exiftool=exif, history=history, scan_meta=meta_locked)
+        assert items_locked == []
+        assert meta_locked["has_storage"] is False
+        assert _is_device_usb_access_missing(wpd_src, items_locked, meta_locked) is True
+
+        # 2) WPD unlocked with accessible Internal storage that simply has 0 photos -> NO false reminder
+        monkeypatch.setattr(
+            wpd_mod.subprocess,
+            "Popen",
+            lambda *_a, **_kw: _FakeProc('{"_meta":"root_status","has_storage":true}\n'),
+        )
+        meta_unlocked: dict[str, object] = {}
+        items_unlocked = scan_mod.scan_source(wpd_src, exiftool=exif, history=history, scan_meta=meta_unlocked)
+        assert items_unlocked == []
+        assert meta_unlocked["has_storage"] is True
+        assert _is_device_usb_access_missing(wpd_src, items_unlocked, meta_unlocked) is False
+
+        # 3) gphoto2 with accessible /DCIM (0 files) vs inaccessible root-only output
+        gp_src = MediaSource(
+            id="gphoto2:usb:003,009",
+            name="Samsung Galaxy",
+            subtitle="USB PTP",
+            source_type=SourceType.GPHOTO2,
+            gphoto_port="usb:003,009",
+            is_mounted=True,
+            has_dcim=True,
+        )
+        monkeypatch.setattr(scan_mod.shutil, "which", lambda cmd: "/usr/bin/gphoto2" if cmd == "gphoto2" else None)
+
+        monkeypatch.setattr(
+            scan_mod.subprocess,
+            "run",
+            lambda *_a, **_kw: subprocess.CompletedProcess(
+                args=[], returncode=0, stdout="There are 0 files in folder '/'.\n", stderr=""
+            ),
+        )
+        gp_meta_locked: dict[str, object] = {}
+        gp_items_locked = scan_mod.scan_source(gp_src, exiftool=exif, history=history, scan_meta=gp_meta_locked)
+        assert gp_items_locked == []
+        assert gp_meta_locked["has_storage"] is False
+        assert _is_device_usb_access_missing(gp_src, gp_items_locked, gp_meta_locked) is True
+
+        monkeypatch.setattr(
+            scan_mod.subprocess,
+            "run",
+            lambda *_a, **_kw: subprocess.CompletedProcess(
+                args=[],
+                returncode=0,
+                stdout="There are 0 files in folder '/'.\nThere are 0 files in folder '/store_00010001/DCIM'.\n",
+                stderr="",
+            ),
+        )
+        gp_meta_unlocked: dict[str, object] = {}
+        gp_items_unlocked = scan_mod.scan_source(gp_src, exiftool=exif, history=history, scan_meta=gp_meta_unlocked)
+        assert gp_items_unlocked == []
+        assert gp_meta_unlocked["has_storage"] is True
+        assert _is_device_usb_access_missing(gp_src, gp_items_unlocked, gp_meta_unlocked) is False
+    finally:
+        exif.close()
+        history.close()
+
+
 
 

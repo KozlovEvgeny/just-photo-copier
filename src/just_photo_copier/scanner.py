@@ -222,9 +222,12 @@ def _scan_gphoto2(
     *,
     camera_folders_only: bool = True,
     ignore_system_hidden: bool = True,
+    scan_meta: dict[str, object] | None = None,
 ) -> list[MediaItem]:
     gphoto_bin = shutil.which("gphoto2")
     if not gphoto_bin or not source.gphoto_port:
+        if scan_meta is not None:
+            scan_meta["has_storage"] = False
         return []
 
     if on_progress:
@@ -239,12 +242,17 @@ def _scan_gphoto2(
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
+        if scan_meta is not None:
+            scan_meta["has_storage"] = False
         return []
 
     if res.returncode != 0:
+        if scan_meta is not None:
+            scan_meta["has_storage"] = False
         return []
 
     items: list[MediaItem] = []
+    saw_non_root_folder = False
     current_folder = "/"
     now = datetime.now()
     for line in res.stdout.splitlines():
@@ -257,6 +265,8 @@ def _scan_gphoto2(
             quote_end = stripped.rfind("'")
             if 0 <= quote_start < quote_end:
                 current_folder = stripped[quote_start + 1 : quote_end]
+                if current_folder.strip("/"):
+                    saw_non_root_folder = True
             continue
 
         match = _GPHOTO_FILE_RE.match(stripped)
@@ -301,6 +311,8 @@ def _scan_gphoto2(
                 selected=dup_dest is None,
             )
         )
+    if scan_meta is not None:
+        scan_meta["has_storage"] = bool(items or saw_non_root_folder)
     return items
 
 
@@ -374,8 +386,11 @@ def _scan_wpd(
     *,
     camera_folders_only: bool = True,
     ignore_system_hidden: bool = True,
+    scan_meta: dict[str, object] | None = None,
 ) -> list[MediaItem]:
     if not source.wpd_device_path:
+        if scan_meta is not None:
+            scan_meta["has_storage"] = False
         return []
     if on_progress:
         on_progress(tr("scan.reading_camera_list"), 0, 0)
@@ -391,6 +406,7 @@ def _scan_wpd(
         ignore_system_hidden=ignore_system_hidden,
         cancel=cancel,
         on_item_count=_on_count,
+        scan_info=scan_meta,
     )
     items: list[MediaItem] = []
     for rec in raw_items:
@@ -463,6 +479,7 @@ def scan_source(
     include_local_subfolders: bool = True,
     cancel: threading.Event | None = None,
     on_progress: Callable[[str, int, int], None] | None = None,
+    scan_meta: dict[str, object] | None = None,
 ) -> list[MediaItem]:
     """Scan a folder, mounted drive, GVFS/WPD/MTP device, or gphoto2 camera for media items."""
     stop = cancel or threading.Event()
@@ -475,6 +492,7 @@ def scan_source(
             on_progress,
             camera_folders_only=camera_folders_only,
             ignore_system_hidden=ignore_system_hidden,
+            scan_meta=scan_meta,
         )
         return pair_raw_and_jpeg(items) if pair_raw_jpeg else items
 
@@ -486,6 +504,7 @@ def scan_source(
             on_progress,
             camera_folders_only=camera_folders_only,
             ignore_system_hidden=ignore_system_hidden,
+            scan_meta=scan_meta,
         )
         return pair_raw_and_jpeg(items) if pair_raw_jpeg else items
 

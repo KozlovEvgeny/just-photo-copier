@@ -88,7 +88,11 @@ _SORT_CODES: list[tuple[str, str]] = [
 ]
 
 
-def _is_device_usb_access_missing(source: MediaSource, items: list[MediaItem]) -> bool:
+def _is_device_usb_access_missing(
+    source: MediaSource,
+    items: list[MediaItem],
+    scan_meta: dict[str, object] | None = None,
+) -> bool:
     """Detect a mounted phone/camera whose storage is inaccessible (e.g. USB 'File transfer' not enabled)."""
     if items:
         return False
@@ -101,6 +105,8 @@ def _is_device_usb_access_missing(source: MediaSource, items: list[MediaItem]) -
         except OSError:
             return True
     if source.source_type in (SourceType.WPD, SourceType.GPHOTO2):
+        if scan_meta is not None and "has_storage" in scan_meta:
+            return not bool(scan_meta["has_storage"])
         return True
     return False
 
@@ -2204,6 +2210,7 @@ class MainWindow(tk.Tk):
             items: list[MediaItem] = []
             err_msg: str | None = None
             usb_access_missing = False
+            scan_meta: dict[str, object] = {}
             try:
                 if source.source_type == SourceType.WPD:
                     self.thumbs.wait_until_wpd_idle(timeout=15.0, cancel=cancel)
@@ -2218,9 +2225,10 @@ class MainWindow(tk.Tk):
                         include_local_subfolders=self.config_obj.include_local_subfolders,
                         cancel=cancel,
                         on_progress=_progress,
+                        scan_meta=scan_meta,
                     )
                     if not cancel.is_set():
-                        usb_access_missing = _is_device_usb_access_missing(source, items)
+                        usb_access_missing = _is_device_usb_access_missing(source, items, scan_meta)
             except Exception as exc:
                 err_msg = str(exc) or exc.__class__.__name__
 

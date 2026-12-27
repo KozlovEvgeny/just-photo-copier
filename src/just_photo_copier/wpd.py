@@ -95,10 +95,21 @@ if ($null -ne $pc) {
         }
     }
 }
-if ($null -eq $devItem) { exit 0 }
-
-$rootFolder = Get-ChildFolder $shell $devItem
-if ($null -eq $rootFolder) { exit 0 }
+$rootFolder = $null
+if ($null -ne $devItem) {
+    $rootFolder = Get-ChildFolder $shell $devItem
+}
+$hasStorage = $false
+if ($null -ne $rootFolder) {
+    try {
+        foreach ($rootSub in $rootFolder.Items()) {
+            $hasStorage = $true
+            break
+        }
+    } catch {}
+}
+[Console]::Out.WriteLine((ConvertTo-Json -InputObject ([PSCustomObject]@{ _meta = 'root_status'; has_storage = $hasStorage }) -Compress))
+if (-not $hasStorage) { exit 0 }
 
 $queue = New-Object System.Collections.Queue
 if ($camOnly) {
@@ -507,6 +518,7 @@ def scan_wpd_device(
     ignore_system_hidden: bool = True,
     cancel: threading.Event | None = None,
     on_item_count: Callable[[int], None] | None = None,
+    scan_info: dict[str, object] | None = None,
 ) -> list[dict]:
     """Stream and return media file records from a Windows WPD/MTP device."""
     ps = _powershell_bin()
@@ -546,8 +558,14 @@ def scan_wpd_device(
                 rec = json.loads(text)
             except json.JSONDecodeError:
                 continue
+            if isinstance(rec, dict) and rec.get("_meta") == "root_status":
+                if scan_info is not None:
+                    scan_info["has_storage"] = bool(rec.get("has_storage"))
+                continue
             if isinstance(rec, dict) and rec.get("filename"):
                 records.append(rec)
+                if scan_info is not None:
+                    scan_info["has_storage"] = True
                 if on_item_count and len(records) % 25 == 0:
                     on_item_count(len(records))
         err_bytes = proc.stderr.read()
