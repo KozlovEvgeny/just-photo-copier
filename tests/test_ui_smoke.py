@@ -1974,6 +1974,9 @@ def test_sidebar_photo_prefix_wraplength_and_sash_persistence(tmp_path: Path, mo
         assert win._dest_photo_tag.cget("text") == "Фото"
         assert win._dest_video_tag.cget("text") == "Видео"
         assert win._dest_video_row.winfo_ismapped()
+        assert win._dest_photo_tag.winfo_width() == win._dest_video_tag.winfo_width()
+        assert win._dest_photo_tag.winfo_height() == win._dest_video_tag.winfo_height()
+        assert win._dest_photo_path_lbl.winfo_x() == win._dest_video_path_lbl.winfo_x()
         assert win._dest_tip._text == f"Фото: {photo_dir}\nВидео: {video_dir}"
 
         # Verify without separate video folder the Фото tag stays present and video row hides

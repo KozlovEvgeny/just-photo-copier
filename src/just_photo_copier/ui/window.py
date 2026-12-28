@@ -877,17 +877,20 @@ class MainWindow(tk.Tk):
         # Photo destination row
         self._dest_photo_row = tk.Frame(self._dest_card, background=PALETTE["surface"], cursor="hand2")
         self._dest_photo_row.pack(fill="x")
+        self._dest_photo_tag_box = tk.Frame(self._dest_photo_row, background=PALETTE["surface_alt"], cursor="hand2")
+        self._dest_photo_tag_box.pack(side="left", padx=(0, scale_px(6)))
         self._dest_photo_tag = tk.Label(
-            self._dest_photo_row,
+            self._dest_photo_tag_box,
             text=tr("settings.dest.photo").rstrip(":"),
             background=PALETTE["surface_alt"],
             foreground=PALETTE["muted"],
             font=ui_font(7, "bold"),
+            anchor="center",
             padx=scale_px(5),
             pady=scale_px(1),
             cursor="hand2",
         )
-        self._dest_photo_tag.pack(side="left", padx=(0, scale_px(6)))
+        self._dest_photo_tag.pack(fill="both", expand=True)
         self._dest_photo_full = ""
         self._dest_video_full = ""
         self._dest_photo_path_lbl = tk.Label(
@@ -909,17 +912,25 @@ class MainWindow(tk.Tk):
 
         # Video destination row (shown only when separate_video_dir is enabled)
         self._dest_video_row = tk.Frame(self._dest_card, background=PALETTE["surface"], cursor="hand2")
+        self._dest_video_tag_box = tk.Frame(self._dest_video_row, background=PALETTE["surface_alt"], cursor="hand2")
+        self._dest_video_tag_box.pack(side="left", padx=(0, scale_px(6)))
         self._dest_video_tag = tk.Label(
-            self._dest_video_row,
+            self._dest_video_tag_box,
             text=tr("settings.dest.video").rstrip(":"),
             background=PALETTE["surface_alt"],
             foreground=PALETTE["muted"],
             font=ui_font(7, "bold"),
+            anchor="center",
             padx=scale_px(5),
             pady=scale_px(1),
             cursor="hand2",
         )
-        self._dest_video_tag.pack(side="left", padx=(0, scale_px(6)))
+        self._dest_video_tag.pack(fill="both", expand=True)
+        tag_w = max(self._dest_photo_tag.winfo_reqwidth(), self._dest_video_tag.winfo_reqwidth())
+        tag_h = max(self._dest_photo_tag.winfo_reqheight(), self._dest_video_tag.winfo_reqheight())
+        for box in (self._dest_photo_tag_box, self._dest_video_tag_box):
+            box.configure(width=tag_w, height=tag_h)
+            box.pack_propagate(False)
         self._dest_video_path_lbl = tk.Label(
             self._dest_video_row,
             text="",
@@ -939,9 +950,11 @@ class MainWindow(tk.Tk):
 
         for w in (
             self._dest_photo_row,
+            self._dest_photo_tag_box,
             self._dest_photo_tag,
             self._dest_photo_path_lbl,
             self._dest_video_row,
+            self._dest_video_tag_box,
             self._dest_video_tag,
             self._dest_video_path_lbl,
         ):
@@ -3537,6 +3550,8 @@ class MainWindow(tk.Tk):
         self._dest_card.configure(background=PALETTE["surface"], highlightbackground=PALETTE["border"])
         for f in (self._dest_photo_row, self._dest_video_row):
             f.configure(background=PALETTE["surface"])
+        for b in (self._dest_photo_tag_box, self._dest_video_tag_box):
+            b.configure(background=PALETTE["surface_alt"])
         for t in (self._dest_photo_tag, self._dest_video_tag):
             t.configure(background=PALETTE["surface_alt"], foreground=PALETTE["muted"])
         for p in (self._dest_photo_path_lbl, self._dest_video_path_lbl):
