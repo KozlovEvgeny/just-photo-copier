@@ -225,9 +225,17 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
             assert card.subfolder_lbl.cget("text").endswith("/TestSub/")
             assert card.new_name_lbl.cget("text").endswith("_1001.JPG")
 
-            # Main window has no theme switcher buttons; all 4 themes switch via Settings visual cards
+            # Main window has no theme switcher buttons; all 6 themes switch via Settings visual cards
             assert not hasattr(win, "_theme_switcher")
-            from just_photo_copier.ui.theme import DARK_PALETTE, GRAY_PALETTE, LIGHT_GRAY_PALETTE, LIGHT_PALETTE, PALETTE
+            from just_photo_copier.ui.theme import (
+                DARK_ORANGE_PALETTE,
+                DARK_PALETTE,
+                GRAY_PALETTE,
+                LIGHT_GRAY_PALETTE,
+                LIGHT_ORANGE_PALETTE,
+                LIGHT_PALETTE,
+                PALETTE,
+            )
 
             assert cfg.theme == "light"
             dlg_theme = SettingsDialog(
@@ -237,9 +245,20 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
                 on_changed=win.apply_current_theme,
                 initial_page="appearance",
             )
-            assert list(dlg_theme._theme_cards.keys()) == ["light", "light_gray", "dark", "gray"]
-            assert tr_for("ru", "settings.appearance.gray") == "Тёмная Серая"
+            assert list(dlg_theme._theme_cards.keys()) == [
+                "light",
+                "dark",
+                "light_gray",
+                "gray",
+                "light_orange",
+                "dark_orange",
+            ]
+            assert tr_for("ru", "settings.appearance.light") == "Светлая Синяя"
+            assert tr_for("ru", "settings.appearance.dark") == "Тёмная Синяя"
             assert tr_for("ru", "settings.appearance.light_gray") == "Светлая Серая"
+            assert tr_for("ru", "settings.appearance.gray") == "Тёмная Серая"
+            assert tr_for("ru", "settings.appearance.light_orange") == "Светлая Оранжевая"
+            assert tr_for("ru", "settings.appearance.dark_orange") == "Тёмная Оранжевая"
 
             dlg_theme._apply_theme_code("light_gray")
             assert cfg.theme == "light_gray"
@@ -250,6 +269,18 @@ def test_tkinter_window_and_settings_smoke(tmp_path: Path, monkeypatch: pytest.M
             for tok in ("bg", "surface", "surface_alt", "sidebar", "border", "border_strong", "text", "muted", "accent", "accent_hover", "accent_soft", "accent_text", "thumb_bg", "entry_bg", "control_bg", "control_active", "disabled_bg", "disabled_fg", "switch_off", "tooltip_bg", "tooltip_fg"):
                 h = LIGHT_GRAY_PALETTE[tok].lstrip("#")
                 assert h[0:2] == h[2:4] == h[4:6], f"Non-neutral {tok}: {LIGHT_GRAY_PALETTE[tok]}"
+
+            dlg_theme._apply_theme_code("light_orange")
+            assert cfg.theme == "light_orange"
+            assert PALETTE["bg"] == LIGHT_ORANGE_PALETTE["bg"] == "#faf6f2"
+            assert PALETTE["accent"] == "#ea580c"
+            assert PALETTE["accent_soft"] == "#ffedd5"
+
+            dlg_theme._apply_theme_code("dark_orange")
+            assert cfg.theme == "dark_orange"
+            assert PALETTE["bg"] == DARK_ORANGE_PALETTE["bg"] == "#181411"
+            assert PALETTE["accent"] == "#ea580c"
+            assert PALETTE["accent_soft"] == "#432412"
 
             dlg_theme._apply_theme_code("dark")
             assert cfg.theme == "dark"
@@ -1644,7 +1675,7 @@ def test_toolbar_split_unmark_and_card_context_menu(
         assert win._unmark_dup_btn._icon == ("import", "checkbox_empty")
         assert win._mark_dup_btn._img_ref.width() > win._mark_dup_btn._img_ref.height()
         assert win._unmark_dup_btn._img_ref.width() > win._unmark_dup_btn._img_ref.height()
-        for theme_name in ("dark", "gray", "light", "light_gray"):
+        for theme_name in ("dark", "gray", "dark_orange", "light", "light_gray", "light_orange"):
             cfg.theme = theme_name
             win.apply_current_theme()
             assert win._mark_dup_btn._img_ref.width() > win._mark_dup_btn._img_ref.height()

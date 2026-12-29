@@ -226,7 +226,7 @@ class AppConfig:
 
         if merged.get("collision_policy") not in {"rename", "skip", "overwrite"}:
             merged["collision_policy"] = "rename"
-        if merged.get("theme") not in {"light", "light_gray", "dark", "gray"}:
+        if merged.get("theme") not in {"light", "light_gray", "light_orange", "dark", "gray", "dark_orange"}:
             merged["theme"] = "light"
         if str(merged.get("language", "")).strip().lower() not in SUPPORTED_LOCALES:
             merged["language"] = normalize_locale(str(merged.get("language", "")))

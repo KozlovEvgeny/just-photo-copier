@@ -213,6 +213,76 @@ GRAY_PALETTE: dict[str, str] = {
     "tooltip_fg": "#f2f2f2",
 }
 
+LIGHT_ORANGE_PALETTE: dict[str, str] = {
+    "bg": "#faf6f2",
+    "surface": "#ffffff",
+    "surface_alt": "#f5ede4",
+    "sidebar": "#f2e8de",
+    "border": "#e5d5c5",
+    "border_strong": "#d2b9a2",
+    "text": "#231a14",
+    "muted": "#756355",
+    "accent": "#ea580c",
+    "accent_hover": "#c2410c",
+    "accent_soft": "#ffedd5",
+    "accent_fg": "#ffffff",
+    "accent_text": "#c2410c",
+    "thumb_bg": "#eee4da",
+    "entry_bg": "#ffffff",
+    "control_bg": "#efe5da",
+    "control_active": "#e4d5c6",
+    "disabled_bg": "#dfd2c5",
+    "disabled_fg": "#a39182",
+    "switch_off": "#d5c4b4",
+    "badge_jpg": "#57534e",
+    "badge_raw": "#d97706",
+    "badge_pair": "#7c3aed",
+    "badge_video": "#0284c7",
+    "badge_dup": "#15803d",
+    "badge_warn": "#facc15",
+    "badge_warn_fg": "#1c1917",
+    "warning": "#b45309",
+    "danger": "#dc2626",
+    "danger_active": "#b91c1c",
+    "tooltip_bg": "#2a211b",
+    "tooltip_fg": "#faf6f2",
+}
+
+DARK_ORANGE_PALETTE: dict[str, str] = {
+    "bg": "#181411",
+    "surface": "#221c18",
+    "surface_alt": "#2b241e",
+    "sidebar": "#1d1814",
+    "border": "#3a3028",
+    "border_strong": "#4f4136",
+    "text": "#f5efe9",
+    "muted": "#ad9c8e",
+    "accent": "#ea580c",
+    "accent_hover": "#f97316",
+    "accent_soft": "#432412",
+    "accent_fg": "#ffffff",
+    "accent_text": "#fb923c",
+    "thumb_bg": "#2c251f",
+    "entry_bg": "#1a1512",
+    "control_bg": "#2f2720",
+    "control_active": "#3d332a",
+    "disabled_bg": "#362d26",
+    "disabled_fg": "#7a6b5f",
+    "switch_off": "#463a30",
+    "badge_jpg": "#57534e",
+    "badge_raw": "#d97706",
+    "badge_pair": "#7c3aed",
+    "badge_video": "#0284c7",
+    "badge_dup": "#16a34a",
+    "badge_warn": "#facc15",
+    "badge_warn_fg": "#1c1917",
+    "warning": "#fbbf24",
+    "danger": "#ef4444",
+    "danger_active": "#dc2626",
+    "tooltip_bg": "#302822",
+    "tooltip_fg": "#f5efe9",
+}
+
 from ..platform_utils import detect_linux_xft_dpi, get_windows_system_dpi
 
 _UI_SCALE: float = 1.0
@@ -287,8 +357,10 @@ def configure_hidpi(root: tk.Misc) -> float:
 THEMES: dict[str, dict[str, str]] = {
     "light": LIGHT_PALETTE,
     "light_gray": LIGHT_GRAY_PALETTE,
+    "light_orange": LIGHT_ORANGE_PALETTE,
     "dark": DARK_PALETTE,
     "gray": GRAY_PALETTE,
+    "dark_orange": DARK_ORANGE_PALETTE,
 }
 
 # Mutated in-place by apply_theme so all modules see updated colors immediately.
@@ -297,7 +369,7 @@ _ACTIVE_THEME: str = "light"
 
 
 def get_active_theme() -> str:
-    """Return the currently applied UI theme name ('light', 'light_gray', 'dark', or 'gray')."""
+    """Return the currently applied UI theme name."""
     return _ACTIVE_THEME
 
 
@@ -306,7 +378,7 @@ def apply_windows_titlebar_theme(win: tk.Misc, theme_name: str | None = None) ->
     if sys.platform != "win32":
         return
     resolved = theme_name or _ACTIVE_THEME
-    use_dark = 1 if resolved in ("dark", "gray") else 0
+    use_dark = 1 if resolved in ("dark", "gray", "dark_orange") else 0
     try:
         import ctypes
 

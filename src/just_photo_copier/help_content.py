@@ -130,7 +130,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "7. Appearance, Languages & Settings Backup",
             (
                 "Under Settings → About you can customize and back up the app:\n"
-                "• Light / Light Gray / Dark / Dark Gray themes, language & HiDPI: choose from 4 theme preview cards and interface language under Settings → Appearance (English default, Français, Deutsch, Italiano, Español, Русский); on Windows and Linux HiDPI displays, fonts, cards, and thumbnails scale crisply to your screen DPI.\n"
+                "• Light Blue / Light Gray / Light Orange / Dark Blue / Dark Gray / Dark Orange themes, language & HiDPI: choose from 6 theme preview cards (3×2 grid) and interface language under Settings → Appearance (English default, Français, Deutsch, Italiano, Español, Русский); on Windows and Linux HiDPI displays, fonts, cards, and thumbnails scale crisply to your screen DPI.\n"
                 "• Built-in Help: always opens in the active interface language.\n"
                 "• Export / Import / Reset settings: under Settings → Data & Storage, back up settings to JSON or restore "
                 "defaults without wiping your imported files history database (window and folder-chooser size, position, maximized state, and sidebar divider position are also saved automatically).\n"
@@ -244,7 +244,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "7. Thème, langues et sauvegarde des paramètres",
             (
                 "Dans Paramètres → À propos :\n"
-                "• Thèmes Clair / Gris clair / Sombre / Gris foncé, langue et HiDPI : choisissez l’une des 4 cartes de thème et la langue dans Paramètres → Apparence ; l’interface s’adapte nettement à la mise à l’échelle DPI sous Windows et Linux.\n"
+                "• Thèmes Bleu clair / Gris clair / Orange clair / Bleu foncé / Gris foncé / Orange foncé, langue et HiDPI : choisissez l’une des 6 cartes de thème (grille 3×2) et la langue dans Paramètres → Apparence ; l’interface s’adapte nettement à la mise à l’échelle DPI sous Windows et Linux.\n"
                 "• Langue de l’interface : English (par défaut), Français, Deutsch, Italiano, Español, Русский. "
                 "Cette aide s’affiche toujours dans la langue active de la session.\n"
                 "• Exporter / Importer / Réinitialiser les paramètres : sauvegarde et restauration JSON sans effacer "
@@ -356,7 +356,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "7. Design, Sprachen & Einstellungen sichern",
             (
                 "Unter Einstellungen → Über:\n"
-                "• Hell / Hellgrau / Dunkel / Dunkelgrau, Sprache & HiDPI: Wählen Sie eine der 4 Designkarten sowie die Sprache unter Einstellungen → Erscheinungsbild; unter Windows und Linux skaliert die Oberfläche scharf mit der DPI-Einstellung.\n"
+                "• Hellblau / Hellgrau / Hellorange / Dunkelblau / Dunkelgrau / Dunkelorange, Sprache & HiDPI: Wählen Sie eine der 6 Designkarten (3×2-Raster) sowie die Sprache unter Einstellungen → Erscheinungsbild; unter Windows und Linux skaliert die Oberfläche scharf mit der DPI-Einstellung.\n"
                 "• Sprache: English (Standard), Français, Deutsch, Italiano, Español, Русский. Die integrierte Hilfe "
                 "öffnet sich immer in der aktuell laufenden Oberflächensprache.\n"
                 "• Export / Import / Zurücksetzen: sichert Einstellungen als JSON ohne den Importverlauf zu löschen (Fenstergröße, Position, Ordnerauswahl-Größe, Vollbildstatus und Trennlinienposition werden gespeichert).\n"
@@ -463,7 +463,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "7. Tema, lingua e backup impostazioni",
             (
                 "In Impostazioni → Informazioni:\n"
-                "• Temi Chiaro / Grigio chiaro / Scuro / Grigio scuro, lingua e HiDPI: scegli una delle 4 schede tema e la lingua in Impostazioni → Aspetto; su schermi HiDPI Windows e Linux testi, schede e miniature si adattano con nitidezza.\n"
+                "• Temi Blu chiaro / Grigio chiaro / Arancione chiaro / Blu scuro / Grigio scuro / Arancione scuro, lingua e HiDPI: scegli una delle 6 schede tema (griglia 3×2) e la lingua in Impostazioni → Aspetto; su schermi HiDPI Windows e Linux testi, schede e miniature si adattano con nitidezza.\n"
                 "• Lingua: English (predefinita), Français, Deutsch, Italiano, Español, Русский. Questa guida si apre "
                 "sempre nella lingua attiva.\n"
                 "• Esporta / Importa / Ripristina impostazioni: gestisce il file JSON senza cancellare la cronologia SQLite (dimensioni e posizione delle finestre e del selettore cartelle, stato ingrandito e posizione del divisore vengono memorizzati).\n"
@@ -570,7 +570,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "7. Apariencia, idioma y copia de ajustes",
             (
                 "En Ajustes → Acerca de:\n"
-                "• Temas Claro / Gris claro / Oscuro / Gris oscuro, idioma y HiDPI: elige una de las 4 tarjetas de tema y el idioma en Ajustes → Apariencia; en pantallas HiDPI de Windows y Linux la interfaz escala con nitidez al DPI del sistema.\n"
+                "• Temas Azul claro / Gris claro / Naranja claro / Azul oscuro / Gris oscuro / Naranja oscuro, idioma y HiDPI: elige una de las 6 tarjetas de tema (cuadrícula 3×2) y el idioma en Ajustes → Apariencia; en pantallas HiDPI de Windows y Linux la interfaz escala con nitidez al DPI del sistema.\n"
                 "• Idioma: English (predeterminado), Français, Deutsch, Italiano, Español, Русский. Esta guía se abre "
                 "siempre en el idioma activo de la sesión.\n"
                 "• Exportar / Importar / Restablecer ajustes: respalda o restaura la configuración JSON sin borrar la "
@@ -690,7 +690,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
             "7. Тема, язык и резервная копия настроек",
             (
                 "Параметры разделены по боковым вкладкам окна Настройки:\n"
-                "• Темы (Светлая / Светлая Серая / Тёмная / Тёмная Серая), язык и HiDPI: выберите карточку нужной темы (в сетке 2×2) и язык в разделе Настройки → Оформление; на экранах высокого разрешения Windows и Linux интерфейс и миниатюры масштабируются чётко без размытия.\n"
+                "• Темы (Светлая Синяя / Светлая Серая / Светлая Оранжевая / Тёмная Синяя / Тёмная Серая / Тёмная Оранжевая), язык и HiDPI: выберите карточку нужной темы (в сетке 3×2) и язык в разделе Настройки → Оформление; на экранах высокого разрешения Windows и Linux интерфейс и миниатюры масштабируются чётко без размытия.\n"
                 "• Язык интерфейса: English (по умолчанию), Français, Deutsch, Italiano, Español, Русский. "
                 "Встроенная справка всегда открывается на языке текущего интерфейса.\n"
                 "• Экспорт / Импорт / Сброс настроек: в разделе Настройки → Данные и кэш — сохранение и восстановление конфигурации в JSON (база уже "

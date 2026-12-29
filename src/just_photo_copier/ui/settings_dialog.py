@@ -46,9 +46,11 @@ from ..updates import UpdateCheckResult, check_for_updates
 from .dialogs import UpdateAvailableDialog, VersionHistoryDialog, messagebox
 from .help_dialog import HelpDialog
 from .theme import (
+    DARK_ORANGE_PALETTE,
     DARK_PALETTE,
     GRAY_PALETTE,
     LIGHT_GRAY_PALETTE,
+    LIGHT_ORANGE_PALETTE,
     LIGHT_PALETTE,
     PALETTE,
     ToolTip,
@@ -1089,19 +1091,21 @@ class SettingsDialog(tk.Toplevel):
             tr_for(self._session_lang, "settings.appearance.theme_desc"),
         )
 
-        # Visual Theme Cards (2x2 grid: Light / Light Gray on top, Dark / Dark Gray below)
+        # Visual Theme Cards (3x2 grid: Light column on left, Dark column on right, paired by tone)
         theme_card = self._make_card(body, title=tr("settings.appearance.theme_label").rstrip(":"))
         cards_row = tk.Frame(theme_card, background=PALETTE["surface"])
         cards_row.pack(fill="x", pady=(scale_px(4), 0))
         cards_row.columnconfigure((0, 1), weight=1, uniform="theme_cards")
         self._surface_frames.append(cards_row)
 
-        self._theme_codes = ["light", "light_gray", "dark", "gray"]
+        self._theme_codes = ["light", "dark", "light_gray", "gray", "light_orange", "dark_orange"]
         specs = [
             ("light", tr("settings.appearance.light"), tr_for(self._session_lang, "settings.appearance.light_desc"), LIGHT_PALETTE),
-            ("light_gray", tr("settings.appearance.light_gray"), tr_for(self._session_lang, "settings.appearance.light_gray_desc"), LIGHT_GRAY_PALETTE),
             ("dark", tr("settings.appearance.dark"), tr_for(self._session_lang, "settings.appearance.dark_desc"), DARK_PALETTE),
+            ("light_gray", tr("settings.appearance.light_gray"), tr_for(self._session_lang, "settings.appearance.light_gray_desc"), LIGHT_GRAY_PALETTE),
             ("gray", tr("settings.appearance.gray"), tr_for(self._session_lang, "settings.appearance.gray_desc"), GRAY_PALETTE),
+            ("light_orange", tr("settings.appearance.light_orange"), tr_for(self._session_lang, "settings.appearance.light_orange_desc"), LIGHT_ORANGE_PALETTE),
+            ("dark_orange", tr("settings.appearance.dark_orange"), tr_for(self._session_lang, "settings.appearance.dark_orange_desc"), DARK_ORANGE_PALETTE),
         ]
         for idx, (code, label, desc, pal) in enumerate(specs):
             tc = _ThemePreviewCard(
