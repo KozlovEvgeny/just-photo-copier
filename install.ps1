@@ -1,6 +1,7 @@
 ﻿param(
     [switch]$Yes,
     [switch]$SkipDeps,
+    [switch]$SkipUpdateCheck,
     [switch]$Help
 )
 
@@ -8,9 +9,10 @@ $ErrorActionPreference = "Stop"
 
 if ($Help) {
     @"
-Usage: .\install.ps1 [-Yes] [-SkipDeps] [-Help]
+Usage: .\install.ps1 [-Yes] [-SkipDeps] [-SkipUpdateCheck] [-Help]
 
 Windows installer for Just Photo Copier:
+  - Checks GitHub Releases when online and offers to download & install the latest version
   - Checks/installs minimum required components (latest stable Python 3 with Tkinter from python.org, latest stable ExifTool from exiftool.org, Pillow>=10.0)
   - Deletes temporary downloaded installers and archives after installation
   - Configures .venv automatically and registers src\ via a .pth file
@@ -380,7 +382,283 @@ function Test-Pillow([string]$PyCmd) {
     return ($code -eq 0)
 }
 
+function Confirm-OptionalAction([string]$Prompt) {
+    if ($Yes) { return $true }
+    if ([Environment]::UserInteractive) {
+        try {
+            $reply = Read-Host "$Prompt [Y/n]"
+            return ([string]::IsNullOrWhiteSpace($reply) -or $reply -match '^[YyДд]')
+        } catch {
+            return $false
+        }
+    }
+    return $false
+}
+
+function Get-LocalAppVersion([string]$AppRoot) {
+    $initFile = Join-Path $AppRoot "src\just_photo_copier\__init__.py"
+    if (-not (Test-Path $initFile)) { return $null }
+    try {
+        $content = Get-Content -Path $initFile -Raw -Encoding UTF8
+        $m = [regex]::Match($content, '(?m)^__version__\s*=\s*"([^"]+)"')
+        if ($m.Success) { return $m.Groups[1].Value.Trim() }
+    } catch {}
+    return $null
+}
+
+function Parse-VersionParts([string]$Raw) {
+    if ([string]::IsNullOrWhiteSpace($Raw)) { return $null }
+    $m = [regex]::Match($Raw.Trim(), '^[vV]?(\d+(?:\.\d+)*)')
+    if (-not $m.Success) { return $null }
+    return @($m.Groups[1].Value.Split('.') | ForEach-Object { [int]$_ })
+}
+
+function Compare-SemVer([string]$Candidate, [string]$Current) {
+    $cParts = Parse-VersionParts $Candidate
+    $curParts = Parse-VersionParts $Current
+    if (-not $cParts -or -not $curParts) { return $false }
+    $width = [Math]::Max($cParts.Count, $curParts.Count)
+    for ($i = 0; $i -lt $width; $i++) {
+        $cv = if ($i -lt $cParts.Count) { $cParts[$i] } else { 0 }
+        $lv = if ($i -lt $curParts.Count) { $curParts[$i] } else { 0 }
+        if ($cv -gt $lv) { return $true }
+        if ($cv -lt $lv) { return $false }
+    }
+    return $false
+}
+
+function Test-DirtyGitRepo([string]$AppRoot) {
+    if (-not (Test-Path (Join-Path $AppRoot ".git"))) { return $false }
+    $gitCmd = Get-Command "git" -ErrorAction SilentlyContinue
+    if (-not $gitCmd) { return $false }
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $out = & git -C $AppRoot status --porcelain 2>$null
+        if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace(($out | Out-String))) {
+            return $true
+        }
+    } catch {} finally {
+        $ErrorActionPreference = $prevPref
+    }
+    return $false
+}
+
+function Get-LatestAppRelease([string]$CurrentVersion) {
+    Enable-ModernTls
+    $repoSlug = "KozlovEvgeny/just-photo-copier"
+    $apiUrl = if ($env:JPC_UPDATE_API_URL) { $env:JPC_UPDATE_API_URL } else { "https://api.github.com/repos/$repoSlug/releases?per_page=20" }
+    $headers = @{
+        "Accept"     = "application/vnd.github+json"
+        "User-Agent" = "Just-Photo-Copier/$CurrentVersion"
+    }
+
+    try {
+        $resp = Invoke-WebRequest -Uri $apiUrl -Headers $headers -UseBasicParsing -TimeoutSec 6
+        $items = $resp.Content | ConvertFrom-Json
+        if ($items -isnot [System.Array]) { $items = @($items) }
+        $best = $null
+        foreach ($entry in $items) {
+            if (-not $entry) { continue }
+            if ($entry.draft -or $entry.prerelease) { continue }
+            $tag = [string]$entry.tag_name
+            $parts = Parse-VersionParts $tag
+            if (-not $parts) { continue }
+            $normVer = ($parts -join ".")
+            if (-not $best -or (Compare-SemVer $normVer $best.Version)) {
+                $zipUrl = if ($entry.zipball_url -and ([string]$entry.zipball_url -match '^http://(127\.0\.0\.1|localhost)')) {
+                    [string]$entry.zipball_url
+                } else {
+                    "https://github.com/$repoSlug/archive/refs/tags/$([Uri]::EscapeDataString($tag)).zip"
+                }
+                $htmlUrl = if ($entry.html_url) { [string]$entry.html_url } else { "https://github.com/$repoSlug/releases/tag/$tag" }
+                $best = @{
+                    Tag     = $tag
+                    Version = $normVer
+                    HtmlUrl = $htmlUrl
+                    ZipUrl  = $zipUrl
+                }
+            }
+        }
+        if ($best) { return $best }
+    } catch {}
+
+    if ($env:JPC_UPDATE_API_URL) {
+        return $null
+    }
+
+    try {
+        $atomUrl = "https://github.com/$repoSlug/releases.atom"
+        $atomResp = Invoke-WebRequest -Uri $atomUrl -Headers @{ "User-Agent" = "Just-Photo-Copier/$CurrentVersion" } -UseBasicParsing -TimeoutSec 6
+        [xml]$doc = $atomResp.Content
+        $ns = New-Object System.Xml.XmlNamespaceManager($doc.NameTable)
+        $ns.AddNamespace("a", "http://www.w3.org/2005/Atom")
+        $entries = $doc.SelectNodes("//a:entry", $ns)
+        $best = $null
+        foreach ($ent in $entries) {
+            $linkNode = $ent.SelectSingleNode("a:link", $ns)
+            $href = if ($linkNode) { [string]$linkNode.GetAttribute("href") } else { "" }
+            $tag = ""
+            if ($href -match '/releases/tag/([^/?#]+)') {
+                $tag = [Uri]::UnescapeDataString($Matches[1])
+            }
+            $parts = Parse-VersionParts $tag
+            if (-not $parts) { continue }
+            $normVer = ($parts -join ".")
+            if (-not $best -or (Compare-SemVer $normVer $best.Version)) {
+                $best = @{
+                    Tag     = $tag
+                    Version = $normVer
+                    HtmlUrl = if ($href) { $href } else { "https://github.com/$repoSlug/releases/tag/$tag" }
+                    ZipUrl  = "https://github.com/$repoSlug/archive/refs/tags/$([Uri]::EscapeDataString($tag)).zip"
+                }
+            }
+        }
+        return $best
+    } catch {}
+
+    return $null
+}
+
+function Install-AppReleaseUpdate([hashtable]$Release, [string]$AppRoot) {
+    $preservedTop = @(".git", ".venv", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".idea", ".vscode", ".DS_Store", "__pycache__")
+    $updWork = Join-Path $env:TEMP ("jpc-update-" + [Guid]::NewGuid().ToString("N"))
+    try {
+        New-Item -ItemType Directory -Force -Path $updWork | Out-Null
+        $zipPath = Join-Path $updWork "release.zip"
+        $extractDir = Join-Path $updWork "extracted"
+
+        Write-Host "Downloading Just Photo Copier $($Release.Tag)..."
+        Download-InstallerFile -Url $Release.ZipUrl -OutFile $zipPath -UserAgent "Just-Photo-Copier-Installer/1.0"
+
+        $fs = [System.IO.File]::OpenRead($zipPath)
+        try {
+            $sig = New-Object byte[] 2
+            $read = $fs.Read($sig, 0, 2)
+            if ($read -lt 2 -or $sig[0] -ne 0x50 -or $sig[1] -ne 0x4B) {
+                throw "Downloaded release archive is not a valid ZIP file."
+            }
+        } finally {
+            $fs.Dispose()
+        }
+
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
+        $extractFull = [System.IO.Path]::GetFullPath($extractDir)
+        if (-not $extractFull.EndsWith([System.IO.Path]::DirectorySeparatorChar)) {
+            $extractFull += [System.IO.Path]::DirectorySeparatorChar
+        }
+
+        $zipArchive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+        try {
+            foreach ($entry in $zipArchive.Entries) {
+                $normName = $entry.FullName.Replace('/', [System.IO.Path]::DirectorySeparatorChar)
+                if ([string]::IsNullOrWhiteSpace($normName)) { continue }
+                $destPath = [System.IO.Path]::GetFullPath((Join-Path $extractDir $normName))
+                if (-not $destPath.StartsWith($extractFull, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    throw "Unsafe archive entry path: $($entry.FullName)"
+                }
+                if ($entry.FullName.EndsWith('/')) {
+                    New-Item -ItemType Directory -Force -Path $destPath | Out-Null
+                } else {
+                    $parentDir = Split-Path -Parent $destPath
+                    if ($parentDir) { New-Item -ItemType Directory -Force -Path $parentDir | Out-Null }
+                    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $destPath, $true)
+                }
+            }
+        } finally {
+            $zipArchive.Dispose()
+        }
+
+        $extractedRoot = $null
+        if (Test-Path (Join-Path $extractDir "src\just_photo_copier\__init__.py")) {
+            $extractedRoot = $extractDir
+        } else {
+            foreach ($sub in (Get-ChildItem -Path $extractDir -Directory)) {
+                if (Test-Path (Join-Path $sub.FullName "src\just_photo_copier\__init__.py")) {
+                    $extractedRoot = $sub.FullName
+                    break
+                }
+            }
+        }
+        if (-not $extractedRoot) {
+            throw "Downloaded archive does not contain src\just_photo_copier."
+        }
+
+        $rootPrefix = $extractedRoot.TrimEnd('\') + '\'
+        $copiedPkgPy = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+
+        foreach ($item in (Get-ChildItem -Path $extractedRoot -Recurse -File)) {
+            $rel = $item.FullName.Substring($rootPrefix.Length)
+            $topSeg = ($rel -split '[\\/]')[0]
+            if ($preservedTop -contains $topSeg) { continue }
+            $dst = Join-Path $AppRoot $rel
+            $dstDir = Split-Path -Parent $dst
+            if ($dstDir) { New-Item -ItemType Directory -Force -Path $dstDir | Out-Null }
+            Copy-Item -Path $item.FullName -Destination $dst -Force
+            if ($rel -like "src\just_photo_copier\*.py") {
+                [void]$copiedPkgPy.Add($rel)
+            }
+        }
+
+        $dstPkgDir = Join-Path $AppRoot "src\just_photo_copier"
+        if (Test-Path $dstPkgDir) {
+            $appPrefix = $AppRoot.TrimEnd('\') + '\'
+            foreach ($oldPy in (Get-ChildItem -Path $dstPkgDir -Recurse -File -Filter "*.py")) {
+                $oldRel = $oldPy.FullName.Substring($appPrefix.Length)
+                if (-not $copiedPkgPy.Contains($oldRel)) {
+                    Remove-Item -Path $oldPy.FullName -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    } finally {
+        if (Test-Path $updWork) {
+            Remove-Item -Recurse -Force $updWork -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Invoke-InstallerUpdateCheck([string]$AppRoot) {
+    if ($SkipUpdateCheck -or $env:JPC_SKIP_UPDATE_CHECK -eq "1") { return }
+    $localVer = Get-LocalAppVersion $AppRoot
+    if (-not $localVer) { return }
+
+    $latest = Get-LatestAppRelease $localVer
+    if (-not $latest) { return }
+    if (-not (Compare-SemVer $latest.Version $localVer)) { return }
+
+    if (Test-DirtyGitRepo $AppRoot) {
+        Write-Warning "A newer version ($($latest.Tag)) is available (current: $localVer), but this folder is a Git repository with uncommitted changes. Skipping automatic update."
+        return
+    }
+
+    Write-Host "A newer version of Just Photo Copier is available: $($latest.Tag) (current: $localVer)"
+    if ($latest.HtmlUrl) {
+        Write-Host "Release page: $($latest.HtmlUrl)"
+    }
+
+    if (-not (Confirm-OptionalAction "Download and install the latest version ($($latest.Tag)) now?")) {
+        Write-Host "Continuing installation of current version ($localVer)..."
+        return
+    }
+
+    try {
+        Install-AppReleaseUpdate -Release $latest -AppRoot $AppRoot
+    } catch {
+        Write-Warning "Automatic update to $($latest.Tag) failed ($($_.Exception.Message)). Continuing with current version."
+        return
+    }
+
+    Write-Host "Updated Just Photo Copier to $($latest.Tag). Restarting installer..."
+    $relaunchArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $AppRoot "install.ps1"), "-SkipUpdateCheck")
+    if ($Yes) { $relaunchArgs += "-Yes" }
+    if ($SkipDeps) { $relaunchArgs += "-SkipDeps" }
+    & powershell.exe @relaunchArgs
+    exit $LASTEXITCODE
+}
+
 Refresh-EnvPath
+Invoke-InstallerUpdateCheck -AppRoot $RootDir
 
 if (-not $SkipDeps) {
     $tempWorkDir = Join-Path $env:TEMP ("jpc-setup-" + [Guid]::NewGuid().ToString("N"))

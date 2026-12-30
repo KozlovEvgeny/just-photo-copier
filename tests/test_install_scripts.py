@@ -198,3 +198,185 @@ def test_install_ps1_downloads_latest_python_and_exiftool_and_cleans_up() -> Non
     assert "$tempWorkDir = Join-Path $env:TEMP" in ps1
     assert "} finally {" in ps1
     assert "Remove-Item -Recurse -Force $tempWorkDir" in ps1
+
+
+def test_install_ps1_checks_updates_prompts_and_restarts() -> None:
+    """Windows installer checks GitHub Releases (API + Atom), prompts user, validates ZIP, and restarts."""
+    ps1 = (REPO_ROOT / "install.ps1").read_text(encoding="utf-8")
+
+    assert "[switch]$SkipUpdateCheck" in ps1
+    assert "function Get-LocalAppVersion" in ps1
+    assert "function Compare-SemVer" in ps1
+    assert "function Test-DirtyGitRepo" in ps1
+    assert "function Get-LatestAppRelease" in ps1
+    assert "https://github.com/$repoSlug/releases.atom" in ps1
+    assert "function Install-AppReleaseUpdate" in ps1
+    assert "Unsafe archive entry path" in ps1
+    assert '".venv"' in ps1 and '".git"' in ps1
+    assert "function Invoke-InstallerUpdateCheck" in ps1
+    assert "Download and install the latest version" in ps1
+    assert '"-SkipUpdateCheck"' in ps1
+    assert "& powershell.exe @relaunchArgs" in ps1
+    assert "Remove-Item -Recurse -Force $updWork" in ps1
+
+
+def test_install_sh_checks_updates_prompts_and_restarts_updated_installer(tmp_path: Path) -> None:
+    """install.sh checks for updates, honors decline/accept/offline/skip/dirty-git, and relaunches updated script."""
+    import http.server
+    import json
+    import threading
+    import zipfile
+
+    def _build_full_temp_app(base: Path, version: str = "0.1.0") -> Path:
+        app_dir, _ui = _prepare_temp_app(base)
+        pkg_dir = app_dir / "src" / "just_photo_copier"
+        for mod in ("__init__.py", "config.py", "i18n.py", "updates.py"):
+            shutil.copy2(REPO_ROOT / "src" / "just_photo_copier" / mod, pkg_dir / mod)
+        init_path = pkg_dir / "__init__.py"
+        init_text = init_path.read_text(encoding="utf-8")
+        init_path.write_text(
+            init_text.replace(
+                init_text.splitlines()[6],
+                f'__version__ = "{version}"',
+            ),
+            encoding="utf-8",
+        )
+        return app_dir
+
+    # Build a valid v99.0.0 release ZIP archive
+    release_zip = tmp_path / "v99.0.0.zip"
+    with zipfile.ZipFile(release_zip, "w") as zf:
+        zf.writestr(
+            "just-photo-copier-99.0.0/src/just_photo_copier/__init__.py",
+            '__version__ = "99.0.0"\nAPP_REPO_URL = "https://github.com/KozlovEvgeny/just-photo-copier"\n',
+        )
+        zf.writestr(
+            "just-photo-copier-99.0.0/install.sh",
+            '#!/usr/bin/env bash\necho "UPDATED_INSTALLER_RAN:99.0.0:$*"\n',
+        )
+        zf.writestr("just-photo-copier-99.0.0/run.sh", "#!/usr/bin/env bash\n")
+        zf.writestr(
+            "just-photo-copier-99.0.0/just-photo-copier.desktop",
+            "[Desktop Entry]\nName=Just Photo Copier\nExec=run.sh\nIcon=camera-photo\n",
+        )
+        zf.write(
+            REPO_ROOT / "src" / "just_photo_copier" / "ui" / "camera-photo.png",
+            "just-photo-copier-99.0.0/src/just_photo_copier/ui/camera-photo.png",
+        )
+
+    zip_bytes = release_zip.read_bytes()
+    request_paths: list[str] = []
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            request_paths.append(self.path)
+            if self.path == "/releases":
+                payload = json.dumps([
+                    {
+                        "tag_name": "v99.0.0",
+                        "name": "v99.0.0 — Future Release",
+                        "body": "Test release",
+                        "html_url": "https://github.com/KozlovEvgeny/just-photo-copier/releases/tag/v99.0.0",
+                        "published_at": "2026-12-30T10:00:00Z",
+                        "draft": False,
+                        "prerelease": False,
+                        "zipball_url": f"http://127.0.0.1:{self.server.server_port}/v99.0.0.zip",
+                    }
+                ]).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+            elif self.path == "/v99.0.0.zip":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Length", str(len(zip_bytes)))
+                self.end_headers()
+                self.wfile.write(zip_bytes)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        api_url = f"http://127.0.0.1:{port}/releases"
+
+        # 1) User declines ('n') -> notifies about v99.0.0, keeps local 0.1.0, completes install
+        app_decline = _build_full_temp_app(tmp_path / "decline")
+        home_decline = tmp_path / "home_decline"
+        res_decline = subprocess.run(
+            ["bash", str(app_decline / "install.sh"), "--skip-deps"],
+            env={**os.environ, "HOME": str(home_decline), "JPC_UPDATE_API_URL": api_url},
+            input="n\n",
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert "v99.0.0" in res_decline.stdout
+        assert "Continuing installation of current version (0.1.0)" in res_decline.stdout
+        assert '0.1.0' in (app_decline / "src" / "just_photo_copier" / "__init__.py").read_text(encoding="utf-8")
+
+        # 2) User accepts ('y') -> downloads ZIP, updates files, preserves .venv, restarts updated install.sh
+        app_accept = _build_full_temp_app(tmp_path / "accept")
+        venv_sentinel = app_accept / ".venv" / "keep.txt"
+        venv_sentinel.parent.mkdir(parents=True)
+        venv_sentinel.write_text("preserved", encoding="utf-8")
+        home_accept = tmp_path / "home_accept"
+        res_accept = subprocess.run(
+            ["bash", str(app_accept / "install.sh"), "--skip-deps"],
+            env={**os.environ, "HOME": str(home_accept), "JPC_UPDATE_API_URL": api_url},
+            input="y\n",
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert "Updated Just Photo Copier to v99.0.0" in res_accept.stdout
+        assert "UPDATED_INSTALLER_RAN:99.0.0:--skip-deps --skip-update-check" in res_accept.stdout
+        assert '99.0.0' in (app_accept / "src" / "just_photo_copier" / "__init__.py").read_text(encoding="utf-8")
+        assert venv_sentinel.read_text(encoding="utf-8") == "preserved"
+
+        # 3) --skip-update-check makes zero HTTP requests
+        before_count = len(request_paths)
+        app_skip = _build_full_temp_app(tmp_path / "skip")
+        subprocess.run(
+            ["bash", str(app_skip / "install.sh"), "--skip-deps", "--skip-update-check"],
+            env={**os.environ, "HOME": str(tmp_path / "home_skip"), "JPC_UPDATE_API_URL": api_url},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert len(request_paths) == before_count
+
+        # 4) Offline / unreachable server continues local installation cleanly
+        app_offline = _build_full_temp_app(tmp_path / "offline")
+        res_offline = subprocess.run(
+            ["bash", str(app_offline / "install.sh"), "--skip-deps"],
+            env={**os.environ, "HOME": str(tmp_path / "home_offline"), "JPC_UPDATE_API_URL": "http://127.0.0.1:1/releases"},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert "Installed desktop entry" in res_offline.stdout
+
+        # 5) Dirty git repo refuses automatic update even with --yes
+        app_git = _build_full_temp_app(tmp_path / "dirty_git")
+        subprocess.run(["git", "init", "-q"], cwd=app_git, check=True)
+        res_git = subprocess.run(
+            ["bash", str(app_git / "install.sh"), "--skip-deps", "--yes"],
+            env={**os.environ, "HOME": str(tmp_path / "home_git"), "JPC_UPDATE_API_URL": api_url},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert "uncommitted changes" in res_git.stdout
+        assert '0.1.0' in (app_git / "src" / "just_photo_copier" / "__init__.py").read_text(encoding="utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()

@@ -64,13 +64,13 @@ run.bat
 
 ## Automated Setup & Desktop Integration
 
-Run the installer script for your OS to verify/install the minimum required dependencies (`Python 3.11+`, `Tkinter`, `ExifTool`, and `Pillow>=10.0` via `.venv` if needed) and register desktop integration:
+Run the installer script for your OS to verify/install the minimum required dependencies (`Python 3.11+`, `Tkinter`, `ExifTool`, and `Pillow>=10.0` via `.venv` if needed) and register desktop integration. When internet access is available, the installer automatically checks GitHub Releases, notifies you if a newer version exists, and asks whether to download and install the latest release right away (preserving `.venv`, blocking overwrite of dirty `.git` checkouts, and automatically restarting the updated installer):
 
 - **Linux**: `./install.sh` (updates `Exec=`/`Icon=` in `just-photo-copier.desktop` and registers it in `$HOME/.local/share/applications/` with `MimeType=x-content/image-dcf`).
 - **macOS**: `./install.sh` (installs missing dependencies via Homebrew if available and creates `~/Applications/Just Photo Copier.app`).
-- **Windows**: `install.bat` or `powershell -ExecutionPolicy Bypass -File install.ps1` (offers to download and install the latest stable Python from python.org and ExifTool from exiftool.org when missing, cleans up temporary downloaded files automatically, configures `.venv`, generates `.ico`, and creates Start Menu & Desktop shortcuts; also works from Git Bash via `./install.sh`).
+- **Windows**: `install.bat` or `powershell -ExecutionPolicy Bypass -File install.ps1` (checks for newer app releases via native PowerShell even before Python is installed, offers to download and install the latest stable Python from python.org and ExifTool from exiftool.org when missing, cleans up temporary downloaded files automatically, configures `.venv`, generates `.ico`, and creates Start Menu & Desktop shortcuts; also works from Git Bash via `./install.sh`).
 
-Pass `--yes` (`-Yes` on PowerShell) for unattended installation.
+Pass `--yes` (`-Yes` on PowerShell) for unattended installation, or `--skip-update-check` (`-SkipUpdateCheck` on PowerShell) to skip the online release check.
 
 To unregister the desktop launcher/shortcuts cleanly:
 

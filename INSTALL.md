@@ -35,9 +35,10 @@ chmod +x install.sh uninstall.sh
 ```
 
 What `install.sh` does on Linux:
-1. Checks `python3`, `tkinter`, `exiftool`, and `python3-venv`; installs missing packages via `apt-get`, `dnf`, `pacman`, or `zypper` (after confirmation or `--yes`).
-2. Creates `.venv` and installs `Pillow>=10.0` if not already available.
-3. Writes current `Exec=` (`run.sh`) and `Icon=` (`src/just_photo_copier/ui/camera-photo.png`) paths into `just-photo-copier.desktop`, makes files executable, copies the desktop file to `$HOME/.local/share/applications/`, and refreshes `update-desktop-database`.
+1. When online, checks GitHub Releases for a newer version, notifies you, and asks whether to download and install the latest release before continuing (preserving `.venv`, skipping dirty `.git` checkouts, and automatically restarting the updated installer; pass `--skip-update-check` to skip).
+2. Checks `python3`, `tkinter`, `exiftool`, and `python3-venv`; installs missing packages via `apt-get`, `dnf`, `pacman`, or `zypper` (after confirmation or `--yes`).
+3. Creates `.venv` and installs `Pillow>=10.0` if not already available.
+4. Writes current `Exec=` (`run.sh`) and `Icon=` (`src/just_photo_copier/ui/camera-photo.png`) paths into `just-photo-copier.desktop`, makes files executable, copies the desktop file to `$HOME/.local/share/applications/`, and refreshes `update-desktop-database`.
 
 ### macOS
 ```bash
@@ -48,9 +49,10 @@ chmod +x install.sh uninstall.sh
 ```
 
 What `install.sh` does on macOS:
-1. Checks `python3`, `tkinter`, and `exiftool`; offers to install missing packages via **Homebrew** (`brew install python-tk@... exiftool`).
-2. Creates `.venv` and installs `Pillow>=10.0` if needed.
-3. Creates **`~/Applications/Just Photo Copier.app`** with native icon and launcher (`run.sh`).
+1. When online, checks GitHub Releases for a newer version and offers to download and install the latest release automatically (pass `--skip-update-check` to skip).
+2. Checks `python3`, `tkinter`, and `exiftool`; offers to install missing packages via **Homebrew** (`brew install python-tk@... exiftool`).
+3. Creates `.venv` and installs `Pillow>=10.0` if needed.
+4. Creates **`~/Applications/Just Photo Copier.app`** with native icon and launcher (`run.sh`).
 
 ### Windows
 ```bat
@@ -61,9 +63,10 @@ install.bat
 *(Or from PowerShell: `powershell -ExecutionPolicy Bypass -File install.ps1 -Yes`, or from Git Bash: `./install.sh`.)*
 
 What `install.ps1` / `install.bat` does on Windows:
-1. Checks for an up-to-date Python 3.11+ (with Tkinter) and `exiftool` (`PATH`, `C:\Program Files\exiftool`, `%LOCALAPPDATA%\Programs\ExifTool`, or `C:\exiftool`); if either is missing, offers to download and install the **latest stable Python** directly from <https://www.python.org/> (per-user, with `tcl/tk`, `pip`, and `PATH` enabled) and the **latest stable ExifTool** directly from <https://exiftool.org/> into `%LOCALAPPDATA%\Programs\ExifTool`, deleting temporary downloaded installer/archive files once setup finishes.
-2. Creates `.venv`, installs `Pillow>=10.0`, and writes a `.pth` file pointing to `src\`.
-3. Converts `camera-photo.png` into `camera-photo.ico` and creates **Start Menu** and **Desktop** shortcuts (`Just Photo Copier.lnk`) launching windowless via `pythonw.exe`.
+1. When online, checks GitHub Releases via native PowerShell (even before Python is installed), notifies you if a newer version exists, and offers to download and install the latest release automatically before restarting the updated installer (preserving `.venv`, skipping dirty `.git` checkouts, and cleaning up temporary files; pass `-SkipUpdateCheck` to skip).
+2. Checks for an up-to-date Python 3.11+ (with Tkinter) and `exiftool` (`PATH`, `C:\Program Files\exiftool`, `%LOCALAPPDATA%\Programs\ExifTool`, or `C:\exiftool`); if either is missing, offers to download and install the **latest stable Python** directly from <https://www.python.org/> (per-user, with `tcl/tk`, `pip`, and `PATH` enabled) and the **latest stable ExifTool** directly from <https://exiftool.org/> into `%LOCALAPPDATA%\Programs\ExifTool`, deleting temporary downloaded installer/archive files once setup finishes.
+3. Creates `.venv`, installs `Pillow>=10.0`, and writes a `.pth` file pointing to `src\`.
+4. Converts `camera-photo.png` into `camera-photo.ico` and creates **Start Menu** and **Desktop** shortcuts (`Just Photo Copier.lnk`) launching windowless via `pythonw.exe`.
 
 > **Tip for manual ExifTool setup on Windows:** If you download ExifTool manually from <https://exiftool.org/> instead of using `winget`, extract the archive into `C:\Program Files\exiftool` (keeping the bundled `exiftool_files` folder next to the executable!) and add `C:\Program Files\exiftool` to your system `PATH`. Both `exiftool.exe` and `exiftool(-k).exe` work automatically.
 

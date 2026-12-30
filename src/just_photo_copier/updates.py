@@ -161,12 +161,14 @@ def _github_repo_slug(repo_url: str) -> str:
 def candidate_release_zip_urls(release: ReleaseInfo, repo_url: str = APP_REPO_URL) -> list[str]:
     """Return candidate ZIP download URLs, preferring rate-limit-free tag archives."""
     urls: list[str] = []
+    zipball = release.zipball_url.strip()
+    if zipball.startswith(("http://127.0.0.1", "http://localhost")):
+        urls.append(zipball)
     tag = release.tag.strip()
     if tag:
         slug = _github_repo_slug(repo_url)
         quoted_tag = urllib.parse.quote(tag, safe="")
         urls.append(f"https://github.com/{slug}/archive/refs/tags/{quoted_tag}.zip")
-    zipball = release.zipball_url.strip()
     if zipball and zipball not in urls:
         urls.append(zipball)
     return urls
@@ -494,19 +496,21 @@ def check_for_updates(
     current_version: str = __version__,
     repo_url: str = APP_REPO_URL,
     timeout: float = 10.0,
+    api_url: str | None = None,
+    use_cache: bool = True,
 ) -> UpdateCheckResult:
     """Query GitHub Releases (with ETag cache & Atom feed fallback on rate limits)."""
     slug = _github_repo_slug(repo_url)
-    api_url = f"https://api.github.com/repos/{slug}/releases?per_page=50"
+    resolved_api_url = api_url or f"https://api.github.com/repos/{slug}/releases?per_page=50"
     headers = {
         "Accept": "application/vnd.github+json",
         "User-Agent": f"Just-Photo-Copier/{current_version}",
     }
-    cached = _read_releases_cache(slug)
+    cached = _read_releases_cache(slug) if (use_cache and api_url is None) else None
     if cached is not None:
         headers["If-None-Match"] = cached[0]
 
-    req = urllib.request.Request(api_url, headers=headers)
+    req = urllib.request.Request(resolved_api_url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw_bytes = resp.read()
@@ -515,7 +519,7 @@ def check_for_updates(
     except urllib.error.HTTPError as exc:
         if exc.code == 304 and cached is not None:
             return parse_github_releases(cached[1], current_version=current_version, repo_url=repo_url)
-        if exc.code in (403, 429, 500, 502, 503, 504):
+        if api_url is None and exc.code in (403, 429, 500, 502, 503, 504):
             try:
                 return _fetch_releases_atom(
                     slug,
@@ -536,7 +540,7 @@ def check_for_updates(
     except json.JSONDecodeError as exc:
         raise RuntimeError(f"Invalid response from GitHub API: {exc}") from exc
 
-    if resp_etag and isinstance(parsed, list):
+    if resp_etag and isinstance(parsed, list) and use_cache and api_url is None:
         _write_releases_cache(slug, resp_etag, parsed)
 
     return parse_github_releases(parsed, current_version=current_version, repo_url=repo_url)
@@ -862,3 +866,100 @@ def relaunch_application(
         popen_kwargs["start_new_session"] = True
 
     return subprocess.Popen(cmd, **popen_kwargs)
+
+
+INSTALLER_UPDATED_EXIT_CODE = 10
+
+
+def _installer_confirm_update(tag: str, *, auto_yes: bool) -> bool:
+    if auto_yes:
+        return True
+    prompt = f"Download and install the latest version ({tag}) now? [Y/n] "
+    is_tty = bool(getattr(sys.stdin, "isatty", lambda: False)())
+    try:
+        if is_tty:
+            reply = input(prompt).strip()
+            return reply == "" or reply.lower() in {"y", "yes", "д", "да"}
+        sys.stdout.write(prompt)
+        sys.stdout.flush()
+        raw = sys.stdin.readline()
+        if not raw:
+            return False
+        reply = raw.strip()
+        return reply.lower() in {"y", "yes", "д", "да"}
+    except (EOFError, KeyboardInterrupt, OSError):
+        return False
+
+
+def installer_check_and_update(
+    app_root: Path,
+    *,
+    auto_yes: bool = False,
+    timeout: float = 6.0,
+) -> int:
+    """Check for a newer release during installation and optionally apply it in-place.
+
+    Returns ``INSTALLER_UPDATED_EXIT_CODE`` (10) when an update was installed so the
+    caller can relaunch the updated installer, or ``0`` to continue local installation.
+    """
+    api_override = os.environ.get("JPC_UPDATE_API_URL", "").strip() or None
+    try:
+        result = check_for_updates(
+            current_version=__version__,
+            repo_url=APP_REPO_URL,
+            timeout=timeout,
+            api_url=api_override,
+            use_cache=False,
+        )
+    except Exception:
+        # Offline or GitHub unreachable — continue installing local version silently.
+        return 0
+
+    if not result.has_update or result.latest is None:
+        return 0
+
+    latest = result.latest
+    tag = latest.tag or f"v{latest.version}"
+
+    if is_dirty_git_repo(app_root):
+        print(
+            f"Notice: a newer version ({tag}) is available (current: {result.current_version}), "
+            "but this folder is a Git checkout with uncommitted changes. Skipping automatic update."
+        )
+        return 0
+
+    print(f"A newer version of Just Photo Copier is available: {tag} (current: {result.current_version})")
+    if latest.html_url:
+        print(f"Release page: {latest.html_url}")
+
+    if not _installer_confirm_update(tag, auto_yes=auto_yes):
+        print(f"Continuing installation of current version ({result.current_version})...")
+        return 0
+
+    print(f"Downloading and installing {tag}...")
+    try:
+        install_release_update(
+            latest,
+            repo_url=APP_REPO_URL,
+            app_root=app_root,
+            current_version=result.current_version,
+        )
+    except Exception as exc:
+        print(f"Warning: automatic update to {tag} failed ({exc}). Continuing with current version.", file=sys.stderr)
+        return 0
+
+    print(f"Updated Just Photo Copier to {tag}. Restarting installer...")
+    return INSTALLER_UPDATED_EXIT_CODE
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Just Photo Copier update helper")
+    parser.add_argument("--installer-check", action="store_true", help="Check/apply release update during installation")
+    parser.add_argument("--root", type=str, default="", help="Application root directory")
+    parser.add_argument("--yes", action="store_true", help="Install available update without interactive confirmation")
+    ns = parser.parse_args()
+    if ns.installer_check:
+        target_root = Path(ns.root).resolve() if ns.root else get_app_root()
+        raise SystemExit(installer_check_and_update(target_root, auto_yes=ns.yes))

@@ -13,7 +13,14 @@ MAC_APP_DIR="${HOME}/Applications/Just Photo Copier.app"
 
 AUTO_YES=false
 SKIP_DEPS=false
+SKIP_UPDATE_CHECK=false
+UPDATE_CHECKED=false
 OS_NAME="$(uname -s)"
+ORIG_ARGS=("$@")
+
+if [[ "${JPC_SKIP_UPDATE_CHECK:-}" == "1" ]]; then
+    SKIP_UPDATE_CHECK=true
+fi
 
 for arg in "$@"; do
     case "${arg}" in
@@ -23,11 +30,15 @@ for arg in "$@"; do
         --skip-deps)
             SKIP_DEPS=true
             ;;
+        --skip-update-check)
+            SKIP_UPDATE_CHECK=true
+            ;;
         -h|--help)
             cat <<'EOF'
 Usage: ./install.sh [OPTIONS]
 
 Cross-platform installer for Linux, macOS, and Windows (Git Bash):
+  - Checks GitHub Releases when online and offers to download & install the latest version
   - Checks/installs minimum required components (Python 3, Tkinter, ExifTool, Pillow>=10)
   - Configures .venv automatically when needed
   - Registers desktop integration:
@@ -36,9 +47,10 @@ Cross-platform installer for Linux, macOS, and Windows (Git Bash):
       * Windows (Git Bash): delegates to install.ps1 to create Start Menu integration
 
 Options:
-  -y, --yes      Install missing packages without interactive confirmation
-  --skip-deps    Skip checking/installing system and Python dependencies
-  -h, --help     Show this help message
+  -y, --yes             Install missing packages and available updates without interactive confirmation
+  --skip-deps           Skip checking/installing system and Python dependencies
+  --skip-update-check   Skip checking GitHub for a newer release
+  -h, --help            Show this help message
 EOF
             exit 0
             ;;
@@ -59,6 +71,7 @@ case "${OS_NAME}" in
             ps_args=(-ExecutionPolicy Bypass -File "${ps_script}")
             [[ "${AUTO_YES}" == true ]] && ps_args+=(-Yes)
             [[ "${SKIP_DEPS}" == true ]] && ps_args+=(-SkipDeps)
+            [[ "${SKIP_UPDATE_CHECK}" == true ]] && ps_args+=(-SkipUpdateCheck)
             exec powershell.exe "${ps_args[@]}"
         fi
         echo "Error: PowerShell is required on Windows. Please run install.bat or install.ps1." >&2
@@ -411,24 +424,63 @@ EOF
     echo "Installed macOS app bundle: ${MAC_APP_DIR}"
 }
 
-if [[ "${SKIP_DEPS}" != true ]]; then
+check_and_offer_update() {
+    if [[ "${SKIP_UPDATE_CHECK}" == true || "${UPDATE_CHECKED}" == true ]]; then
+        return 0
+    fi
+    if [[ ! -f "${ROOT_DIR}/src/just_photo_copier/updates.py" ]]; then
+        UPDATE_CHECKED=true
+        return 0
+    fi
+    if ! command -v python3 >/dev/null 2>&1; then
+        return 0
+    fi
+
+    UPDATE_CHECKED=true
+    local py_args=(-m just_photo_copier.updates --installer-check --root "${ROOT_DIR}")
+    if [[ "${AUTO_YES}" == true ]]; then
+        py_args+=(--yes)
+    fi
+
+    local rc=0
+    PYTHONPATH="${ROOT_DIR}/src${PYTHONPATH:+:${PYTHONPATH}}" python3 "${py_args[@]}" || rc=$?
+    if [[ "${rc}" -eq 10 ]]; then
+        if [[ "${#ORIG_ARGS[@]}" -gt 0 ]]; then
+            exec bash "${ROOT_DIR}/install.sh" "${ORIG_ARGS[@]}" --skip-update-check
+        else
+            exec bash "${ROOT_DIR}/install.sh" --skip-update-check
+        fi
+    fi
+    return 0
+}
+
+main() {
+    check_and_offer_update
+
+    if [[ "${SKIP_DEPS}" != true ]]; then
+        case "${OS_NAME}" in
+            Darwin*)
+                ensure_dependencies_macos
+                ;;
+            *)
+                ensure_dependencies_linux
+                ;;
+        esac
+    fi
+
+    # If python3 was installed during ensure_dependencies_*, run update check now.
+    check_and_offer_update
+
+    chmod +x "${RUN_SCRIPT}"
+
     case "${OS_NAME}" in
         Darwin*)
-            ensure_dependencies_macos
+            register_macos_app
             ;;
         *)
-            ensure_dependencies_linux
+            register_linux_desktop
             ;;
     esac
-fi
+}
 
-chmod +x "${RUN_SCRIPT}"
-
-case "${OS_NAME}" in
-    Darwin*)
-        register_macos_app
-        ;;
-    *)
-        register_linux_desktop
-        ;;
-esac
+main "$@"
