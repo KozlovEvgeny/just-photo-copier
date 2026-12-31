@@ -235,16 +235,15 @@ def test_install_ps1_checks_updates_prompts_and_restarts() -> None:
     assert "function Invoke-WebBootstrapIfMissing" in ps1
     assert "Invoke-WebBootstrapIfMissing -AppRoot $RootDir" in ps1
 
-    # install.bat standalone web bootstrap (no BOM for cmd.exe, parenthesized block, UTF-8 PS payload)
+    # install.bat downloads install.ps1 from GitHub when missing and restarts itself (no BOM for cmd.exe)
     bat_raw = (REPO_ROOT / "install.bat").read_bytes()
     assert not bat_raw.startswith(b"\xef\xbb\xbf")
     bat = bat_raw.decode("utf-8")
-    assert "#===POWERSHELL_BOOTSTRAP===" in bat
-    assert "ReadAllText($env:JPC_BAT,[System.Text.Encoding]::UTF8)" in bat
-    assert "Переместите файлы в желаемое расположение и запустите установку оттуда." in bat
-    assert "Скачать архив последней версии с GitHub" in bat
-    assert "Unsafe archive entry path" in bat
-    assert "-SkipUpdateCheck -SkipLocationConfirm" in bat
+    assert 'if exist "%~dp0install.ps1"' in bat
+    assert "https://raw.githubusercontent.com/KozlovEvgeny/just-photo-copier/main/install.ps1" in bat
+    assert "Invoke-WebRequest -Uri $u -OutFile $env:JPC_PS1" in bat
+    assert 'call "%~f0" %*' in bat
+    assert "#===POWERSHELL_BOOTSTRAP===" not in bat
 
     # uninstall.ps1 UTF-8 BOM + RU/EN localization
     uninst_ps1_raw = (REPO_ROOT / "uninstall.ps1").read_bytes()
