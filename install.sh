@@ -86,33 +86,24 @@ done
 case "${OS_NAME}" in
     MINGW*|MSYS*|CYGWIN*)
         if command -v powershell.exe >/dev/null 2>&1; then
-            ps_script="${ROOT_DIR}/install.ps1"
-            if command -v cygpath >/dev/null 2>&1; then
-                ps_script="$(cygpath -w "${ps_script}")"
+            if [[ -f "${ROOT_DIR}/install.ps1" ]]; then
+                ps_script="${ROOT_DIR}/install.ps1"
+                if command -v cygpath >/dev/null 2>&1; then
+                    ps_script="$(cygpath -w "${ps_script}")"
+                fi
+                ps_args=(-ExecutionPolicy Bypass -File "${ps_script}")
+                [[ "${AUTO_YES}" == true ]] && ps_args+=(-Yes)
+                [[ "${SKIP_DEPS}" == true ]] && ps_args+=(-SkipDeps)
+                [[ "${SKIP_UPDATE_CHECK}" == true ]] && ps_args+=(-SkipUpdateCheck)
+                [[ "${SKIP_LOCATION_CONFIRM}" == true ]] && ps_args+=(-SkipLocationConfirm)
+                exec powershell.exe "${ps_args[@]}"
             fi
-            ps_args=(-ExecutionPolicy Bypass -File "${ps_script}")
-            [[ "${AUTO_YES}" == true ]] && ps_args+=(-Yes)
-            [[ "${SKIP_DEPS}" == true ]] && ps_args+=(-SkipDeps)
-            [[ "${SKIP_UPDATE_CHECK}" == true ]] && ps_args+=(-SkipUpdateCheck)
-            [[ "${SKIP_LOCATION_CONFIRM}" == true ]] && ps_args+=(-SkipLocationConfirm)
-            exec powershell.exe "${ps_args[@]}"
+        else
+            echo "$(msg_ru_en "Ошибка: для Windows требуется PowerShell. Запустите install.bat или install.ps1." "Error: PowerShell is required on Windows. Please run install.bat or install.ps1.")" >&2
+            exit 1
         fi
-        echo "$(msg_ru_en "Ошибка: для Windows требуется PowerShell. Запустите install.bat или install.ps1." "Error: PowerShell is required on Windows. Please run install.bat or install.ps1.")" >&2
-        exit 1
         ;;
 esac
-
-for required in "${RUN_SCRIPT}" "${ICON_FILE}"; do
-    if [[ ! -f "${required}" ]]; then
-        echo "$(msg_ru_en "Ошибка: не найден обязательный файл: ${required}" "Error: required file not found: ${required}")" >&2
-        exit 1
-    fi
-done
-
-if [[ "${OS_NAME}" == Linux* && ! -f "${DESKTOP_FILE}" ]]; then
-    echo "$(msg_ru_en "Ошибка: не найден обязательный файл: ${DESKTOP_FILE}" "Error: required file not found: ${DESKTOP_FILE}")" >&2
-    exit 1
-fi
 
 run_as_root() {
     if [[ "${EUID}" -eq 0 ]]; then
@@ -501,6 +492,382 @@ confirm_install_location() {
     exit 0
 }
 
+has_missing_app_files() {
+    local required_files=(
+        "${ROOT_DIR}/src/just_photo_copier/__init__.py"
+        "${RUN_SCRIPT}"
+        "${ICON_FILE}"
+    )
+    case "${OS_NAME}" in
+        Linux*)
+            required_files+=("${DESKTOP_FILE}")
+            ;;
+        MINGW*|MSYS*|CYGWIN*)
+            required_files+=("${ROOT_DIR}/install.ps1")
+            ;;
+    esac
+    for req_file in "${required_files[@]}"; do
+        if [[ ! -f "${req_file}" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+relaunch_updated_installer() {
+    case "${OS_NAME}" in
+        MINGW*|MSYS*|CYGWIN*)
+            if command -v powershell.exe >/dev/null 2>&1 && [[ -f "${ROOT_DIR}/install.ps1" ]]; then
+                local ps_script="${ROOT_DIR}/install.ps1"
+                if command -v cygpath >/dev/null 2>&1; then
+                    ps_script="$(cygpath -w "${ps_script}")"
+                fi
+                local ps_args=(-ExecutionPolicy Bypass -File "${ps_script}" -SkipUpdateCheck -SkipLocationConfirm)
+                [[ "${AUTO_YES}" == true ]] && ps_args+=(-Yes)
+                [[ "${SKIP_DEPS}" == true ]] && ps_args+=(-SkipDeps)
+                exec powershell.exe "${ps_args[@]}"
+            fi
+            ;;
+    esac
+    if [[ "${#ORIG_ARGS[@]}" -gt 0 ]]; then
+        exec bash "${ROOT_DIR}/install.sh" "${ORIG_ARGS[@]}" --skip-update-check --skip-location-confirm
+    else
+        exec bash "${ROOT_DIR}/install.sh" --skip-update-check --skip-location-confirm
+    fi
+}
+
+bootstrap_web_install_shell_fallback() {
+    local dl_tool=""
+    if command -v curl >/dev/null 2>&1; then
+        dl_tool="curl"
+    elif command -v wget >/dev/null 2>&1; then
+        dl_tool="wget"
+    else
+        echo "$(msg_ru_en "Ошибка: для веб-установки требуется python3, curl или wget." "Error: python3, curl, or wget is required for web installation.")" >&2
+        return 1
+    fi
+    if ! command -v unzip >/dev/null 2>&1; then
+        echo "$(msg_ru_en "Ошибка: для распаковки архива без python3 требуется утилита unzip." "Error: unzip is required to extract the archive when python3 is unavailable.")" >&2
+        return 1
+    fi
+
+    local work_dir
+    work_dir="$(mktemp -d)"
+    local zip_path="${work_dir}/release.zip"
+    local ext_dir="${work_dir}/extracted"
+    mkdir -p "${ext_dir}"
+
+    local repo_slug="KozlovEvgeny/just-photo-copier"
+    local tag=""
+    local zip_url=""
+
+    if [[ "${dl_tool}" == "curl" ]]; then
+        tag="$(curl -fsSL --max-time 10 "https://github.com/${repo_slug}/releases.atom" 2>/dev/null \
+            | grep -oE '/releases/tag/[^"<>]+' | head -n 1 | sed 's|.*/releases/tag/||' || true)"
+    else
+        tag="$(wget -qO- --timeout=10 "https://github.com/${repo_slug}/releases.atom" 2>/dev/null \
+            | grep -oE '/releases/tag/[^"<>]+' | head -n 1 | sed 's|.*/releases/tag/||' || true)"
+    fi
+
+    if [[ -n "${tag}" ]]; then
+        zip_url="https://github.com/${repo_slug}/archive/refs/tags/${tag}.zip"
+    else
+        tag="main"
+        zip_url="https://github.com/${repo_slug}/archive/refs/heads/main.zip"
+    fi
+
+    echo "$(msg_ru_en "Скачивание Just Photo Copier (${tag})..." "Downloading Just Photo Copier (${tag})...")"
+    if [[ "${dl_tool}" == "curl" ]]; then
+        if ! curl -fsSL --max-time 180 -o "${zip_path}" "${zip_url}"; then
+            rm -rf "${work_dir}"
+            return 1
+        fi
+    else
+        if ! wget -q --timeout=180 -O "${zip_path}" "${zip_url}"; then
+            rm -rf "${work_dir}"
+            return 1
+        fi
+    fi
+
+    if ! unzip -q "${zip_path}" -d "${ext_dir}"; then
+        rm -rf "${work_dir}"
+        return 1
+    fi
+
+    local src_root=""
+    if [[ -f "${ext_dir}/src/just_photo_copier/__init__.py" ]]; then
+        src_root="${ext_dir}"
+    else
+        local sub
+        for sub in "${ext_dir}"/*; do
+            if [[ -d "${sub}" && -f "${sub}/src/just_photo_copier/__init__.py" ]]; then
+                src_root="${sub}"
+                break
+            fi
+        done
+    fi
+
+    if [[ -z "${src_root}" ]]; then
+        rm -rf "${work_dir}"
+        echo "$(msg_ru_en "Ошибка: в скачанном архиве не найдена папка src/just_photo_copier." "Error: downloaded archive does not contain src/just_photo_copier.")" >&2
+        return 1
+    fi
+
+    (
+        cd "${src_root}"
+        for item in ./*; do
+            local base
+            base="$(basename "${item}")"
+            case "${base}" in
+                .git|.venv|.pytest_cache|.mypy_cache|.ruff_cache|.idea|.vscode|.DS_Store|__pycache__)
+                    continue
+                    ;;
+            esac
+            cp -a "${item}" "${ROOT_DIR}/"
+        done
+    )
+    chmod +x "${ROOT_DIR}/install.sh" "${ROOT_DIR}/run.sh" "${ROOT_DIR}/uninstall.sh" 2>/dev/null || true
+    [[ -f "${ROOT_DIR}/just-photo-copier.desktop" ]] && chmod +x "${ROOT_DIR}/just-photo-copier.desktop" 2>/dev/null || true
+    rm -rf "${work_dir}"
+    echo "$(msg_ru_en "Файлы Just Photo Copier (${tag}) загружены и распакованы. Перезапуск установщика..." "Downloaded and extracted Just Photo Copier (${tag}). Restarting installer...")"
+    return 0
+}
+
+bootstrap_web_install() {
+    if ! has_missing_app_files; then
+        return 0
+    fi
+
+    echo "$(msg_ru_en "В текущей папке отсутствуют необходимые локальные файлы Just Photo Copier." "Required local Just Photo Copier files were not found in the current directory.")"
+
+    local prompt_msg cancel_msg press_msg
+    prompt_msg="$(msg_ru_en "Скачать архив последней версии с GitHub, распаковать в текущую папку и продолжить установку? [Y/n] " "Download the latest release archive from GitHub, extract into the current folder, and continue installation? [Y/n] ")"
+    cancel_msg="$(msg_ru_en "Веб-установка отменена." "Web installation cancelled.")"
+    press_msg="$(msg_ru_en "Нажмите любую клавишу для завершения..." "Press any key to exit...")"
+
+    local approved=false
+    if [[ "${AUTO_YES}" == true ]]; then
+        approved=true
+    elif [[ -t 0 ]]; then
+        local reply=""
+        read -r -p "${prompt_msg}" reply || reply="n"
+        if [[ -z "${reply}" || "${reply}" =~ ^([Yy]|[Yy][Ee][Ss]|[Дд]|[Дд][Аа])$ ]]; then
+            approved=true
+        fi
+    else
+        local reply=""
+        if read -r reply; then
+            if [[ -z "${reply}" || "${reply}" =~ ^([Yy]|[Yy][Ee][Ss]|[Дд]|[Дд][Аа])$ ]]; then
+                approved=true
+            fi
+        fi
+    fi
+
+    if [[ "${approved}" != true ]]; then
+        echo
+        echo "${cancel_msg}"
+        if [[ -t 0 ]]; then
+            read -r -n 1 -s -p "${press_msg}" _ || true
+            echo
+        else
+            echo "${press_msg}"
+            read -r -n 1 _ || true
+        fi
+        exit 0
+    fi
+
+    if command -v python3 >/dev/null 2>&1; then
+        python3 - "${ROOT_DIR}" <<'PY'
+import json
+import os
+import re
+import shutil
+import stat
+import sys
+import tempfile
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve()
+repo_slug = "KozlovEvgeny/just-photo-copier"
+api_override = os.environ.get("JPC_UPDATE_API_URL", "").strip()
+is_ru = any(
+    os.environ.get(k, "").strip().lower().startswith("ru")
+    for k in ("LC_ALL", "LC_MESSAGES", "LANG")
+)
+msg = lambda ru, en: ru if is_ru else en
+
+preserved_top = {
+    ".git",
+    ".venv",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".idea",
+    ".vscode",
+    ".DS_Store",
+    "__pycache__",
+}
+exec_names = {"run.sh", "install.sh", "uninstall.sh", "just-photo-copier.desktop"}
+
+def parse_ver(raw: str):
+    m = re.match(r"^[vV]?(\d+(?:\.\d+)*)", (raw or "").strip())
+    return tuple(int(p) for p in m.group(1).split(".")) if m else None
+
+def pad_ver(v, width):
+    return v + (0,) * (width - len(v))
+
+tag = None
+zip_urls = []
+
+api_url = api_override or f"https://api.github.com/repos/{repo_slug}/releases?per_page=20"
+try:
+    req = urllib.request.Request(
+        api_url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "Just-Photo-Copier-Installer/1.0",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=10.0) as resp:
+        items = json.loads(resp.read().decode("utf-8", errors="replace"))
+    if isinstance(items, dict):
+        items = [items]
+    cands = []
+    if isinstance(items, list):
+        for entry in items:
+            if not isinstance(entry, dict) or entry.get("draft") or entry.get("prerelease"):
+                continue
+            t = str(entry.get("tag_name") or "").strip()
+            pv = parse_ver(t)
+            if pv is None:
+                continue
+            zb = str(entry.get("zipball_url") or "").strip()
+            cands.append((pv, t, zb))
+    if cands:
+        max_len = max(len(c[0]) for c in cands)
+        cands.sort(key=lambda c: pad_ver(c[0], max_len), reverse=True)
+        _, tag, zb = cands[0]
+        if zb.startswith(("http://127.0.0.1", "http://localhost")):
+            zip_urls.append(zb)
+        zip_urls.append(f"https://github.com/{repo_slug}/archive/refs/tags/{urllib.parse.quote(tag, safe='')}.zip")
+        if zb and zb not in zip_urls:
+            zip_urls.append(zb)
+except Exception:
+    pass
+
+if not zip_urls and not api_override:
+    try:
+        req = urllib.request.Request(
+            f"https://github.com/{repo_slug}/releases.atom",
+            headers={"User-Agent": "Just-Photo-Copier-Installer/1.0"},
+        )
+        with urllib.request.urlopen(req, timeout=10.0) as resp:
+            tree = ET.fromstring(resp.read())
+        atom_ns = "{http://www.w3.org/2005/Atom}"
+        cands = []
+        for entry in tree.findall(f"{atom_ns}entry"):
+            link_el = entry.find(f"{atom_ns}link")
+            href = (link_el.attrib.get("href") or "") if link_el is not None else ""
+            m = re.search(r"/releases/tag/([^/?#]+)", href)
+            if not m:
+                continue
+            t = urllib.parse.unquote(m.group(1))
+            pv = parse_ver(t)
+            if pv is not None:
+                cands.append((pv, t))
+        if cands:
+            max_len = max(len(c[0]) for c in cands)
+            cands.sort(key=lambda c: pad_ver(c[0], max_len), reverse=True)
+            _, tag = cands[0]
+            zip_urls.append(f"https://github.com/{repo_slug}/archive/refs/tags/{urllib.parse.quote(tag, safe='')}.zip")
+    except Exception:
+        pass
+
+if not zip_urls:
+    if api_override:
+        print(msg("Ошибка: не удалось получить информацию о релизе с сервера.", "Error: failed to fetch release metadata from server."), file=sys.stderr)
+        raise SystemExit(1)
+    tag = "main"
+    zip_urls.append(f"https://github.com/{repo_slug}/archive/refs/heads/main.zip")
+
+staging = Path(tempfile.mkdtemp(prefix="jpc-webinstall-"))
+try:
+    zip_path = staging / "release.zip"
+    extract_dir = staging / "extracted"
+    print(msg(f"Скачивание Just Photo Copier ({tag})...", f"Downloading Just Photo Copier ({tag})..."))
+    last_err = None
+    for zurl in zip_urls:
+        try:
+            req = urllib.request.Request(zurl, headers={"User-Agent": "Just-Photo-Copier-Installer/1.0"})
+            with urllib.request.urlopen(req, timeout=180.0) as resp, zip_path.open("wb") as out_fh:
+                shutil.copyfileobj(resp, out_fh)
+            last_err = None
+            break
+        except Exception as exc:
+            last_err = exc
+    if last_err is not None:
+        raise last_err
+
+    extract_dir.mkdir(parents=True, exist_ok=True)
+    extract_resolved = extract_dir.resolve()
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for info in zf.infolist():
+            raw_name = info.filename.replace("\\", "/")
+            if not raw_name or raw_name.startswith("/"):
+                raise ValueError(f"Unsafe archive entry path: {info.filename}")
+            parts = [p for p in raw_name.split("/") if p]
+            if any(p == ".." for p in parts) or (parts and ":" in parts[0]):
+                raise ValueError(f"Unsafe archive entry path: {info.filename}")
+            target = (extract_resolved / Path(*parts)).resolve() if parts else extract_resolved
+            if target != extract_resolved and extract_resolved not in target.parents:
+                raise ValueError(f"Archive path escapes staging root: {info.filename}")
+        zf.extractall(extract_resolved)
+
+    src_root = None
+    if (extract_resolved / "src" / "just_photo_copier" / "__init__.py").is_file():
+        src_root = extract_resolved
+    else:
+        for sub in extract_resolved.iterdir():
+            if sub.is_dir() and (sub / "src" / "just_photo_copier" / "__init__.py").is_file():
+                src_root = sub
+                break
+    if src_root is None:
+        raise RuntimeError(msg("В скачанном архиве не найдена папка src/just_photo_copier.", "Downloaded archive does not contain src/just_photo_copier."))
+
+    for dirpath, dirnames, filenames in os.walk(src_root):
+        cur_dir = Path(dirpath)
+        rel_dir = cur_dir.relative_to(src_root)
+        dirnames[:] = [d for d in dirnames if d not in preserved_top]
+        for fname in filenames:
+            if fname in preserved_top:
+                continue
+            src_file = cur_dir / fname
+            dst_file = root / rel_dir / fname
+            dst_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp_file = dst_file.with_name(f".{dst_file.name}.upd_tmp")
+            shutil.copy2(src_file, tmp_file)
+            if os.name == "posix" and fname in exec_names:
+                tmp_file.chmod(tmp_file.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+            os.replace(tmp_file, dst_file)
+
+    print(msg(f"Файлы Just Photo Copier ({tag}) загружены и распакованы. Перезапуск установщика...", f"Downloaded and extracted Just Photo Copier ({tag}). Restarting installer..."))
+except Exception as exc:
+    print(msg(f"Ошибка веб-установки: {exc}", f"Web installation failed: {exc}"), file=sys.stderr)
+    raise SystemExit(1)
+finally:
+    shutil.rmtree(staging, ignore_errors=True)
+PY
+    else
+        bootstrap_web_install_shell_fallback
+    fi
+
+    relaunch_updated_installer
+}
+
 check_and_offer_update() {
     if [[ "${SKIP_UPDATE_CHECK}" == true || "${UPDATE_CHECKED}" == true ]]; then
         return 0
@@ -522,17 +889,14 @@ check_and_offer_update() {
     local rc=0
     PYTHONPATH="${ROOT_DIR}/src${PYTHONPATH:+:${PYTHONPATH}}" python3 "${py_args[@]}" || rc=$?
     if [[ "${rc}" -eq 10 ]]; then
-        if [[ "${#ORIG_ARGS[@]}" -gt 0 ]]; then
-            exec bash "${ROOT_DIR}/install.sh" "${ORIG_ARGS[@]}" --skip-update-check --skip-location-confirm
-        else
-            exec bash "${ROOT_DIR}/install.sh" --skip-update-check --skip-location-confirm
-        fi
+        relaunch_updated_installer
     fi
     return 0
 }
 
 main() {
     confirm_install_location
+    bootstrap_web_install
     check_and_offer_update
 
     if [[ "${SKIP_DEPS}" != true ]]; then

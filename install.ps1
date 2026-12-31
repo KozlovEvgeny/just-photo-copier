@@ -681,6 +681,59 @@ function Install-AppReleaseUpdate([hashtable]$Release, [string]$AppRoot) {
     }
 }
 
+function Test-MissingAppFiles([string]$AppRoot) {
+    $required = @(
+        (Join-Path $AppRoot "src\just_photo_copier\__init__.py"),
+        (Join-Path $AppRoot "src\just_photo_copier\ui\camera-photo.png"),
+        (Join-Path $AppRoot "run.bat")
+    )
+    foreach ($p in $required) {
+        if (-not (Test-Path $p)) { return $true }
+    }
+    return $false
+}
+
+function Invoke-WebBootstrapIfMissing([string]$AppRoot) {
+    if (-not (Test-MissingAppFiles $AppRoot)) { return }
+
+    Write-Host (Select-Msg "В текущей папке отсутствуют необходимые локальные файлы Just Photo Copier." "Required local Just Photo Copier files were not found in the current directory.")
+    if (-not (Confirm-OptionalAction (Select-Msg "Скачать архив последней версии с GitHub, распаковать в текущую папку и продолжить установку?" "Download the latest release archive from GitHub, extract into the current folder, and continue installation?"))) {
+        Write-Host ""
+        Write-Host (Select-Msg "Веб-установка отменена." "Web installation cancelled.")
+        if ([Environment]::UserInteractive) {
+            Write-Host (Select-Msg "Нажмите любую клавишу для завершения..." "Press any key to exit...") -NoNewline
+            try {
+                $null = [System.Console]::ReadKey($true)
+                Write-Host ""
+            } catch {
+                try { $null = Read-Host } catch {}
+            }
+        }
+        exit 0
+    }
+
+    $latest = Get-LatestAppRelease "0.0.0"
+    if (-not $latest) {
+        if ($env:JPC_UPDATE_API_URL) {
+            throw (Select-Msg "Не удалось получить информацию о последнем релизе." "Failed to fetch latest release metadata.")
+        }
+        $latest = @{
+            Tag     = "main"
+            Version = "0.0.0"
+            HtmlUrl = "https://github.com/KozlovEvgeny/just-photo-copier/releases"
+            ZipUrl  = "https://github.com/KozlovEvgeny/just-photo-copier/archive/refs/heads/main.zip"
+        }
+    }
+
+    Install-AppReleaseUpdate -Release $latest -AppRoot $AppRoot
+    Write-Host (Select-Msg "Файлы Just Photo Copier ($($latest.Tag)) загружены и распакованы. Перезапуск установщика..." "Downloaded and extracted Just Photo Copier ($($latest.Tag)). Restarting installer...")
+    $relaunchArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $AppRoot "install.ps1"), "-SkipUpdateCheck", "-SkipLocationConfirm")
+    if ($Yes) { $relaunchArgs += "-Yes" }
+    if ($SkipDeps) { $relaunchArgs += "-SkipDeps" }
+    & powershell.exe @relaunchArgs
+    exit $LASTEXITCODE
+}
+
 function Invoke-InstallerUpdateCheck([string]$AppRoot) {
     if ($SkipUpdateCheck -or $env:JPC_SKIP_UPDATE_CHECK -eq "1") { return }
     $localVer = Get-LocalAppVersion $AppRoot
@@ -722,6 +775,7 @@ function Invoke-InstallerUpdateCheck([string]$AppRoot) {
 
 Confirm-InstallLocation -AppRoot $RootDir
 Refresh-EnvPath
+Invoke-WebBootstrapIfMissing -AppRoot $RootDir
 Invoke-InstallerUpdateCheck -AppRoot $RootDir
 
 if (-not $SkipDeps) {

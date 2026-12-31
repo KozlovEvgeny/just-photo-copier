@@ -64,6 +64,22 @@ run.bat
 
 ## Automated Setup & Desktop Integration
 
+### Clean Web Installation (Single Script)
+
+You can install Just Photo Copier without manually downloading or cloning the repository — just download the single installer script into your desired target folder and run it:
+
+- **Linux / macOS**:
+  ```bash
+  mkdir -p ~/Apps/just-photo-copier && cd ~/Apps/just-photo-copier
+  curl -fsSLO https://raw.githubusercontent.com/KozlovEvgeny/just-photo-copier/main/install.sh
+  chmod +x install.sh && ./install.sh
+  ```
+- **Windows**: Download [`install.bat`](https://raw.githubusercontent.com/KozlovEvgeny/just-photo-copier/main/install.bat) into your desired folder and double-click it (no Git or Python required beforehand).
+
+The installer confirms the target folder, notifies you that local program files are missing, asks permission to download the latest GitHub release archive, extracts it into the current folder, and automatically restarts the updated installer to finish setup.
+
+### Local / Full Archive Setup
+
 Run the installer script for your OS to verify/install the minimum required dependencies (`Python 3.11+`, `Tkinter`, `ExifTool`, and `Pillow>=10.0` via `.venv` if needed) and register desktop integration. At startup, the installer confirms registering the app to run from its current directory (showing the exact path and exiting cleanly on decline so you can move the folder first, automatically localized in Russian/English based on OS locale), then when online checks GitHub Releases, notifies you if a newer version exists, and asks whether to download and install the latest release right away (preserving `.venv`, blocking overwrite of dirty `.git` checkouts, and automatically restarting the updated installer):
 
 - **Linux**: `./install.sh` (updates `Exec=`/`Icon=` in `just-photo-copier.desktop` and registers it in `$HOME/.local/share/applications/` with `MimeType=x-content/image-dcf`).

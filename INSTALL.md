@@ -24,7 +24,31 @@ Just Photo Copier relies on system-installed **Python** and **ExifTool** — mak
 
 ---
 
-## 2. Quick Automated Installation (Recommended)
+## 2. Clean Web Installation (Single Script — Recommended)
+
+You do **not** need `git` or a manually downloaded source archive. Place only the installer script in the folder where you want Just Photo Copier to live, and run it:
+
+### Linux / macOS
+```bash
+mkdir -p ~/Apps/just-photo-copier && cd ~/Apps/just-photo-copier
+curl -fsSLO https://raw.githubusercontent.com/KozlovEvgeny/just-photo-copier/main/install.sh
+chmod +x install.sh
+./install.sh        # or ./install.sh --yes
+```
+
+### Windows
+1. Create your desired folder (for example `C:\Apps\just-photo-copier`).
+2. Download [`install.bat`](https://raw.githubusercontent.com/KozlovEvgeny/just-photo-copier/main/install.bat) into that folder and double-click it (works on a fresh Windows PC without Git or Python).
+
+How web installation works on all systems:
+1. Confirms that Just Photo Copier will be registered from the current folder (on decline, reminds you to move the file to your preferred location and exits cleanly).
+2. Detects that local program files are missing, notifies you, and asks permission to download the latest GitHub release archive.
+3. Downloads and safely extracts the latest release into the current folder (with zip-slip checks and automatic cleanup of temporary files), then restarts the freshly extracted installer to configure dependencies and desktop shortcuts.
+4. All installer and uninstaller prompts automatically switch between Russian and English based on your OS locale.
+
+---
+
+## 3. Installation from Git Clone or Downloaded Archive
 
 ### Linux
 ```bash
@@ -75,7 +99,7 @@ What `install.ps1` / `install.bat` does on Windows:
 
 ---
 
-## 3. Manual System Packages (Optional Reference)
+## 4. Manual System Packages (Optional Reference)
 
 - **Ubuntu / Debian / Mint**: `sudo apt install -y git python3 python3-venv python3-tk libimage-exiftool-perl udisks2 gphoto2 ffmpegthumbnailer`
 - **Fedora**: `sudo dnf install -y git python3 python3-tkinter perl-Image-ExifTool udisks2 gphoto2 ffmpegthumbnailer`
@@ -85,7 +109,7 @@ What `install.ps1` / `install.bat` does on Windows:
 
 ---
 
-## 4. Launch & Uninstall
+## 5. Launch & Uninstall
 
 ### Launch
 - **Linux / macOS**: `./run.sh` (or open from your app launcher / `~/Applications/Just Photo Copier.app`)
@@ -104,7 +128,7 @@ What `install.ps1` / `install.bat` does on Windows:
 
 ---
 
-## 5. Configuration & Data Locations
+## 6. Configuration & Data Locations
 
 User config (`config.json`), import history (`history.db`), and cached thumbnails are stored in OS-standard directories:
 
@@ -116,7 +140,7 @@ New installations default to **English (`en`)**; you can switch between **Englis
 
 ---
 
-## 6. Verify Installation (Optional)
+## 7. Verify Installation (Optional)
 
 ```bash
 pip install pytest

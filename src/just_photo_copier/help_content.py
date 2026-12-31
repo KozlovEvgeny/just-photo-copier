@@ -138,7 +138,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "or Check for updates (top-right of About) to check GitHub Releases manually, or keep Check for updates on startup enabled below it (enabled by default). When a newer release exists, "
                 "a changelog window displays release history with Update Now (downloads and installs the release archive automatically "
                 "while preserving settings, import history, thumbnail cache, and .venv, and blocks overwriting dirty Git checkouts) "
-                "plus a button to open the GitHub Releases page. The OS installers (install.sh / install.ps1 / install.bat) confirm the current installation directory at startup, adapt their prompts to your OS locale (Russian/English), and check for newer releases when online to download and install the latest version automatically.\n"
+                "plus a button to open the GitHub Releases page. The OS installers (install.sh / install.ps1 / install.bat) confirm the current installation directory at startup, support single-file clean web installation when local program files are missing, adapt their prompts (along with the uninstallers) to your OS locale (Russian/English), and check for newer releases when online to download and install the latest version automatically.\n"
                 "• Open destination folder: click Open destination folder under Destination Folder on the left to open the destination directory in your file manager."
             ),
         ),
@@ -252,7 +252,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Mises à jour & historique : cliquez sur « Historique des versions » pour consulter les notes jusqu’à la version actuelle, "
                 "ou sur « Vérifier les mises à jour » (à droite dans À propos) et laissez l’option « Vérifier les mises à jour au démarrage » activée juste en dessous (activée par défaut). Lorsqu’une nouvelle "
                 "version est disponible, la fenêtre d’historique permet d’installer automatiquement la mise à jour via « Mettre à jour maintenant » "
-                "(en préservant paramètres, historique, cache et .venv, avec protection contre l’écrasement d’un dépôt Git modifié) ou d’ouvrir GitHub. Les installateurs (install.sh / install.ps1 / install.bat) confirment d’abord le dossier d’installation actuel, puis vérifient les nouvelles versions en ligne et proposent de télécharger et installer la dernière version automatiquement."
+                "(en préservant paramètres, historique, cache et .venv, avec protection contre l’écrasement d’un dépôt Git modifié) ou d’ouvrir GitHub. Les installateurs (install.sh / install.ps1 / install.bat) confirment d’abord le dossier d’installation actuel, prennent en charge l’installation web autonome depuis un seul script si les fichiers locaux manquent, et vérifient les nouvelles versions en ligne pour télécharger et installer la dernière version automatiquement."
             ),
         ),
     ],
@@ -362,7 +362,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Export / Import / Zurücksetzen: sichert Einstellungen als JSON ohne den Importverlauf zu löschen (Fenstergröße, Position, Ordnerauswahl-Größe, Vollbildstatus und Trennlinienposition werden gespeichert).\n"
                 "• Updates & Versionsverlauf: Klicken Sie auf „Versionsverlauf“, um die Änderungen bis zur aktuellen Version anzuzeigen, "
                 "oder auf „Nach Updates suchen“ (oben rechts unter Über) bzw. lassen Sie „Beim Start nach Updates suchen“ darunter aktiviert (standardmäßig aktiv). Bei einer neueren Version "
-                "lädt „Jetzt aktualisieren“ das Release-Archiv herunter, ersetzt Programmdateien sicher (Einstellungen, Verlauf, Cache, .venv und ungesicherte Git-Änderungen bleiben geschützt) und bietet den Neustart an. Die Installationsskripte (install.sh / install.ps1 / install.bat) bestätigen zunächst den aktuellen Installationsordner und prüfen online auf neuere Versionen, um direkt die neueste Version herunterzuladen und zu installieren."
+                "lädt „Jetzt aktualisieren“ das Release-Archiv herunter, ersetzt Programmdateien sicher (Einstellungen, Verlauf, Cache, .venv und ungesicherte Git-Änderungen bleiben geschützt) und bietet den Neustart an. Die Installationsskripte (install.sh / install.ps1 / install.bat) bestätigen zunächst den aktuellen Installationsordner, unterstützen eine saubere Web-Installation per Einzelskript bei fehlenden lokalen Dateien und prüfen online auf neuere Versionen."
             ),
         ),
     ],
@@ -469,7 +469,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "• Esporta / Importa / Ripristina impostazioni: gestisce il file JSON senza cancellare la cronologia SQLite (dimensioni e posizione delle finestre e del selettore cartelle, stato ingrandito e posizione del divisore vengono memorizzati).\n"
                 "• Aggiornamenti & cronologia: fai clic su «Cronologia versioni» per consultare le novità fino alla versione attuale, "
                 "oppure su «Verifica aggiornamenti» (in alto a destra in Informazioni) o mantieni attiva l’opzione «Verifica aggiornamenti all’avvio» subito sotto (attiva per impostazione predefinita). "
-                "Con «Aggiorna ora» l’app scarica e installa l’archivio della nuova release preservando configurazione, cronologia, cache, .venv e modifiche Git locali, poi propone il riavvio. Gli script di installazione (install.sh / install.ps1 / install.bat) chiedono prima conferma della cartella corrente e verificano online se esiste una versione più recente per scaricarla e installarla subito."
+                "Con «Aggiorna ora» l’app scarica e installa l’archivio della nuova release preservando configurazione, cronologia, cache, .venv e modifiche Git locali, poi propone il riavvio. Gli script di installazione (install.sh / install.ps1 / install.bat) chiedono prima conferma della cartella corrente, supportano l’installazione web da singolo script se mancano i file locali e verificano online se esiste una versione più recente."
             ),
         ),
     ],
@@ -577,7 +577,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "base de datos de archivos ya importados (el tamaño y posición de las ventanas y del selector de carpetas, el estado maximizado y la posición del divisor también se recuerdan).\n"
                 "• Actualizaciones e historial: haz clic en «Historial de versiones» para ver los cambios hasta la versión actual, "
                 "o en «Buscar actualizaciones» (arriba a la derecha en Acerca de) o mantén activa la opción «Buscar actualizaciones al iniciar» debajo (activada por defecto). Si hay una versión nueva, "
-                "«Actualizar ahora» descarga e instala el archivo de la versión manteniendo ajustes, historial, caché, .venv y cambios Git sin confirmar, y ofrece reiniciar la aplicación. Los instaladores (install.sh / install.ps1 / install.bat) confirman primero la carpeta actual de instalación y comprueban en línea si hay una versión más reciente para descargarla e instalarla al instante."
+                "«Actualizar ahora» descarga e instala el archivo de la versión manteniendo ajustes, historial, caché, .venv y cambios Git sin confirmar, y ofrece reiniciar la aplicación. Los instaladores (install.sh / install.ps1 / install.bat) confirman primero la carpeta actual de instalación, admiten instalación web limpia desde un solo script si faltan archivos locales y comprueban en línea si hay una versión más reciente."
             ),
         ),
     ],
@@ -699,7 +699,7 @@ _HELP_CONTENT: dict[str, list[HelpSection]] = {
                 "кнопка «Проверить обновления» справа проверяет новые релизы на GitHub вручную, "
                 "а чекбокс «Проверять обновления при запуске» под ней (включён по умолчанию) запускает проверку при старте. "
                 "При наличии обновления в окне с историей изменений доступна кнопка «Обновить сейчас» (скачивает архив релиза без Git, "
-                "сохраняет настройки, историю импорта, кэш, .venv и защищает от перезаписи незакоммиченные правки в Git) и кнопка перехода на страницу релизов. Скрипты установки (install.sh / install.ps1 / install.bat) в начале запрашивают подтверждение текущего расположения папки, автоматически выводят сообщения на русском или английском языке ОС, а при наличии интернета проверяют новые версии и предлагают сразу скачать и установить последний релиз.\n"
+                "сохраняет настройки, историю импорта, кэш, .venv и защищает от перезаписи незакоммиченные правки в Git) и кнопка перехода на страницу релизов. Скрипты установки (install.sh / install.ps1 / install.bat) в начале запрашивают подтверждение текущего расположения папки, поддерживают чистую веб-установку одним файлом (при отсутствии локальных файлов скачивают и распаковывают последний релиз с GitHub), автоматически выводят сообщения установки и удаления на русском или английском языке ОС, а при наличии интернета проверяют и предлагают сразу установить новую версию.\n"
                 "• Открыть папку назначения: кнопка под выбором папки назначения слева сразу открывает папку назначения в проводнике."
             ),
         ),

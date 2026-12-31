@@ -19,6 +19,10 @@ def _prepare_temp_app(tmp_path: Path) -> tuple[Path, Path]:
     for fname in ("install.sh", "uninstall.sh", "run.sh", "just-photo-copier.desktop"):
         shutil.copy2(REPO_ROOT / fname, app_dir / fname)
     shutil.copy2(
+        REPO_ROOT / "src" / "just_photo_copier" / "__init__.py",
+        app_dir / "src" / "just_photo_copier" / "__init__.py",
+    )
+    shutil.copy2(
         REPO_ROOT / "src" / "just_photo_copier" / "ui" / "camera-photo.png",
         ui_dir / "camera-photo.png",
     )
@@ -228,6 +232,27 @@ def test_install_ps1_checks_updates_prompts_and_restarts() -> None:
     assert "Move the files to your desired location and run the installer from there." in ps1
     assert "[System.Console]::ReadKey($true)" in ps1
     assert "Confirm-InstallLocation -AppRoot $RootDir" in ps1
+    assert "function Invoke-WebBootstrapIfMissing" in ps1
+    assert "Invoke-WebBootstrapIfMissing -AppRoot $RootDir" in ps1
+
+    # install.bat standalone web bootstrap (no BOM for cmd.exe, parenthesized block, UTF-8 PS payload)
+    bat_raw = (REPO_ROOT / "install.bat").read_bytes()
+    assert not bat_raw.startswith(b"\xef\xbb\xbf")
+    bat = bat_raw.decode("utf-8")
+    assert "#===POWERSHELL_BOOTSTRAP===" in bat
+    assert "ReadAllText($env:JPC_BAT,[System.Text.Encoding]::UTF8)" in bat
+    assert "Переместите файлы в желаемое расположение и запустите установку оттуда." in bat
+    assert "Скачать архив последней версии с GitHub" in bat
+    assert "Unsafe archive entry path" in bat
+    assert "-SkipUpdateCheck -SkipLocationConfirm" in bat
+
+    # uninstall.ps1 UTF-8 BOM + RU/EN localization
+    uninst_ps1_raw = (REPO_ROOT / "uninstall.ps1").read_bytes()
+    assert uninst_ps1_raw.startswith(b"\xef\xbb\xbf")
+    uninst_ps1 = uninst_ps1_raw.decode("utf-8-sig")
+    assert "function Test-RuLocale" in uninst_ps1
+    assert "Удалён ярлык:" in uninst_ps1
+    assert "Removed shortcut:" in uninst_ps1
 
 
 def test_install_sh_checks_updates_prompts_and_restarts_updated_installer(tmp_path: Path) -> None:
@@ -421,6 +446,58 @@ def test_install_sh_checks_updates_prompts_and_restarts_updated_installer(tmp_pa
         )
         assert "uncommitted changes" in res_git.stdout
         assert '0.1.0' in (app_git / "src" / "just_photo_copier" / "__init__.py").read_text(encoding="utf-8")
+
+        # 6) Standalone web install with ONLY install.sh present (RU decline + RU accept + relaunch)
+        web_decline_dir = tmp_path / "web_decline"
+        web_decline_dir.mkdir()
+        shutil.copy2(REPO_ROOT / "install.sh", web_decline_dir / "install.sh")
+        res_web_dec = subprocess.run(
+            ["bash", str(web_decline_dir / "install.sh"), "--skip-deps"],
+            env={**ru_env, "HOME": str(tmp_path / "home_web_dec")},
+            input="д\nн\nx",
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert "отсутствуют необходимые локальные файлы" in res_web_dec.stdout
+        assert "Веб-установка отменена." in res_web_dec.stdout
+        assert not (web_decline_dir / "src" / "just_photo_copier" / "__init__.py").exists()
+
+        web_accept_dir = tmp_path / "web_accept"
+        web_accept_dir.mkdir()
+        shutil.copy2(REPO_ROOT / "install.sh", web_accept_dir / "install.sh")
+        res_web_acc = subprocess.run(
+            ["bash", str(web_accept_dir / "install.sh"), "--skip-deps"],
+            env={**ru_env, "HOME": str(tmp_path / "home_web_acc")},
+            input="д\nд\n",
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert "Скачивание Just Photo Copier (v99.0.0)" in res_web_acc.stdout
+        assert "UPDATED_INSTALLER_RAN:99.0.0:--skip-deps --skip-update-check --skip-location-confirm" in res_web_acc.stdout
+        assert '99.0.0' in (web_accept_dir / "src" / "just_photo_copier" / "__init__.py").read_text(encoding="utf-8")
+
+        # 7) uninstall.sh localization (RU + EN)
+        uninst_home = tmp_path / "home_uninst"
+        res_uninst_ru = subprocess.run(
+            ["bash", str(REPO_ROOT / "uninstall.sh")],
+            env={**ru_env, "HOME": str(uninst_home)},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert "Ярлык приложения не найден" in res_uninst_ru.stdout
+        assert "настройки и история импорта сохранены" in res_uninst_ru.stdout
+        res_uninst_en = subprocess.run(
+            ["bash", str(REPO_ROOT / "uninstall.sh")],
+            env={**en_env, "HOME": str(uninst_home)},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert "Desktop entry not found" in res_uninst_en.stdout
+        assert "settings and import history were preserved" in res_uninst_en.stdout
     finally:
         server.shutdown()
         server.server_close()
