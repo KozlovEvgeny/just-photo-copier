@@ -216,8 +216,18 @@ def test_install_ps1_checks_updates_prompts_and_restarts() -> None:
     assert "function Invoke-InstallerUpdateCheck" in ps1
     assert "Download and install the latest version" in ps1
     assert '"-SkipUpdateCheck"' in ps1
+    assert '"-SkipLocationConfirm"' in ps1
     assert "& powershell.exe @relaunchArgs" in ps1
     assert "Remove-Item -Recurse -Force $updWork" in ps1
+
+    # Location confirmation prompt (EN + RU), ReadKey exit, and UTF-8 BOM for PowerShell 5.1
+    assert (REPO_ROOT / "install.ps1").read_bytes().startswith(b"\xef\xbb\xbf")
+    assert "[switch]$SkipLocationConfirm" in ps1
+    assert "function Confirm-InstallLocation" in ps1
+    assert "Переместите файлы в желаемое расположение и запустите установку оттуда." in ps1
+    assert "Move the files to your desired location and run the installer from there." in ps1
+    assert "[System.Console]::ReadKey($true)" in ps1
+    assert "Confirm-InstallLocation -AppRoot $RootDir" in ps1
 
 
 def test_install_sh_checks_updates_prompts_and_restarts_updated_installer(tmp_path: Path) -> None:
@@ -308,22 +318,26 @@ def test_install_sh_checks_updates_prompts_and_restarts_updated_installer(tmp_pa
     try:
         api_url = f"http://127.0.0.1:{port}/releases"
 
-        # 1) User declines ('n') -> notifies about v99.0.0, keeps local 0.1.0, completes install
+        # 1) User declines update ('n') in English locale -> notifies about v99.0.0, keeps local 0.1.0, completes install
+        en_env = {**os.environ, "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "JPC_UPDATE_API_URL": api_url}
+        ru_env = {**os.environ, "LANG": "ru_RU.UTF-8", "LC_ALL": "ru_RU.UTF-8", "JPC_UPDATE_API_URL": api_url}
+
         app_decline = _build_full_temp_app(tmp_path / "decline")
         home_decline = tmp_path / "home_decline"
         res_decline = subprocess.run(
             ["bash", str(app_decline / "install.sh"), "--skip-deps"],
-            env={**os.environ, "HOME": str(home_decline), "JPC_UPDATE_API_URL": api_url},
-            input="n\n",
+            env={**en_env, "HOME": str(home_decline)},
+            input="y\nn\n",
             capture_output=True,
             text=True,
             check=True,
         )
+        assert str(app_decline) in res_decline.stdout
         assert "v99.0.0" in res_decline.stdout
         assert "Continuing installation of current version (0.1.0)" in res_decline.stdout
         assert '0.1.0' in (app_decline / "src" / "just_photo_copier" / "__init__.py").read_text(encoding="utf-8")
 
-        # 2) User accepts ('y') -> downloads ZIP, updates files, preserves .venv, restarts updated install.sh
+        # 2) User accepts update ('д' in Russian locale) -> downloads ZIP, updates files, preserves .venv, restarts updated install.sh
         app_accept = _build_full_temp_app(tmp_path / "accept")
         venv_sentinel = app_accept / ".venv" / "keep.txt"
         venv_sentinel.parent.mkdir(parents=True)
@@ -331,16 +345,46 @@ def test_install_sh_checks_updates_prompts_and_restarts_updated_installer(tmp_pa
         home_accept = tmp_path / "home_accept"
         res_accept = subprocess.run(
             ["bash", str(app_accept / "install.sh"), "--skip-deps"],
-            env={**os.environ, "HOME": str(home_accept), "JPC_UPDATE_API_URL": api_url},
-            input="y\n",
+            env={**ru_env, "HOME": str(home_accept)},
+            input="д\nд\n",
             capture_output=True,
             text=True,
             check=True,
         )
-        assert "Updated Just Photo Copier to v99.0.0" in res_accept.stdout
-        assert "UPDATED_INSTALLER_RAN:99.0.0:--skip-deps --skip-update-check" in res_accept.stdout
+        assert "Доступна новая версия Just Photo Copier: v99.0.0" in res_accept.stdout
+        assert "Just Photo Copier обновлён до v99.0.0" in res_accept.stdout
+        assert "UPDATED_INSTALLER_RAN:99.0.0:--skip-deps --skip-update-check --skip-location-confirm" in res_accept.stdout
         assert '99.0.0' in (app_accept / "src" / "just_photo_copier" / "__init__.py").read_text(encoding="utf-8")
         assert venv_sentinel.read_text(encoding="utf-8") == "preserved"
+
+        # 2b) User declines install location -> prints move instruction + press-any-key and exits 0 without installing
+        app_loc_decline = _build_full_temp_app(tmp_path / "loc_decline")
+        home_loc_decline = tmp_path / "home_loc_decline"
+        res_loc_ru = subprocess.run(
+            ["bash", str(app_loc_decline / "install.sh"), "--skip-deps", "--skip-update-check"],
+            env={**os.environ, "HOME": str(home_loc_decline), "LANG": "ru_RU.UTF-8", "LC_ALL": "ru_RU.UTF-8"},
+            input="n\nx",
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert str(app_loc_decline) in res_loc_ru.stdout
+        assert "Переместите файлы в желаемое расположение и запустите установку оттуда." in res_loc_ru.stdout
+        assert "Нажмите любую клавишу для завершения..." in res_loc_ru.stdout
+        assert not (home_loc_decline / ".local" / "share" / "applications" / "just-photo-copier.desktop").exists()
+
+        res_loc_en = subprocess.run(
+            ["bash", str(app_loc_decline / "install.sh"), "--skip-deps", "--skip-update-check"],
+            env={**os.environ, "HOME": str(home_loc_decline), "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"},
+            input="n\nx",
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert str(app_loc_decline) in res_loc_en.stdout
+        assert "Move the files to your desired location and run the installer from there." in res_loc_en.stdout
+        assert "Press any key to exit..." in res_loc_en.stdout
+        assert not (home_loc_decline / ".local" / "share" / "applications" / "just-photo-copier.desktop").exists()
 
         # 3) --skip-update-check makes zero HTTP requests
         before_count = len(request_paths)
@@ -358,7 +402,7 @@ def test_install_sh_checks_updates_prompts_and_restarts_updated_installer(tmp_pa
         app_offline = _build_full_temp_app(tmp_path / "offline")
         res_offline = subprocess.run(
             ["bash", str(app_offline / "install.sh"), "--skip-deps"],
-            env={**os.environ, "HOME": str(tmp_path / "home_offline"), "JPC_UPDATE_API_URL": "http://127.0.0.1:1/releases"},
+            env={**en_env, "HOME": str(tmp_path / "home_offline"), "JPC_UPDATE_API_URL": "http://127.0.0.1:1/releases"},
             capture_output=True,
             text=True,
             check=True,
@@ -370,7 +414,7 @@ def test_install_sh_checks_updates_prompts_and_restarts_updated_installer(tmp_pa
         subprocess.run(["git", "init", "-q"], cwd=app_git, check=True)
         res_git = subprocess.run(
             ["bash", str(app_git / "install.sh"), "--skip-deps", "--yes"],
-            env={**os.environ, "HOME": str(tmp_path / "home_git"), "JPC_UPDATE_API_URL": api_url},
+            env={**en_env, "HOME": str(tmp_path / "home_git")},
             capture_output=True,
             text=True,
             check=True,

@@ -2,6 +2,7 @@
     [switch]$Yes,
     [switch]$SkipDeps,
     [switch]$SkipUpdateCheck,
+    [switch]$SkipLocationConfirm,
     [switch]$Help
 )
 
@@ -9,9 +10,10 @@ $ErrorActionPreference = "Stop"
 
 if ($Help) {
     @"
-Usage: .\install.ps1 [-Yes] [-SkipDeps] [-SkipUpdateCheck] [-Help]
+Usage: .\install.ps1 [-Yes] [-SkipDeps] [-SkipUpdateCheck] [-SkipLocationConfirm] [-Help]
 
 Windows installer for Just Photo Copier:
+  - Confirms registering the app to run from its current directory
   - Checks GitHub Releases when online and offers to download & install the latest version
   - Checks/installs minimum required components (latest stable Python 3 with Tkinter from python.org, latest stable ExifTool from exiftool.org, Pillow>=10.0)
   - Deletes temporary downloaded installers and archives after installation
@@ -35,6 +37,22 @@ function Refresh-EnvPath {
     if ($parts.Count -gt 0) {
         $env:Path = ($parts -join ";")
     }
+}
+
+function Test-RuLocale {
+    try {
+        $lang = [System.Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName
+        if ($lang -ieq "ru") { return $true }
+    } catch {}
+    foreach ($v in @($env:LC_ALL, $env:LC_MESSAGES, $env:LANG)) {
+        if ($v -and $v -match '^[Rr][Uu]') { return $true }
+    }
+    return $false
+}
+
+function Select-Msg([string]$Ru, [string]$En) {
+    if (Test-RuLocale) { return $Ru }
+    return $En
 }
 
 function Enable-ModernTls {
@@ -184,7 +202,7 @@ function Install-LatestPython([string]$WorkDir) {
     if (-not $fileName) { $fileName = "python-installer.exe" }
     $installerPath = Join-Path $WorkDir $fileName
 
-    Write-Host "Downloading Python $verLabel ($($info.Url))..."
+    Write-Host (Select-Msg "Скачивание Python $verLabel ($($info.Url))..." "Downloading Python $verLabel ($($info.Url))...")
     Download-InstallerFile -Url $info.Url -OutFile $installerPath
 
     $modeFlag = if ([Environment]::UserInteractive -and -not $Yes) { "/passive" } else { "/quiet" }
@@ -197,7 +215,7 @@ function Install-LatestPython([string]$WorkDir) {
         "Include_pip=1",
         "Include_test=0"
     )
-    Write-Host "Installing Python $verLabel (with Tkinter and PATH enabled)..."
+    Write-Host (Select-Msg "Установка Python $verLabel (с Tkinter и добавлением в PATH)..." "Installing Python $verLabel (with Tkinter and PATH enabled)...")
     $proc = Start-Process -FilePath $installerPath -ArgumentList $args -Wait -PassThru
     if ($proc.ExitCode -ne 0) {
         throw "Python installer exited with code $($proc.ExitCode)."
@@ -211,7 +229,7 @@ function Install-LatestExifTool([string]$WorkDir) {
     $zipPath = Join-Path $WorkDir "exiftool-download.zip"
     $extractDir = Join-Path $WorkDir "exiftool-extract"
 
-    Write-Host "Downloading ExifTool $verLabel ($($info.Url))..."
+    Write-Host (Select-Msg "Скачивание ExifTool $verLabel ($($info.Url))..." "Downloading ExifTool $verLabel ($($info.Url))...")
     # Use a non-browser User-Agent so SourceForge /download redirects straight to the ZIP stream.
     Download-InstallerFile -Url $info.Url -OutFile $zipPath -UserAgent "curl/8.0"
 
@@ -254,7 +272,7 @@ function Install-LatestExifTool([string]$WorkDir) {
     Copy-Item -Path $exeItem.FullName -Destination (Join-Path $targetDir "exiftool.exe") -Force
 
     Add-UserPathEntry $targetDir
-    Write-Host "Installed ExifTool $verLabel to $targetDir"
+    Write-Host (Select-Msg "ExifTool $verLabel установлен в $targetDir" "Installed ExifTool $verLabel to $targetDir")
 }
 
 function Invoke-NativeQuiet([scriptblock]$Block) {
@@ -367,7 +385,7 @@ function Confirm-Action([string]$Prompt, [string]$Hint) {
         $reply = Read-Host "$Prompt [Y/n]"
         return ([string]::IsNullOrWhiteSpace($reply) -or $reply -match '^[YyДд]')
     }
-    Write-Error "Run with -Yes to install automatically, or run manually: $Hint"
+    Write-Error (Select-Msg "Запустите с параметром -Yes для автоматической установки или установите вручную: $Hint" "Run with -Yes to install automatically, or run manually: $Hint")
     return $false
 }
 
@@ -380,6 +398,51 @@ function Test-Pillow([string]$PyCmd) {
         }
     }
     return ($code -eq 0)
+}
+
+function Confirm-InstallLocation([string]$AppRoot) {
+    if ($SkipLocationConfirm) { return }
+
+    if (Test-RuLocale) {
+        $noticeMsg = "Сейчас будет произведена регистрация Just Photo Copier в системе для запуска из текущего расположения:"
+        $promptMsg = "Продолжить установку из этого расположения? [Y/n]"
+        $moveMsg   = "Переместите файлы в желаемое расположение и запустите установку оттуда."
+        $pressMsg  = "Нажмите любую клавишу для завершения..."
+    } else {
+        $noticeMsg = "Just Photo Copier will be registered in the system to run from the current location:"
+        $promptMsg = "Continue installation from this location? [Y/n]"
+        $moveMsg   = "Move the files to your desired location and run the installer from there."
+        $pressMsg  = "Press any key to exit..."
+    }
+
+    Write-Host $noticeMsg
+    Write-Host "  $AppRoot"
+    Write-Host ""
+
+    if ($Yes -or -not [Environment]::UserInteractive) {
+        return
+    }
+
+    $reply = ""
+    try {
+        $reply = Read-Host $promptMsg
+    } catch {
+        $reply = "n"
+    }
+    if ([string]::IsNullOrWhiteSpace($reply) -or $reply.Trim() -match '^([Yy]|[Yy][Ee][Ss]|[Дд]|[Дд][Аа])$') {
+        return
+    }
+
+    Write-Host ""
+    Write-Host $moveMsg
+    Write-Host $pressMsg -NoNewline
+    try {
+        $null = [System.Console]::ReadKey($true)
+        Write-Host ""
+    } catch {
+        try { $null = Read-Host } catch {}
+    }
+    exit 0
 }
 
 function Confirm-OptionalAction([string]$Prompt) {
@@ -528,7 +591,7 @@ function Install-AppReleaseUpdate([hashtable]$Release, [string]$AppRoot) {
         $zipPath = Join-Path $updWork "release.zip"
         $extractDir = Join-Path $updWork "extracted"
 
-        Write-Host "Downloading Just Photo Copier $($Release.Tag)..."
+        Write-Host (Select-Msg "Скачивание Just Photo Copier $($Release.Tag)..." "Downloading Just Photo Copier $($Release.Tag)...")
         Download-InstallerFile -Url $Release.ZipUrl -OutFile $zipPath -UserAgent "Just-Photo-Copier-Installer/1.0"
 
         $fs = [System.IO.File]::OpenRead($zipPath)
@@ -628,35 +691,36 @@ function Invoke-InstallerUpdateCheck([string]$AppRoot) {
     if (-not (Compare-SemVer $latest.Version $localVer)) { return }
 
     if (Test-DirtyGitRepo $AppRoot) {
-        Write-Warning "A newer version ($($latest.Tag)) is available (current: $localVer), but this folder is a Git repository with uncommitted changes. Skipping automatic update."
+        Write-Warning (Select-Msg "Доступна новая версия ($($latest.Tag), текущая: $localVer), но в этой папке есть незакоммиченные изменения Git. Автообновление пропущено." "A newer version ($($latest.Tag)) is available (current: $localVer), but this folder is a Git repository with uncommitted changes. Skipping automatic update.")
         return
     }
 
-    Write-Host "A newer version of Just Photo Copier is available: $($latest.Tag) (current: $localVer)"
+    Write-Host (Select-Msg "Доступна новая версия Just Photo Copier: $($latest.Tag) (текущая: $localVer)" "A newer version of Just Photo Copier is available: $($latest.Tag) (current: $localVer)")
     if ($latest.HtmlUrl) {
-        Write-Host "Release page: $($latest.HtmlUrl)"
+        Write-Host (Select-Msg "Страница релиза: $($latest.HtmlUrl)" "Release page: $($latest.HtmlUrl)")
     }
 
-    if (-not (Confirm-OptionalAction "Download and install the latest version ($($latest.Tag)) now?")) {
-        Write-Host "Continuing installation of current version ($localVer)..."
+    if (-not (Confirm-OptionalAction (Select-Msg "Скачать и установить последнюю версию ($($latest.Tag)) сейчас?" "Download and install the latest version ($($latest.Tag)) now?"))) {
+        Write-Host (Select-Msg "Продолжается установка текущей версии ($localVer)..." "Continuing installation of current version ($localVer)...")
         return
     }
 
     try {
         Install-AppReleaseUpdate -Release $latest -AppRoot $AppRoot
     } catch {
-        Write-Warning "Automatic update to $($latest.Tag) failed ($($_.Exception.Message)). Continuing with current version."
+        Write-Warning (Select-Msg "Не удалось автоматически обновиться до $($latest.Tag) ($($_.Exception.Message)). Продолжается установка текущей версии." "Automatic update to $($latest.Tag) failed ($($_.Exception.Message)). Continuing with current version.")
         return
     }
 
-    Write-Host "Updated Just Photo Copier to $($latest.Tag). Restarting installer..."
-    $relaunchArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $AppRoot "install.ps1"), "-SkipUpdateCheck")
+    Write-Host (Select-Msg "Just Photo Copier обновлён до $($latest.Tag). Перезапуск установщика..." "Updated Just Photo Copier to $($latest.Tag). Restarting installer...")
+    $relaunchArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $AppRoot "install.ps1"), "-SkipUpdateCheck", "-SkipLocationConfirm")
     if ($Yes) { $relaunchArgs += "-Yes" }
     if ($SkipDeps) { $relaunchArgs += "-SkipDeps" }
     & powershell.exe @relaunchArgs
     exit $LASTEXITCODE
 }
 
+Confirm-InstallLocation -AppRoot $RootDir
 Refresh-EnvPath
 Invoke-InstallerUpdateCheck -AppRoot $RootDir
 
@@ -668,8 +732,8 @@ if (-not $SkipDeps) {
         $winget = Get-Command "winget" -ErrorAction SilentlyContinue
 
         if (-not $py) {
-            Write-Host "Missing required component: Python 3.11+ (with Tkinter)."
-            if (Confirm-Action "Download and install the latest stable Python from python.org?" "https://www.python.org/downloads/windows/") {
+            Write-Host (Select-Msg "Отсутствует обязательный компонент: Python 3.11+ (с Tkinter)." "Missing required component: Python 3.11+ (with Tkinter).")
+            if (Confirm-Action (Select-Msg "Скачать и установить последнюю стабильную версию Python с python.org?" "Download and install the latest stable Python from python.org?") "https://www.python.org/downloads/windows/") {
                 New-Item -ItemType Directory -Force -Path $tempWorkDir | Out-Null
                 $downloadedTemp = $true
                 try {
@@ -677,7 +741,7 @@ if (-not $SkipDeps) {
                     $py = Resolve-Python
                 } catch {
                     if ($winget) {
-                        Write-Warning "Direct Python download/install failed ($($_.Exception.Message)). Trying winget..."
+                        Write-Warning (Select-Msg "Прямая загрузка/установка Python не удалась ($($_.Exception.Message)). Пробуем winget..." "Direct Python download/install failed ($($_.Exception.Message)). Trying winget...")
                         Invoke-Native { & winget install -e --id Python.Python.3.13 --accept-source-agreements --accept-package-agreements } | Out-Null
                         Refresh-EnvPath
                         $py = Resolve-Python
@@ -686,15 +750,15 @@ if (-not $SkipDeps) {
                     }
                 }
             }
-            if (-not $py) { throw "Python 3.11+ is required. Install Python from https://www.python.org/downloads/windows/ (check tcl/tk and PATH) and re-run install.bat." }
+            if (-not $py) { throw (Select-Msg "Требуется Python 3.11+. Установите Python с https://www.python.org/downloads/windows/ (отметьте tcl/tk и PATH) и запустите install.bat снова." "Python 3.11+ is required. Install Python from https://www.python.org/downloads/windows/ (check tcl/tk and PATH) and re-run install.bat.") }
         }
 
         $tkCode = Invoke-NativeQuiet {
             if ($py -eq "py -3") { & py -3 -c "import tkinter" } else { & $py -c "import tkinter" }
         }
         if ($tkCode -ne 0) {
-            Write-Host "Tkinter is missing in your current Python installation."
-            if (Confirm-Action "Download and install the latest stable Python (with tcl/tk)?" "https://www.python.org/downloads/windows/") {
+            Write-Host (Select-Msg "В текущей установке Python отсутствует Tkinter." "Tkinter is missing in your current Python installation.")
+            if (Confirm-Action (Select-Msg "Скачать и установить последнюю стабильную версию Python (с tcl/tk)?" "Download and install the latest stable Python (with tcl/tk)?") "https://www.python.org/downloads/windows/") {
                 New-Item -ItemType Directory -Force -Path $tempWorkDir | Out-Null
                 $downloadedTemp = $true
                 Install-LatestPython -WorkDir $tempWorkDir
@@ -704,14 +768,14 @@ if (-not $SkipDeps) {
                 }
             }
             if ($tkCode -ne 0) {
-                throw "Tkinter is missing in your Python installation. Reinstall Python with 'tcl/tk and IDLE' selected."
+                throw (Select-Msg "В вашей установке Python отсутствует Tkinter. Переустановите Python с отмеченным пунктом 'tcl/tk and IDLE'." "Tkinter is missing in your Python installation. Reinstall Python with 'tcl/tk and IDLE' selected.")
             }
         }
 
         $exiftool = Find-ExifTool
         if (-not $exiftool) {
-            Write-Host "Missing recommended/required component: ExifTool."
-            if (Confirm-Action "Download and install the latest stable ExifTool from exiftool.org?" "https://exiftool.org/") {
+            Write-Host (Select-Msg "Отсутствует обязательный/рекомендуемый компонент: ExifTool." "Missing recommended/required component: ExifTool.")
+            if (Confirm-Action (Select-Msg "Скачать и установить последнюю стабильную версию ExifTool с exiftool.org?" "Download and install the latest stable ExifTool from exiftool.org?") "https://exiftool.org/") {
                 New-Item -ItemType Directory -Force -Path $tempWorkDir | Out-Null
                 $downloadedTemp = $true
                 try {
@@ -719,7 +783,7 @@ if (-not $SkipDeps) {
                     $exiftool = Find-ExifTool
                 } catch {
                     if ($winget) {
-                        Write-Warning "Direct ExifTool download/install failed ($($_.Exception.Message)). Trying winget..."
+                        Write-Warning (Select-Msg "Прямая загрузка/установка ExifTool не удалась ($($_.Exception.Message)). Пробуем winget..." "Direct ExifTool download/install failed ($($_.Exception.Message)). Trying winget...")
                         Invoke-Native { & winget install -e --id OliverBetz.ExifTool --accept-source-agreements --accept-package-agreements } | Out-Null
                         Refresh-EnvPath
                         $exiftool = Find-ExifTool
@@ -728,10 +792,10 @@ if (-not $SkipDeps) {
                     }
                 }
             } else {
-                Write-Warning "ExifTool installation skipped. Install ExifTool from https://exiftool.org/ and add it to PATH."
+                Write-Warning (Select-Msg "Установка ExifTool пропущена. Установите ExifTool с https://exiftool.org/ и добавьте в PATH." "ExifTool installation skipped. Install ExifTool from https://exiftool.org/ and add it to PATH.")
             }
         } else {
-            Write-Host "Found ExifTool: $exiftool"
+            Write-Host (Select-Msg "Найден ExifTool: $exiftool" "Found ExifTool: $exiftool")
         }
 
         $venvPy = Join-Path $VenvDir "Scripts\python.exe"
@@ -743,14 +807,14 @@ if (-not $SkipDeps) {
 
         if ($needVenv) {
             if (-not (Test-Path $venvPy)) {
-                Write-Host "Creating Python virtual environment (.venv)..."
+                Write-Host (Select-Msg "Создание виртуального окружения Python (.venv)..." "Creating Python virtual environment (.venv)...")
                 $venvCode = Invoke-Py $py @("-m", "venv", $VenvDir)
-                if ($venvCode -ne 0) { throw "Failed to create .venv" }
+                if ($venvCode -ne 0) { throw (Select-Msg "Не удалось создать .venv" "Failed to create .venv") }
             }
-            Write-Host "Installing Pillow>=10.0 into .venv..."
+            Write-Host (Select-Msg "Установка Pillow>=10.0 в .venv..." "Installing Pillow>=10.0 into .venv...")
             Invoke-NativeQuiet { & $venvPy -m pip install --upgrade pip } | Out-Null
             $pipCode = Invoke-Native { & $venvPy -m pip install "Pillow>=10.0" }
-            if ($pipCode -ne 0) { throw "Failed to install Pillow in .venv" }
+            if ($pipCode -ne 0) { throw (Select-Msg "Не удалось установить Pillow в .venv" "Failed to install Pillow in .venv") }
         }
 
         $sitePackages = Join-Path $VenvDir "Lib\site-packages"
@@ -763,7 +827,7 @@ if (-not $SkipDeps) {
         if (Test-Path $tempWorkDir) {
             Remove-Item -Recurse -Force $tempWorkDir -ErrorAction SilentlyContinue
             if ($downloadedTemp) {
-                Write-Host "Cleaned up temporary downloaded installer files."
+                Write-Host (Select-Msg "Временные файлы установщика удалены." "Cleaned up temporary downloaded installer files.")
             }
         }
     }
@@ -785,7 +849,7 @@ if ($targetPy -and (Test-Path $IconPng)) {
         if ($targetPy -eq "py -3") { & py -3 -c $convScript } else { & $targetPy -c $convScript }
     }
     if ($icoCode -ne 0) {
-        Write-Warning "Could not generate .ico icon (Pillow may be missing)."
+        Write-Warning (Select-Msg "Не удалось создать значок .ico (возможно, не установлен Pillow)." "Could not generate .ico icon (Pillow may be missing).")
     }
 }
 
@@ -820,7 +884,7 @@ foreach ($shortcutPath in $shortcutTargets) {
         $sc.IconLocation = "$IconIco,0"
     }
     $sc.Save()
-    Write-Host "Created shortcut: $shortcutPath"
+    Write-Host (Select-Msg "Создан ярлык: $shortcutPath" "Created shortcut: $shortcutPath")
 }
 
 try {
@@ -831,4 +895,4 @@ try {
     [Win32.ShellNotify]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)
 } catch {}
 
-Write-Host "Installation complete!"
+Write-Host (Select-Msg "Установка завершена!" "Installation complete!")

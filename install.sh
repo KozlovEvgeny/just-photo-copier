@@ -14,9 +14,26 @@ MAC_APP_DIR="${HOME}/Applications/Just Photo Copier.app"
 AUTO_YES=false
 SKIP_DEPS=false
 SKIP_UPDATE_CHECK=false
+SKIP_LOCATION_CONFIRM=false
 UPDATE_CHECKED=false
 OS_NAME="$(uname -s)"
 ORIG_ARGS=("$@")
+
+is_ru_locale() {
+    local loc="${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}"
+    case "${loc}" in
+        ru*|RU*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+msg_ru_en() {
+    if is_ru_locale; then
+        printf '%s' "$1"
+    else
+        printf '%s' "$2"
+    fi
+}
 
 if [[ "${JPC_SKIP_UPDATE_CHECK:-}" == "1" ]]; then
     SKIP_UPDATE_CHECK=true
@@ -33,11 +50,15 @@ for arg in "$@"; do
         --skip-update-check)
             SKIP_UPDATE_CHECK=true
             ;;
+        --skip-location-confirm)
+            SKIP_LOCATION_CONFIRM=true
+            ;;
         -h|--help)
             cat <<'EOF'
 Usage: ./install.sh [OPTIONS]
 
 Cross-platform installer for Linux, macOS, and Windows (Git Bash):
+  - Confirms registering the app to run from its current directory
   - Checks GitHub Releases when online and offers to download & install the latest version
   - Checks/installs minimum required components (Python 3, Tkinter, ExifTool, Pillow>=10)
   - Configures .venv automatically when needed
@@ -47,15 +68,16 @@ Cross-platform installer for Linux, macOS, and Windows (Git Bash):
       * Windows (Git Bash): delegates to install.ps1 to create Start Menu integration
 
 Options:
-  -y, --yes             Install missing packages and available updates without interactive confirmation
-  --skip-deps           Skip checking/installing system and Python dependencies
-  --skip-update-check   Skip checking GitHub for a newer release
-  -h, --help            Show this help message
+  -y, --yes                 Accept prompts and install missing packages/updates automatically
+  --skip-deps               Skip checking/installing system and Python dependencies
+  --skip-update-check       Skip checking GitHub for a newer release
+  --skip-location-confirm   Skip interactive confirmation of the current install path
+  -h, --help                Show this help message
 EOF
             exit 0
             ;;
         *)
-            echo "Unknown option: ${arg}" >&2
+            echo "$(msg_ru_en "Неизвестный параметр: ${arg}" "Unknown option: ${arg}")" >&2
             exit 1
             ;;
     esac
@@ -72,22 +94,23 @@ case "${OS_NAME}" in
             [[ "${AUTO_YES}" == true ]] && ps_args+=(-Yes)
             [[ "${SKIP_DEPS}" == true ]] && ps_args+=(-SkipDeps)
             [[ "${SKIP_UPDATE_CHECK}" == true ]] && ps_args+=(-SkipUpdateCheck)
+            [[ "${SKIP_LOCATION_CONFIRM}" == true ]] && ps_args+=(-SkipLocationConfirm)
             exec powershell.exe "${ps_args[@]}"
         fi
-        echo "Error: PowerShell is required on Windows. Please run install.bat or install.ps1." >&2
+        echo "$(msg_ru_en "Ошибка: для Windows требуется PowerShell. Запустите install.bat или install.ps1." "Error: PowerShell is required on Windows. Please run install.bat or install.ps1.")" >&2
         exit 1
         ;;
 esac
 
 for required in "${RUN_SCRIPT}" "${ICON_FILE}"; do
     if [[ ! -f "${required}" ]]; then
-        echo "Error: required file not found: ${required}" >&2
+        echo "$(msg_ru_en "Ошибка: не найден обязательный файл: ${required}" "Error: required file not found: ${required}")" >&2
         exit 1
     fi
 done
 
 if [[ "${OS_NAME}" == Linux* && ! -f "${DESKTOP_FILE}" ]]; then
-    echo "Error: required file not found: ${DESKTOP_FILE}" >&2
+    echo "$(msg_ru_en "Ошибка: не найден обязательный файл: ${DESKTOP_FILE}" "Error: required file not found: ${DESKTOP_FILE}")" >&2
     exit 1
 fi
 
@@ -97,7 +120,7 @@ run_as_root() {
     elif command -v sudo >/dev/null 2>&1; then
         sudo "$@"
     else
-        echo "Error: root privileges (or sudo) are required to run: $*" >&2
+        echo "$(msg_ru_en "Ошибка: требуются права root (или sudo) для выполнения: $*" "Error: root privileges (or sudo) are required to run: $*")" >&2
         return 1
     fi
 }
@@ -121,13 +144,13 @@ confirm_or_abort() {
     fi
     if [[ -t 0 ]]; then
         read -r -p "${prompt_text} [Y/n] " reply
-        if [[ -z "${reply}" || "${reply}" =~ ^[Yy]$ ]]; then
+        if [[ -z "${reply}" || "${reply}" =~ ^([Yy]|[Yy][Ee][Ss]|[Дд]|[Дд][Аа])$ ]]; then
             return 0
         fi
-        echo "Installation cancelled: required dependencies are missing." >&2
+        echo "$(msg_ru_en "Установка отменена: отсутствуют обязательные зависимости." "Installation cancelled: required dependencies are missing.")" >&2
         return 1
     fi
-    echo "Run with --yes to install automatically, or execute:" >&2
+    echo "$(msg_ru_en "Запустите с флагом --yes для автоматической установки или выполните:" "Run with --yes to install automatically, or execute:")" >&2
     echo "  ${manual_hint}" >&2
     return 1
 }
@@ -160,7 +183,7 @@ ensure_dependencies_linux() {
     fi
 
     if [[ "${#missing_sys[@]}" -gt 0 ]]; then
-        echo "Missing required system component(s): ${missing_sys[*]}"
+        echo "$(msg_ru_en "Отсутствуют обязательные системные компоненты: ${missing_sys[*]}" "Missing required system component(s): ${missing_sys[*]}")"
         local pkg_mgr=""
         local install_cmd=()
 
@@ -212,7 +235,7 @@ ensure_dependencies_linux() {
         fi
 
         if [[ -z "${pkg_mgr}" ]]; then
-            echo "Error: unsupported package manager. Please install: ${missing_sys[*]}" >&2
+            echo "$(msg_ru_en "Ошибка: неподдерживаемый пакетный менеджер. Установите вручную: ${missing_sys[*]}" "Error: unsupported package manager. Please install: ${missing_sys[*]}")" >&2
             exit 1
         fi
 
@@ -220,7 +243,7 @@ ensure_dependencies_linux() {
         if [[ "${pkg_mgr}" == "apt-get" ]]; then
             hint="sudo apt-get update && sudo ${install_cmd[*]}"
         fi
-        confirm_or_abort "Install missing system packages using ${pkg_mgr}?" "${hint}" || exit 1
+        confirm_or_abort "$(msg_ru_en "Установить недостающие системные пакеты через ${pkg_mgr}?" "Install missing system packages using ${pkg_mgr}?")" "${hint}" || exit 1
 
         if [[ "${pkg_mgr}" == "apt-get" ]]; then
             run_as_root apt-get update
@@ -229,7 +252,7 @@ ensure_dependencies_linux() {
     fi
 
     if [[ "${need_venv}" == true ]]; then
-        echo "Setting up Python virtual environment (.venv) and installing Pillow>=10.0..."
+        echo "$(msg_ru_en "Создание виртуального окружения Python (.venv) и установка Pillow>=10.0..." "Setting up Python virtual environment (.venv) and installing Pillow>=10.0...")"
         python3 -m venv "${VENV_DIR}"
         "${VENV_DIR}/bin/pip" install --upgrade pip >/dev/null 2>&1 || true
         "${VENV_DIR}/bin/pip" install "Pillow>=10.0"
@@ -242,7 +265,7 @@ ensure_dependencies_linux() {
         fi
     done
     if [[ "${#missing_opt[@]}" -gt 0 ]]; then
-        echo "Optional recommended tools not found: ${missing_opt[*]} (see INSTALL.md)"
+        echo "$(msg_ru_en "Необязательные рекомендуемые утилиты не найдены: ${missing_opt[*]} (см. INSTALL.md)" "Optional recommended tools not found: ${missing_opt[*]} (see INSTALL.md)")"
     fi
 }
 
@@ -263,13 +286,13 @@ ensure_dependencies_macos() {
     fi
 
     if [[ "${#missing_sys[@]}" -gt 0 ]]; then
-        echo "Missing required system component(s): ${missing_sys[*]}"
+        echo "$(msg_ru_en "Отсутствуют обязательные системные компоненты: ${missing_sys[*]}" "Missing required system component(s): ${missing_sys[*]}")"
         if ! command -v brew >/dev/null 2>&1; then
-            echo "Homebrew not found. Install Homebrew from https://brew.sh and run:" >&2
+            echo "$(msg_ru_en "Homebrew не найден. Установите Homebrew с https://brew.sh и выполните:" "Homebrew not found. Install Homebrew from https://brew.sh and run:")" >&2
             echo "  brew install ${missing_sys[*]}" >&2
             exit 1
         fi
-        confirm_or_abort "Install missing packages using Homebrew (${missing_sys[*]})?" "brew install ${missing_sys[*]}" || exit 1
+        confirm_or_abort "$(msg_ru_en "Установить недостающие пакеты через Homebrew (${missing_sys[*]})?" "Install missing packages using Homebrew (${missing_sys[*]})?")" "brew install ${missing_sys[*]}" || exit 1
         brew install "${missing_sys[@]}"
     fi
 
@@ -282,7 +305,7 @@ ensure_dependencies_macos() {
     fi
 
     if [[ "${need_venv}" == true ]]; then
-        echo "Setting up Python virtual environment (.venv) and installing Pillow>=10.0..."
+        echo "$(msg_ru_en "Создание виртуального окружения Python (.venv) и установка Pillow>=10.0..." "Setting up Python virtual environment (.venv) and installing Pillow>=10.0...")"
         python3 -m venv "${VENV_DIR}"
         "${VENV_DIR}/bin/pip" install --upgrade pip >/dev/null 2>&1 || true
         "${VENV_DIR}/bin/pip" install "Pillow>=10.0"
@@ -295,7 +318,7 @@ ensure_dependencies_macos() {
         fi
     done
     if [[ "${#missing_opt[@]}" -gt 0 ]]; then
-        echo "Optional recommended tools not found: ${missing_opt[*]} (install via Homebrew if needed)"
+        echo "$(msg_ru_en "Необязательные рекомендуемые утилиты не найдены: ${missing_opt[*]} (установите через Homebrew при необходимости)" "Optional recommended tools not found: ${missing_opt[*]} (install via Homebrew if needed)")"
     fi
 }
 
@@ -346,7 +369,7 @@ PY
         update-desktop-database "${APPS_DIR}" >/dev/null 2>&1 || true
     fi
 
-    echo "Installed desktop entry: ${TARGET_DESKTOP}"
+    echo "$(msg_ru_en "Установлен ярлык приложения: ${TARGET_DESKTOP}" "Installed desktop entry: ${TARGET_DESKTOP}")"
     echo "  Exec=${RUN_SCRIPT} %f"
     echo "  Icon=${ICON_FILE}"
 }
@@ -421,7 +444,61 @@ EOF
 </plist>
 EOF
 
-    echo "Installed macOS app bundle: ${MAC_APP_DIR}"
+    echo "$(msg_ru_en "Установлено приложение macOS: ${MAC_APP_DIR}" "Installed macOS app bundle: ${MAC_APP_DIR}")"
+}
+
+confirm_install_location() {
+    local notice_msg prompt_msg move_msg press_msg
+    if is_ru_locale; then
+        notice_msg="Сейчас будет произведена регистрация Just Photo Copier в системе для запуска из текущего расположения:"
+        prompt_msg="Продолжить установку из этого расположения? [Y/n] "
+        move_msg="Переместите файлы в желаемое расположение и запустите установку оттуда."
+        press_msg="Нажмите любую клавишу для завершения..."
+    else
+        notice_msg="Just Photo Copier will be registered in the system to run from the current location:"
+        prompt_msg="Continue installation from this location? [Y/n] "
+        move_msg="Move the files to your desired location and run the installer from there."
+        press_msg="Press any key to exit..."
+    fi
+
+    if [[ "${SKIP_LOCATION_CONFIRM}" == true ]]; then
+        return 0
+    fi
+
+    echo "${notice_msg}"
+    echo "  ${ROOT_DIR}"
+    echo
+
+    if [[ "${AUTO_YES}" == true ]]; then
+        return 0
+    fi
+
+    local reply=""
+    if [[ -t 0 ]]; then
+        read -r -p "${prompt_msg}" reply || reply="n"
+        if [[ -z "${reply}" || "${reply}" =~ ^([Yy]|[Yy][Ee][Ss]|[Дд]|[Дд][Аа])$ ]]; then
+            return 0
+        fi
+    else
+        if ! read -r reply; then
+            # Non-interactive stdin with immediate EOF (e.g. automated/unattended run)
+            return 0
+        fi
+        if [[ -z "${reply}" || "${reply}" =~ ^([Yy]|[Yy][Ee][Ss]|[Дд]|[Дд][Аа])$ ]]; then
+            return 0
+        fi
+    fi
+
+    echo
+    echo "${move_msg}"
+    if [[ -t 0 ]]; then
+        read -r -n 1 -s -p "${press_msg}" _ || true
+        echo
+    else
+        echo "${press_msg}"
+        read -r -n 1 _ || true
+    fi
+    exit 0
 }
 
 check_and_offer_update() {
@@ -446,15 +523,16 @@ check_and_offer_update() {
     PYTHONPATH="${ROOT_DIR}/src${PYTHONPATH:+:${PYTHONPATH}}" python3 "${py_args[@]}" || rc=$?
     if [[ "${rc}" -eq 10 ]]; then
         if [[ "${#ORIG_ARGS[@]}" -gt 0 ]]; then
-            exec bash "${ROOT_DIR}/install.sh" "${ORIG_ARGS[@]}" --skip-update-check
+            exec bash "${ROOT_DIR}/install.sh" "${ORIG_ARGS[@]}" --skip-update-check --skip-location-confirm
         else
-            exec bash "${ROOT_DIR}/install.sh" --skip-update-check
+            exec bash "${ROOT_DIR}/install.sh" --skip-update-check --skip-location-confirm
         fi
     fi
     return 0
 }
 
 main() {
+    confirm_install_location
     check_and_offer_update
 
     if [[ "${SKIP_DEPS}" != true ]]; then

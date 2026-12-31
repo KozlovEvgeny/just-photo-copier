@@ -871,10 +871,25 @@ def relaunch_application(
 INSTALLER_UPDATED_EXIT_CODE = 10
 
 
+def _is_ru_locale() -> bool:
+    for key in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        val = os.environ.get(key, "").strip().lower()
+        if val:
+            return val.startswith("ru")
+    return False
+
+
+def _inst_msg(ru: str, en: str) -> str:
+    return ru if _is_ru_locale() else en
+
+
 def _installer_confirm_update(tag: str, *, auto_yes: bool) -> bool:
     if auto_yes:
         return True
-    prompt = f"Download and install the latest version ({tag}) now? [Y/n] "
+    prompt = _inst_msg(
+        f"Скачать и установить последнюю версию ({tag}) сейчас? [Y/n] ",
+        f"Download and install the latest version ({tag}) now? [Y/n] ",
+    )
     is_tty = bool(getattr(sys.stdin, "isatty", lambda: False)())
     try:
         if is_tty:
@@ -923,20 +938,44 @@ def installer_check_and_update(
 
     if is_dirty_git_repo(app_root):
         print(
-            f"Notice: a newer version ({tag}) is available (current: {result.current_version}), "
-            "but this folder is a Git checkout with uncommitted changes. Skipping automatic update."
+            _inst_msg(
+                f"Внимание: доступна новая версия ({tag}, текущая: {result.current_version}), "
+                "но в этой папке есть незакоммиченные изменения Git. Автообновление пропущено.",
+                f"Notice: a newer version ({tag}) is available (current: {result.current_version}), "
+                "but this folder is a Git checkout with uncommitted changes. Skipping automatic update.",
+            )
         )
         return 0
 
-    print(f"A newer version of Just Photo Copier is available: {tag} (current: {result.current_version})")
+    print(
+        _inst_msg(
+            f"Доступна новая версия Just Photo Copier: {tag} (текущая: {result.current_version})",
+            f"A newer version of Just Photo Copier is available: {tag} (current: {result.current_version})",
+        )
+    )
     if latest.html_url:
-        print(f"Release page: {latest.html_url}")
+        print(
+            _inst_msg(
+                f"Страница релиза: {latest.html_url}",
+                f"Release page: {latest.html_url}",
+            )
+        )
 
     if not _installer_confirm_update(tag, auto_yes=auto_yes):
-        print(f"Continuing installation of current version ({result.current_version})...")
+        print(
+            _inst_msg(
+                f"Продолжается установка текущей версии ({result.current_version})...",
+                f"Continuing installation of current version ({result.current_version})...",
+            )
+        )
         return 0
 
-    print(f"Downloading and installing {tag}...")
+    print(
+        _inst_msg(
+            f"Скачивание и установка {tag}...",
+            f"Downloading and installing {tag}...",
+        )
+    )
     try:
         install_release_update(
             latest,
@@ -945,10 +984,21 @@ def installer_check_and_update(
             current_version=result.current_version,
         )
     except Exception as exc:
-        print(f"Warning: automatic update to {tag} failed ({exc}). Continuing with current version.", file=sys.stderr)
+        print(
+            _inst_msg(
+                f"Предупреждение: не удалось автоматически обновиться до {tag} ({exc}). Продолжается установка текущей версии.",
+                f"Warning: automatic update to {tag} failed ({exc}). Continuing with current version.",
+            ),
+            file=sys.stderr,
+        )
         return 0
 
-    print(f"Updated Just Photo Copier to {tag}. Restarting installer...")
+    print(
+        _inst_msg(
+            f"Just Photo Copier обновлён до {tag}. Перезапуск установщика...",
+            f"Updated Just Photo Copier to {tag}. Restarting installer...",
+        )
+    )
     return INSTALLER_UPDATED_EXIT_CODE
 
 
